@@ -135,7 +135,8 @@ impl Project {
                 ],
             )?;
         }
-        let changed = tx.execute("UPDATE page SET engine = ?2, error = NULL WHERE id = ?1", params![page_id, engine])?;
+        let changed =
+            tx.execute("UPDATE page SET engine = ?2, error = NULL WHERE id = ?1", params![page_id, engine])?;
         if changed == 0 {
             bail!("page {page_id} is not in this project");
         }
@@ -271,7 +272,8 @@ mod tests {
     fn pages_report_waiting_done_and_failed() {
         let dir = tempfile::tempdir().unwrap();
         let mut p = Project::create(&dir.path().join("a.alif"), "t").unwrap();
-        let (a, b, _) = (p.add_page(b"1", 1, 1).unwrap(), p.add_page(b"2", 1, 1).unwrap(), p.add_page(b"3", 1, 1).unwrap());
+        let (a, b, _) =
+            (p.add_page(b"1", 1, 1).unwrap(), p.add_page(b"2", 1, 1).unwrap(), p.add_page(b"3", 1, 1).unwrap());
         p.set_page_result(a, "waraqa", &[]).unwrap();
         p.set_page_error(b, "broken").unwrap();
         let s: Vec<_> = p.pages().unwrap().into_iter().map(|i| (i.position, i.engine, i.error)).collect();

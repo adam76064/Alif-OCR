@@ -1,5 +1,6 @@
 //! Turns page images into [`alif_core::Page`]s.
 
+mod book;
 mod english;
 mod image_ops;
 mod layout;
@@ -9,6 +10,7 @@ mod pdf;
 mod reader;
 mod runtime;
 
+pub use book::{add_files, read_waiting, Progress};
 pub use page::WaraqaEngine;
 pub use pdf::{open_image, PdfFile};
 pub use runtime::{find_folder, Runtime};

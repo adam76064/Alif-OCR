@@ -5,11 +5,12 @@ use crate::layout::{LayoutFinder, Region};
 use crate::lines::{cut_line, LineFinder};
 use crate::reader::LineReader;
 use crate::{Engine, Runtime};
+use alif_core::bidi::is_rtl;
 use alif_core::order::{block_order, reading_order, typical_height};
 use alif_core::{BBox, Line, Page, Role};
-use std::collections::BTreeMap;
 use anyhow::Result;
 use image::GrayImage;
+use std::collections::BTreeMap;
 use std::path::Path;
 
 pub struct WaraqaEngine {
@@ -117,9 +118,18 @@ fn arrange(lines: Vec<(Option<usize>, Line)>) -> Vec<Line> {
     }
     let mut out = Vec::new();
     for part in parts {
+        let is_loose: Vec<bool> = part.keys().map(|k| k.0 == usize::MAX).collect();
         let mut blocks: Vec<Vec<Line>> = part.into_values().collect();
         let boxes: Vec<BBox> = blocks.iter().map(|b| around(b)).collect();
+        // Lines outside every region that follow each other are treated as one block.
+        let mut loose: Vec<Line> = Vec::new();
         for i in reading_order(&boxes, height) {
+            if is_loose[i] {
+                loose.append(&mut blocks[i]);
+                continue;
+            }
+            mark_paragraphs(&mut loose);
+            out.append(&mut loose);
             let block = std::mem::take(&mut blocks[i]);
             let order = block_order(&block.iter().map(|l| l.bbox).collect::<Vec<_>>(), height);
             let mut block: Vec<Option<Line>> = block.into_iter().map(Some).collect();
@@ -127,6 +137,8 @@ fn arrange(lines: Vec<(Option<usize>, Line)>) -> Vec<Line> {
             mark_paragraphs(&mut block);
             out.extend(block);
         }
+        mark_paragraphs(&mut loose);
+        out.append(&mut loose);
     }
     out
 }
@@ -135,22 +147,49 @@ fn around(lines: &[Line]) -> BBox {
     lines.iter().skip(1).fold(lines[0].bbox, |a, l| a.union(&l.bbox))
 }
 
-/// Inside a block, a paragraph starts after a short last line, at an indented first line or after
-/// a wide gap.
+/// Inside a block, a paragraph starts after a short last line, at an indented first line, after a
+/// wide gap or where the column changes.
 fn mark_paragraphs(block: &mut [Line]) {
-    let edges = around(block);
-    for i in 0..block.len() {
-        block[i].starts_paragraph = i == 0 || {
-            let (a, b) = (&block[i - 1].bbox, &block[i].bbox);
-            let size = a.height().min(b.height());
-            let same_row = a.overlap_y(b) > 0.5 * size;
-            !same_row
-                && (b.y0 - a.y1 > 1.2 * size
-                    || b.x1 < edges.x1 - 0.9 * size
-                    || a.x0 > edges.x0 + 2.5 * size
-                    || begins_with_marker(&block[i]))
-        };
+    if block.is_empty() {
+        return;
     }
+    // Left-to-right text is measured as if seen in a mirror.
+    let rtl = block.iter().filter(|l| is_rtl(&l.text)).count() * 2 >= block.len();
+    let boxes: Vec<BBox> = block
+        .iter()
+        .map(|l| if rtl { l.bbox } else { BBox::new(-l.bbox.x1, l.bbox.y0, -l.bbox.x0, l.bbox.y1) })
+        .collect();
+    let mut from = 0;
+    for i in 1..=boxes.len() {
+        if i < boxes.len() && !changes_column(&boxes, i) {
+            continue;
+        }
+        let edges = boxes[from..i].iter().skip(1).fold(boxes[from], |a, b| a.union(b));
+        block[from].starts_paragraph = true;
+        for k in from + 1..i {
+            let (a, b) = (&boxes[k - 1], &boxes[k]);
+            let size = a.height().min(b.height());
+            block[k].starts_paragraph = block[k - 1].role != block[k].role
+                || is_rtl(&block[k - 1].text) != is_rtl(&block[k].text) && a.overlap_x(b) < size
+                || a.overlap_y(b) <= 0.5 * size
+                    && (b.y0 - a.y1 > 1.2 * size
+                        || b.x1 < edges.x1 - 0.9 * size
+                        || a.x0 > edges.x0 + 2.5 * size
+                        || begins_with_marker(&block[k]));
+        }
+        from = i;
+    }
+}
+
+/// Whether line `i` starts well to the side of the line before it, and not only by an indent.
+fn changes_column(boxes: &[BBox], i: usize) -> bool {
+    let (a, b) = (&boxes[i - 1], &boxes[i]);
+    let far = 3.0 * a.height().min(b.height());
+    if a.overlap_y(b) > 0.5 * a.height().min(b.height()) {
+        return false;
+    }
+    let narrower = boxes.get(i + 1).is_some_and(|c| b.x0 > a.x0 + far && c.x0 > a.x0 + far);
+    (a.x1 - b.x1).abs() > far || narrower
 }
 
 /// A footnote such as `(1) ...` always starts its own paragraph.
@@ -197,11 +236,11 @@ mod tests {
     #[test]
     fn paragraphs_start_at_indents_and_after_short_lines() {
         let out = arrange(vec![
-            line(0., 0., 370., Role::Body, "a"),    // indented first line
-            line(0., 26., 400., Role::Body, "b"),
-            line(200., 52., 400., Role::Body, "c"), // short last line
-            line(0., 78., 400., Role::Body, "d"),
-            line(0., 104., 400., Role::Body, "e"),
+            line(0., 0., 370., Role::Body, "أ"), // indented first line
+            line(0., 26., 400., Role::Body, "ب"),
+            line(200., 52., 400., Role::Body, "ج"), // short last line
+            line(0., 78., 400., Role::Body, "د"),
+            line(0., 104., 400., Role::Body, "هـ"),
         ]);
         let starts: Vec<_> = out.iter().map(|l| l.starts_paragraph).collect();
         assert_eq!(starts, [true, false, false, true, false]);

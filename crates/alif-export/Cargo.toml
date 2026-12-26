@@ -2,5 +2,9 @@
 name = "alif-export"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 
 [dependencies]
+alif-core = { path = "../alif-core" }
+anyhow.workspace = true
+zip = { version = "9", default-features = false, features = ["deflate"] }

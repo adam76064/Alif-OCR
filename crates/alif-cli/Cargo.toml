@@ -2,5 +2,16 @@
 name = "alif-cli"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "alif"
+path = "src/main.rs"
 
 [dependencies]
+alif-core = { path = "../alif-core" }
+alif-export = { path = "../alif-export" }
+alif-ocr = { path = "../alif-ocr" }
+anyhow.workspace = true
+clap = { version = "4", features = ["derive"] }
+tempfile = "3"

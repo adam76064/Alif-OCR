@@ -101,8 +101,7 @@ fn decode(scores: &[f32], classes: usize, alphabet: &[String]) -> Reading {
     let mut sure: Vec<f32> = Vec::new();
     let mut previous = 0;
     for step in scores.chunks_exact(classes) {
-        let (best, score) =
-            step.iter().copied().enumerate().fold((0, f32::MIN), |a, b| if b.1 > a.1 { b } else { a });
+        let (best, score) = step.iter().copied().enumerate().fold((0, f32::MIN), |a, b| if b.1 > a.1 { b } else { a });
         if best != 0 && best == previous {
             let last = sure.last_mut().expect("a repeat follows a character");
             *last = last.max(score.exp());

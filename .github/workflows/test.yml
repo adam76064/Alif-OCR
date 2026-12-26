@@ -1,0 +1,35 @@
+name: Test
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+concurrency:
+  group: test-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test --workspace
+      - uses: actions/cache@v4
+        with:
+          path: |
+            models
+            runtime
+          key: files-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/get-files.sh') }}
+      - run: tools/get-files.sh
+      # Reads a picture of a line of Arabic with the real models and checks the words.
+      - run: cargo run --release -p alif-cli -- read tests/line.png -o "كتاب.txt"
+      - run: grep -q "بسم الله الرحمن الرحيم" "كتاب.txt"

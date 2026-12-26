@@ -4,6 +4,7 @@ members = ["crates/*"]
 
 [workspace.package]
 version = "0.1.0"
+rust-version = "1.89"
 edition = "2021"
 
 [workspace.dependencies]

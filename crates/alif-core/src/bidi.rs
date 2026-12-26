@@ -66,10 +66,7 @@ fn has_rtl(s: &[char]) -> bool {
 
 fn visual_from_logical(text: &[char], base: u8) -> Vec<char> {
     let levels = levels(text, base);
-    visual_order(&levels)
-        .into_iter()
-        .map(|i| if levels[i] % 2 == 1 { mirror(text[i]) } else { text[i] })
-        .collect()
+    visual_order(&levels).into_iter().map(|i| if levels[i] % 2 == 1 { mirror(text[i]) } else { text[i] }).collect()
 }
 
 /// (start, end) of each longest stretch of items that pass `test`.
@@ -156,11 +153,8 @@ fn levels(text: &[char], base: u8) -> Vec<u8> {
         if inside.is_empty() {
             continue;
         }
-        let direction = if inside.contains(&sos) {
-            sos
-        } else {
-            t[..open].iter().rev().find_map(|&x| strong(x)).unwrap_or(sos)
-        };
+        let direction =
+            if inside.contains(&sos) { sos } else { t[..open].iter().rev().find_map(|&x| strong(x)).unwrap_or(sos) };
         t[open] = direction;
         t[close] = direction;
     }
@@ -174,7 +168,7 @@ fn levels(text: &[char], base: u8) -> Vec<u8> {
     let mut levels = vec![base; n];
     for (&i, &x) in real.iter().zip(&t) {
         levels[i] = base // I1, I2
-            + if base % 2 == 0 {
+            + if base.is_multiple_of(2) {
                 match x {
                     B::R => 1,
                     B::AN | B::EN => 2,

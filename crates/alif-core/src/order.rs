@@ -18,14 +18,13 @@ pub fn reading_order(boxes: &[BBox], line: f32) -> Vec<usize> {
 pub fn block_order(boxes: &[BBox], line: f32) -> Vec<usize> {
     let line = line.max(1.0);
     let ids: Vec<usize> = (0..boxes.len()).collect();
-    if ids.len() > 1 {
-        let full = extent(&ids, boxes).width();
-        let short: Vec<usize> = ids.iter().copied().filter(|&i| boxes[i].width() < 0.75 * full).collect();
-        if let Some((right, left)) = split_columns(&short, boxes, line) {
-            let (a, b) = (extent(&right, boxes).width(), extent(&left, boxes).width());
-            if a.min(b) < 0.7 * a.max(b) {
-                return reading_order(boxes, line);
-            }
+    let pairs: Vec<Vec<usize>> = group_rows(&ids, boxes).into_iter().filter(|r| r.len() == 2).collect();
+    if pairs.len() >= 2 {
+        let side = |k: usize| extent(&pairs.iter().map(|r| r[k]).collect::<Vec<_>>(), boxes);
+        let (right, left) = (side(0), side(1));
+        let uneven = right.width().min(left.width()) < 0.7 * right.width().max(left.width());
+        if uneven && right.x0 - left.x1 > 0.3 * line {
+            return reading_order(boxes, line);
         }
     }
     rows(&ids, boxes)
@@ -201,7 +200,12 @@ mod tests {
     #[test]
     fn a_narrow_inset_is_read_on_its_own() {
         let boxes = [
-            b(0., 0., 400.), b(0., 30., 280.), b(320., 32., 400.), b(0., 60., 280.), b(320., 62., 400.), b(0., 90., 400.),
+            b(0., 0., 400.),
+            b(0., 30., 280.),
+            b(320., 32., 400.),
+            b(0., 60., 280.),
+            b(320., 62., 400.),
+            b(0., 90., 400.),
         ];
         assert_eq!(block_order(&boxes, 20.0), [0, 2, 4, 1, 3, 5]);
     }
@@ -215,29 +219,56 @@ mod tests {
     #[test]
     fn right_column_is_read_first() {
         // 0-2 left column, 3-5 right column
-        let boxes = [b(0., 0., 180.), b(0., 30., 180.), b(0., 60., 180.), b(220., 0., 400.), b(220., 30., 400.), b(220., 60., 400.)];
+        let boxes = [
+            b(0., 0., 180.),
+            b(0., 30., 180.),
+            b(0., 60., 180.),
+            b(220., 0., 400.),
+            b(220., 30., 400.),
+            b(220., 60., 400.),
+        ];
         assert_eq!(reading_order(&boxes), [3, 4, 5, 0, 1, 2]);
     }
 
     #[test]
     fn three_columns() {
-        let boxes = [b(0., 0., 100.), b(0., 30., 100.), b(130., 0., 230.), b(130., 30., 230.), b(260., 0., 360.), b(260., 30., 360.)];
+        let boxes = [
+            b(0., 0., 100.),
+            b(0., 30., 100.),
+            b(130., 0., 230.),
+            b(130., 30., 230.),
+            b(260., 0., 360.),
+            b(260., 30., 360.),
+        ];
         assert_eq!(reading_order(&boxes), [4, 5, 2, 3, 0, 1]);
     }
 
     #[test]
     fn a_heading_in_the_middle_splits_the_columns() {
         let boxes = [
-            b(0., 0., 180.), b(0., 30., 180.), b(220., 0., 400.), b(220., 30., 400.),
+            b(0., 0., 180.),
+            b(0., 30., 180.),
+            b(220., 0., 400.),
+            b(220., 30., 400.),
             b(50., 70., 350.),
-            b(0., 110., 180.), b(0., 140., 180.), b(220., 110., 400.), b(220., 140., 400.),
+            b(0., 110., 180.),
+            b(0., 140., 180.),
+            b(220., 110., 400.),
+            b(220., 140., 400.),
         ];
         assert_eq!(reading_order(&boxes), [2, 3, 0, 1, 4, 7, 8, 5, 6]);
     }
 
     #[test]
     fn title_and_page_number_around_columns() {
-        let boxes = [b(50., 0., 350.), b(0., 40., 180.), b(0., 70., 180.), b(220., 40., 400.), b(220., 70., 400.), b(190., 110., 210.)];
+        let boxes = [
+            b(50., 0., 350.),
+            b(0., 40., 180.),
+            b(0., 70., 180.),
+            b(220., 40., 400.),
+            b(220., 70., 400.),
+            b(190., 110., 210.),
+        ];
         assert_eq!(reading_order(&boxes), [0, 3, 4, 1, 2, 5]);
     }
 

@@ -63,8 +63,10 @@ fn area(from: usize, to: usize) -> Weights {
         .map(|i| {
             let (a, b) = (i as f32 * scale, ((i + 1) as f32 * scale).min(from as f32));
             let (start, end) = (a as usize, (b.ceil() as usize).min(from));
-            let w: Vec<f32> =
-                (start..end).map(|p| ((p + 1) as f32).min(b) - (p as f32).max(a)).map(|v| v.max(0.0) / (b - a)).collect();
+            let w: Vec<f32> = (start..end)
+                .map(|p| ((p + 1) as f32).min(b) - (p as f32).max(a))
+                .map(|v| v.max(0.0) / (b - a))
+                .collect();
             (start, w)
         })
         .collect()
@@ -183,8 +185,11 @@ pub fn crop_with_paper(img: &GrayImage, inner: [i64; 4], outer: [i64; 4]) -> Gra
         return part;
     }
     let paper = percentile(&part, 90.0) as u8;
-    let mut out =
-        GrayImage::from_pixel(part.width() + (left + right) as u32, part.height() + (top + bottom) as u32, Luma([paper]));
+    let mut out = GrayImage::from_pixel(
+        part.width() + (left + right) as u32,
+        part.height() + (top + bottom) as u32,
+        Luma([paper]),
+    );
     image::imageops::replace(&mut out, &part, left, top);
     out
 }

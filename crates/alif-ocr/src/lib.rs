@@ -4,6 +4,7 @@ mod ai;
 mod book;
 mod combine;
 mod english;
+mod font_match;
 mod fonts;
 mod guess;
 mod gutters;
@@ -23,7 +24,6 @@ mod runtime;
 mod search;
 mod tables;
 mod tashkeel;
-
 mod yeh;
 
 pub use ai::{AiSettings, Price, Service, PRICES};
@@ -33,6 +33,7 @@ pub use book::{
     add_files, add_planned, better_copied, better_picture, clean_files, count_pages, draw_pages, plan_files,
     read_offline, read_waiting, turn_page, unopened, PagePicture, Plan, Progress, CORRECT_VERSES,
 };
+pub use font_match::{book_font, choose_font, chosen_font, Fonts};
 pub use hadith_books::fetch_hadiths;
 pub use lens::Unavailable;
 pub use page::{make_picture, make_table};

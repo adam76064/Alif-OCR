@@ -148,7 +148,7 @@ fn draw_word(image: &mut RgbImage, face: &Face, word: &Word) {
     let x0 = (word.start.0.min(word.end.0) - reach).floor();
     let y0 = (word.start.1.min(word.end.1) - reach).floor();
     let (w, h) = ((along.0.abs() + reach * 2.0).ceil() as usize + 1, (along.1.abs() + reach * 2.0).ceil() as usize + 1);
-    let mut pen = Pen { ink: Rasterizer::new(w, h), at: point(0.0, 0.0), begun: point(0.0, 0.0), place: [0.0; 6] };
+    let mut pen = Pen::new(w, h);
     let mut x = 0;
     for (glyph, position) in shaped.glyph_infos().iter().zip(shaped.glyph_positions()) {
         let (gx, gy) = ((x + position.x_offset) as f32, position.y_offset as f32);
@@ -167,15 +167,20 @@ fn draw_word(image: &mut RgbImage, face: &Face, word: &Word) {
     });
 }
 
-struct Pen {
-    ink: Rasterizer,
+pub(crate) struct Pen {
+    pub ink: Rasterizer,
     at: Point,
     begun: Point,
     /// Turns the font's units into pixels.
-    place: [f32; 6],
+    pub place: [f32; 6],
 }
 
 impl Pen {
+    /// Draws on a sheet of this size.
+    pub fn new(w: usize, h: usize) -> Self {
+        Pen { ink: Rasterizer::new(w, h), at: point(0.0, 0.0), begun: point(0.0, 0.0), place: [0.0; 6] }
+    }
+
     fn pixel(&self, x: f32, y: f32) -> Point {
         let [a, b, c, d, e, f] = self.place;
         point(a * x + b * y + c, d * x + e * y + f)

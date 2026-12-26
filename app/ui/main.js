@@ -248,6 +248,9 @@ const goHome = guard(async () => {
   $("save").disabled = $("undo").disabled = true;
 });
 
+// The font of a Word file when none is like the book.
+const USUAL_FONT = "Times New Roman";
+
 async function pickTarget(name) {
   const path = await dialog.save({
     defaultPath: `${name}.docx`,
@@ -257,11 +260,27 @@ async function pickTarget(name) {
   return path && !/\.(docx|pdf|epub|txt|json)$/i.test(path) ? `${path}.docx` : path;
 }
 
+// The font for the Arabic text of a Word or EPUB file, or undefined when the person changes their mind.
+async function pickFont() {
+  say(w("findingFont"));
+  const { names, closest, chosen } = await invoke("fonts").finally(() => say(null));
+  const list = $("font");
+  const like = new Option(closest ? w("fontLike", closest) : w("fontUnlike", USUAL_FONT), "");
+  const others = [...new Set([USUAL_FONT, ...names, ...(chosen ? [chosen] : [])])].sort((a, b) => a.localeCompare(b));
+  list.replaceChildren(like, ...others.map((name) => new Option(name, name)));
+  list.value = chosen ?? "";
+  if (!(await ask($("fonts")))) return undefined;
+  if (list.value !== (chosen ?? "")) await invoke("set_font", { name: list.value || null });
+  return list.value || closest;
+}
+
 const save = guard(async () => {
   await saveTyping();
   const path = await pickTarget(book.path.replace(/\.alif$/, ""));
   if (!path) return;
-  await invoke("export", { path });
+  const font = /\.(docx|epub)$/i.test(path) ? await pickFont() : null;
+  if (font === undefined) return;
+  await invoke("export", { path, font });
   book = await invoke("book");
   const missing = unread() + book.pages.filter((p) => p.error).length;
   say(missing ? w("savedPart", path, missing) : w("savedTo", path));

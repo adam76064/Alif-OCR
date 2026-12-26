@@ -173,7 +173,11 @@ fn add_pictures(lines: &mut Vec<(Option<usize>, Line)>, regions: &[Region], imag
 /// Puts a picture that stands beside a paragraph after its end, with its caption, and not between its lines.
 fn after_paragraphs(lines: Vec<Line>) -> Vec<Line> {
     let places: Vec<BBox> = lines.iter().filter(|l| l.is_picture()).map(|l| l.bbox).collect();
-    let beside = |l: &Line| places.iter().any(|p| p.overlap_y(&l.bbox) > 0.5 * l.bbox.height());
+    // The last short line can stand just under the edge of the picture.
+    let beside = |l: &Line| {
+        let (b, size) = (&l.bbox, l.bbox.height());
+        places.iter().any(|p| b.y0 < p.y1 + 0.5 * size && b.y1 > p.y0 - 0.5 * size && p.overlap_x(b) < size)
+    };
     let mut out: Vec<Line> = Vec::with_capacity(lines.len());
     // Pictures that wait for the end of the paragraph.
     let mut waiting: Vec<Line> = Vec::new();

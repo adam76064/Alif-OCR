@@ -26,6 +26,11 @@ pub enum Kind {
 }
 
 impl Kind {
+    /// Whether the font of the text can be chosen.
+    pub fn has_font(self) -> bool {
+        matches!(self, Self::Word | Self::Epub)
+    }
+
     /// The kind a file name ends with.
     pub fn of(path: &Path) -> Result<Self> {
         Ok(match path.extension().and_then(|e| e.to_str()).map(str::to_lowercase).as_deref() {
@@ -42,8 +47,9 @@ impl Kind {
 /// Gives a picture of a page, told by the place of the page in the book, as a JPEG.
 type Cut<'a> = &'a dyn Fn(usize, &Picture) -> Result<Vec<u8>>;
 
-/// Saves a book. The name of the file says which kind it becomes. A failure leaves an older file as it was.
-pub fn save_book(book: &Project, path: &Path) -> Result<()> {
+/// Saves a book. The name of the file says which kind it becomes. `font` is the name of the font for the Arabic
+/// text of Word and EPUB files. A failure leaves an older file as it was.
+pub fn save_book(book: &Project, path: &Path, font: Option<&str>) -> Result<()> {
     let kind = Kind::of(path)?;
     let ids: Vec<i64> = book.pages()?.iter().map(|p| p.id).collect();
     if kind == Kind::Pdf {
@@ -62,8 +68,8 @@ pub fn save_book(book: &Project, path: &Path) -> Result<()> {
         None => pictures::cut(&book.image(ids[page])?, &picture.place),
     };
     match kind {
-        Kind::Word => docx::write(&pages, &cut, &mut out)?,
-        Kind::Epub => epub::write(&title, &pages, &cut, &mut out)?,
+        Kind::Word => docx::write(&pages, font, &cut, &mut out)?,
+        Kind::Epub => epub::write(&title, &pages, font, &cut, &mut out)?,
         Kind::Json => out.write_all(json::json(&title, &pages)?.as_bytes())?,
         Kind::Text | Kind::Pdf => out.write_all(text::text(&pages).as_bytes())?,
     }
@@ -89,7 +95,7 @@ mod tests {
         book.set_picture(line, Some(&new)).unwrap();
         for (name, inside) in [("a.docx", "word/media/picture1.jpg"), ("a.epub", "OEBPS/picture1.jpg")] {
             let path = dir.path().join(name);
-            save_book(&book, &path).unwrap();
+            save_book(&book, &path, None).unwrap();
             let mut zip = zip::ZipArchive::new(std::fs::File::open(path).unwrap()).unwrap();
             assert_eq!(std::io::read_to_string(zip.by_name(inside).unwrap()).unwrap(), "better");
         }

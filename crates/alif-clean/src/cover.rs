@@ -12,6 +12,9 @@ const BED: i32 = 40;
 /// The page is cut into this many parts down and across, to see whether some hold only text.
 const PARTS: (usize, usize) = (6, 3);
 
+/// So many squares beside each other, at least, does a line of text run through. Towers and trees are narrower.
+const LINE: usize = 4;
+
 /// What is seen in a small square of the page.
 #[derive(Clone, Copy)]
 struct Square {
@@ -45,8 +48,8 @@ pub fn is_picture(page: &GrayImage) -> bool {
         let (x, y) = ((k % wide) as u32 * SQUARE, (k / wide) as u32 * SQUARE);
         Square::new((0..SQUARE * SQUARE).map(|i| page.get_pixel(x + i % SQUARE, y + i / SQUARE).0[0]).collect())
     };
-    let squares: Vec<Square> = (0..wide * high).map(square).collect();
-    let lit: Vec<&Square> = squares.iter().filter(|s| s.paper >= BED).collect();
+    let mut squares: Vec<Square> = (0..wide * high).map(square).collect();
+    let lit: Vec<Square> = squares.iter().filter(|s| s.paper >= BED).copied().collect();
     if lit.len() * 10 < squares.len() * 3 {
         return !squares.is_empty();
     }
@@ -59,6 +62,11 @@ pub fn is_picture(page: &GrayImage) -> bool {
     let paper = (0..squares.len()).filter(|&k| squares[k].flat || squares[k].text && beside(k)).count();
     if paper * 100 >= lit.len() * 93 {
         return false;
+    }
+    for row in squares.chunks_mut(wide) {
+        for run in row.chunk_by_mut(|a, b| a.text == b.text).filter(|run| run.len() < LINE) {
+            run.iter_mut().for_each(|s| (s.text, s.flat) = (false, s.flat || s.text));
+        }
     }
     let (rows, cols) = PARTS;
     let of_text = |part: &usize| {
@@ -103,6 +111,21 @@ mod tests {
             }])
         });
         assert!(!is_picture(&page));
+    }
+
+    #[test]
+    fn towers_on_an_even_sky_are_no_text() {
+        let night = GrayImage::from_fn(600, 900, |x, y| {
+            let tower = [30, 280, 530].iter().any(|t| (*t..t + 40).contains(&x)) && (x / 4 + y / 5) % 3 == 0;
+            Luma([if y > 700 {
+                photo(x, y)
+            } else if tower {
+                60
+            } else {
+                (100 + y / 10) as u8
+            }])
+        });
+        assert!(is_picture(&night));
     }
 
     #[test]

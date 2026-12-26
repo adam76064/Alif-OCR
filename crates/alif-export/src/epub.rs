@@ -42,7 +42,7 @@ struct Part {
     notes: String,
 }
 
-pub fn write(title: &str, pages: &[Page], cut: Cut, out: impl Write + Seek) -> Result<()> {
+pub fn write(title: &str, pages: &[Page], font: Option<&str>, cut: Cut, out: impl Write + Seek) -> Result<()> {
     let (parts, pictures) = parts(title, pages);
     let mut zip = ZipWriter::new(out);
     // E-readers look for this file first, and not compressed.
@@ -53,7 +53,10 @@ pub fn write(title: &str, pages: &[Page], cut: Cut, out: impl Write + Seek) -> R
         Ok(zip.write_all(content.as_bytes())?)
     };
     put("META-INF/container.xml", CONTAINER)?;
-    put("OEBPS/look.css", LOOK)?;
+    // Only devices that have the font show it.
+    let named = font.map(|f| f.replace(['"', '\\'], ""));
+    let font = named.map_or(String::new(), |f| format!("body {{ font-family: \"{f}\", serif; }}\n"));
+    put("OEBPS/look.css", &format!("{LOOK}{font}"))?;
     let rtl = parts.iter().filter(|p| right_to_left(&p.body_text())).count() * 2 >= parts.len();
     let (direction, language) = if rtl { ("rtl", "ar") } else { ("ltr", "en") };
     let (mut files, mut order, mut contents) = (String::new(), String::new(), String::new());

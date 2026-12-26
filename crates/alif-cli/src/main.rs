@@ -1,8 +1,8 @@
 use alif_core::Project;
 use alif_export::{save_book, Kind};
 use alif_ocr::{
-    add_files, clean_files, find_folder, read_waiting, AiSettings, Reader, Readers, Runtime, Service, Steps, Vowels,
-    CORRECT_VERSES, PRICES,
+    add_files, book_font, choose_font, clean_files, find_folder, read_waiting, AiSettings, Reader, Readers, Runtime,
+    Service, Steps, Vowels, CORRECT_VERSES, PRICES,
 };
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand, ValueEnum};
@@ -56,6 +56,9 @@ enum Command {
         /// Add tashkeel to all Arabic words. The app guesses it: about 6 words in 100 come out wrong.
         #[arg(long)]
         tashkeel: bool,
+        /// The font for Word and EPUB files. Without it, the font on this computer that looks like the book.
+        #[arg(long, value_name = "NAME")]
+        font: Option<String>,
     },
     /// Clean PDFs or pictures and save them, without reading any text.
     Clean {
@@ -127,6 +130,7 @@ fn main() -> Result<()> {
             ai_address,
             keep_verses,
             tashkeel,
+            font,
         } => {
             let ai = ai.map(|service| ai_settings(service, ai_model, ai_address)).transpose()?;
             let reader = match (&ai, google_lens) {
@@ -134,7 +138,7 @@ fn main() -> Result<()> {
                 (None, true) => Reader::Lens,
                 (None, false) => Reader::Offline,
             };
-            read(files, output, project, threads, as_is, reader, ai, keep_verses, tashkeel)
+            read(files, output, project, threads, as_is, reader, ai, keep_verses, tashkeel, font)
         }
         Command::Clean { files, output, no_split, no_straighten, no_trim, no_whiten, no_specks, black_white } => {
             let steps = Steps {
@@ -163,6 +167,7 @@ fn read(
     ai: Option<AiSettings>,
     keep_verses: bool,
     tashkeel: bool,
+    font: Option<String>,
 ) -> Result<()> {
     // Known before hours of reading, not after.
     Kind::of(&output)?;
@@ -191,7 +196,9 @@ fn read(
         }
     }
 
-    save_book(&project, &output)?;
+    choose_font(&mut project, font.as_deref())?;
+    let font = if Kind::of(&output)?.has_font() { book_font(&project)? } else { None };
+    save_book(&project, &output, font.as_deref())?;
     let list = project.pages()?;
     for p in list.iter().filter(|p| p.error.is_some()) {
         eprintln!("Page {} was not read: {}", p.position + 1, p.error.as_deref().unwrap_or_default());

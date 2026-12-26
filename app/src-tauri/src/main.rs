@@ -8,9 +8,9 @@ use alif_core::table::{cell_of, change_table, shape, Shape, TableChange};
 use alif_core::{link_notes, paragraphs, BBox, NewPage, Page, Project};
 use alif_export::{save_book, Kind};
 use alif_ocr::{
-    add_planned, clean_files, count_pages, fetch_hadiths, find_folder, make_picture, make_table, plan_files,
-    read_offline, read_waiting, turn_page, unopened, AiSettings, Reader, Readers, Runtime, Service, Steps, Vowels,
-    CORRECT_VERSES, PRICES,
+    add_planned, book_font, choose_font, chosen_font, clean_files, count_pages, fetch_hadiths, find_folder,
+    make_picture, make_table, plan_files, read_offline, read_waiting, turn_page, unopened, AiSettings, Fonts, Reader,
+    Readers, Runtime, Service, Steps, Vowels, CORRECT_VERSES, PRICES,
 };
 use anyhow::{anyhow, bail, ensure, Context, Result};
 use serde::Serialize;
@@ -450,7 +450,8 @@ impl Job {
         }
         let to = project.note(SAVE_TO)?.map(PathBuf::from);
         if let Some(to) = &to {
-            save_book(&project, to)?;
+            let font = if Kind::of(to)?.has_font() { book_font(&project)? } else { None };
+            save_book(&project, to, font.as_deref())?;
             // Only once: later changes are saved when the person asks.
             project.set_note(SAVE_TO, None)?;
         }
@@ -713,9 +714,34 @@ fn undo(app: State<App>) -> Answer<Option<(i64, i64)>> {
     })
 }
 
+/// The fonts the saved text can have.
+#[derive(Serialize)]
+struct FontChoice {
+    names: Vec<String>,
+    /// The one that looks like the book, when one clearly does.
+    closest: Option<String>,
+    /// The one the person chose for this book before.
+    chosen: Option<String>,
+}
+
+#[tauri::command(async)]
+fn fonts(app: State<App>) -> Answer<FontChoice> {
+    let fonts = Fonts::installed();
+    app.with(|b| {
+        let (closest, chosen) = (fonts.closest(&b.project)?, chosen_font(&b.project)?);
+        Ok(FontChoice { names: fonts.names(), closest, chosen })
+    })
+}
+
+/// Keeps the font for the files of this book. Without a name, it is the one most like the book.
 #[tauri::command]
-fn export(app: State<App>, path: PathBuf) -> Answer<()> {
-    app.with(|b| save_book(&b.project, &path))
+fn set_font(app: State<App>, name: Option<String>) -> Answer<()> {
+    app.with(|b| choose_font(&mut b.project, name.as_deref()))
+}
+
+#[tauri::command]
+fn export(app: State<App>, path: PathBuf, font: Option<String>) -> Answer<()> {
+    app.with(|b| save_book(&b.project, &path, font.as_deref()))
 }
 
 fn main() {
@@ -805,6 +831,8 @@ fn main() {
             verses_as_read,
             add_tashkeel,
             undo,
+            fonts,
+            set_font,
             export
         ])
         .build(tauri::generate_context!())

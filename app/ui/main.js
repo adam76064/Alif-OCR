@@ -13,6 +13,7 @@ let book = null; // { title, path, pages }
 let current = null; // { id, page }
 let zoom = null; // null fits the width
 let lastWork = null;
+let working = false; // pages are being opened or read
 
 const w = (key, ...values) => {
   const word = WORDS[language][key];
@@ -67,9 +68,43 @@ async function pickFiles() {
 
 async function start(files, saveTo) {
   await saveTyping();
-  await invoke("new_book", { files, saveTo, fix: $("fix").checked });
+  const lens = document.querySelector("[name=reader]:checked").value === "lens";
+  if (lens && !(await agreeToSend())) return;
+  await invoke("new_book", { files, saveTo, fix: $("fix").checked, lens });
   await showBook();
 }
+
+/** Shows a dialog and waits for the person. */
+async function ask(panel) {
+  panel.returnValue = "";
+  panel.showModal();
+  await new Promise((done) => panel.addEventListener("close", done, { once: true }));
+  return panel.returnValue === "ok";
+}
+
+/** Nothing goes to Google before this returns true. */
+function agreeToSend(replaces = false) {
+  $("lens-replaces").hidden = !replaces;
+  return ask($("lens"));
+}
+
+const readAgain = guard(async () => {
+  await saveTyping();
+  const { id } = current;
+  if (!(await agreeToSend(current.page.lines.length > 0))) return;
+  await invoke("read_again", { id, lens: true });
+  working = true;
+  book = await invoke("book");
+  showPages();
+});
+
+const resume = (offline) => guard(async () => {
+  if (!offline && waitsForLens() && !(await agreeToSend())) return;
+  await invoke("resume", { offline });
+  working = true;
+  book = await invoke("book");
+  showPages();
+})();
 
 const openFiles = guard(async () => {
   const files = await pickFiles();
@@ -88,15 +123,14 @@ const openBook = guard(async () => {
   if (!path) return;
   await saveTyping();
   await invoke("open_book", { path });
-  await showBook();
+  lastWork = null;
+  say(null);
+  await showBook(true);
 });
 
 const cleanOnly = guard(async () => {
   const panel = $("cleaning");
-  panel.returnValue = "";
-  panel.showModal();
-  await new Promise((done) => panel.addEventListener("close", done, { once: true }));
-  if (panel.returnValue !== "ok") return;
+  if (!(await ask(panel))) return;
   const steps = Object.fromEntries([...$("steps").querySelectorAll("input")].map((i) => [i.name, i.checked]));
   const files = await pickFiles();
   if (!files) return;
@@ -125,7 +159,7 @@ const goHome = guard(async () => {
   say(null);
   $("title").textContent = "";
   $("start").hidden = false;
-  $("review").hidden = $("home").hidden = true;
+  $("review").hidden = $("home").hidden = $("paused").hidden = true;
   $("save").disabled = $("undo").disabled = true;
 });
 
@@ -147,8 +181,9 @@ const save = guard(async () => {
   say(w("savedTo", path));
 });
 
-async function showBook() {
+async function showBook(fromFile = false) {
   book = await invoke("book");
+  working = book.pages.some((p) => p.wanted) ? !waitsForLens() || !fromFile : true;
   current = null;
   $("start").hidden = true;
   $("review").hidden = $("home").hidden = false;
@@ -161,7 +196,8 @@ async function showBook() {
 
 // ---- progress
 
-const state = (p) => (p.error ? "failed" : p.engine ? "ready" : "waiting");
+const state = (p) => (p.error ? "failed" : p.wanted ? "waiting" : "ready");
+const waitsForLens = () => book.pages.some((p) => p.wanted === "lens");
 
 function showWork(work) {
   lastWork = work;
@@ -174,11 +210,15 @@ function showWork(work) {
 }
 
 listen("work", guard(async ({ payload }) => {
+  working = !["finished", "failed"].includes(payload.step);
   if (payload.step === "failed") {
     lastWork = null;
     $("stop").hidden = true;
     say(null);
     problem(payload.message);
+    if (!book) return;
+    book = await invoke("book");
+    showPages();
     return;
   }
   showWork(payload);
@@ -216,6 +256,12 @@ function showPages() {
   const left = book.pages.reduce((sum, p) => sum + p.doubts, 0);
   $("doubts").textContent = book.pages.some((p) => p.engine) ? w("doubts", left) : "";
   $("next-doubt").disabled = !left;
+  const waiting = book.pages.filter((p) => p.wanted).length;
+  $("paused").hidden = working || !waiting;
+  $("paused-text").textContent = w(waitsForLens() ? "pausedLens" : "paused", waiting);
+  $("go-on").textContent = w(waitsForLens() ? "goLens" : "goOn");
+  $("go-offline").hidden = !waitsForLens();
+  $("again").disabled = !current || lastWork?.step === "opening" || Boolean(book.pages.find((p) => p.id === current.id)?.wanted);
   $("previous").disabled = at <= 0;
   $("next").disabled = at < 0 || at >= book.pages.length - 1;
 }
@@ -309,7 +355,7 @@ function showLines() {
   if (!lines.length) {
     const note = document.createElement("p");
     note.className = "note";
-    note.textContent = info.error ? `${w("failed")}: ${info.error}` : info.engine ? w("noText") : w("notYet");
+    note.textContent = info.error ? `${w("failed")}: ${info.error}` : info.wanted ? w("notYet") : w("noText");
     texts.append(note);
   }
   for (const line of lines) {
@@ -460,6 +506,9 @@ $("home").onclick = goHome;
 $("open-book").onclick = $("start-book").onclick = openBook;
 $("save").onclick = save;
 $("undo").onclick = undo;
+$("again").onclick = readAgain;
+$("go-on").onclick = () => resume(false);
+$("go-offline").onclick = () => resume(true);
 $("next-doubt").onclick = nextDoubt;
 // Keeps the cursor in the text, so the search goes on from there.
 $("next-doubt").onmousedown = (e) => e.preventDefault();
@@ -501,4 +550,4 @@ document.addEventListener("keydown", (e) => {
 window.addEventListener("resize", () => growAll());
 showLanguage();
 // The window can be reloaded while a book is open.
-invoke("book").then(() => showBook(), () => {});
+invoke("book").then(() => showBook(true), () => {});

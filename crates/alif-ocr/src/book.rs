@@ -1,9 +1,10 @@
 //! Puts files into a project and reads its pages, one at a time, saving each as it is done.
 
+use crate::lens::Unavailable;
 use crate::pdf::{open_image, Detail, PdfFile};
-use crate::Engine;
 use alif_clean::Steps;
-use alif_core::Project;
+use alif_core::project::Reader;
+use alif_core::{Page, Project};
 use alif_export::{write_picture, PicturePdf};
 use anyhow::{anyhow, bail, Context, Result};
 use image::codecs::jpeg::JpegEncoder;
@@ -114,13 +115,14 @@ pub fn add_files(
     files: &[PathBuf],
     runtime: &Path,
     steps: Option<&Steps>,
+    reader: Reader,
     progress: Progress,
 ) -> Result<bool> {
     draw_pages(files, runtime, Detail::READING, steps, progress, &mut |page| {
         match page {
-            Ok(page) => drop(add_page(project, &image::imageops::grayscale(&page.image))?),
+            Ok(page) => drop(add_page(project, &image::imageops::grayscale(&page.image), reader)?),
             Err(e) => {
-                let id = add_page(project, &GrayImage::from_pixel(827, 1169, Luma([255])))?;
+                let id = add_page(project, &GrayImage::from_pixel(827, 1169, Luma([255])), reader)?;
                 project.set_page_error(id, &format!("{e:#}"))?;
             }
         }
@@ -128,23 +130,29 @@ pub fn add_files(
     })
 }
 
-fn add_page(project: &mut Project, image: &GrayImage) -> Result<i64> {
+fn add_page(project: &mut Project, image: &GrayImage, reader: Reader) -> Result<i64> {
     let mut jpeg = Vec::new();
     JpegEncoder::new_with_quality(&mut jpeg, 90).encode_image(image)?;
-    project.add_page(&jpeg, image.width(), image.height())
+    project.add_page(&jpeg, image.width(), image.height(), reader)
 }
 
-/// Reads every page that has not been read yet. A page that fails is marked and the rest go on.
-/// Returns `false` if it was stopped; calling it again carries on from there.
-pub fn read_waiting(project: &mut Project, engine: &mut dyn Engine, progress: Progress) -> Result<bool> {
+/// Reads every waiting page with `read`, which is usually [`Readers::read`]. A page that fails is
+/// marked and the rest go on, but if Google cannot be reached the work stops with that error and
+/// the pages keep waiting. Returns `false` if it was stopped; calling it again carries on.
+pub fn read_waiting(
+    project: &mut Project,
+    read: &mut dyn FnMut(Reader, &GrayImage) -> Result<(&'static str, Page)>,
+    progress: Progress,
+) -> Result<bool> {
     let pages = project.pages()?;
     let total = pages.len();
-    let waiting: Vec<i64> = pages.iter().filter(|p| p.engine.is_none() && p.error.is_none()).map(|p| p.id).collect();
+    let waiting: Vec<(i64, Reader)> = pages.iter().filter_map(|p| Some((p.id, p.wanted?))).collect();
     let mut done = total - waiting.len();
-    for id in waiting {
+    for (id, reader) in waiting {
         let image = image::load_from_memory(&project.image(id)?).context("a saved page image is damaged");
-        match image.and_then(|i| engine.read_page(&i.into_luma8())) {
-            Ok(page) => project.set_page_result(id, engine.name(), &page.lines)?,
+        match image.and_then(|i| read(reader, &i.into_luma8())) {
+            Ok((engine, page)) => project.set_page_result(id, engine, &page.lines)?,
+            Err(e) if e.is::<Unavailable>() => return Err(e),
             Err(e) => project.set_page_error(id, &format!("{e:#}"))?,
         }
         done += 1;
@@ -158,18 +166,29 @@ pub fn read_waiting(project: &mut Project, engine: &mut dyn Engine, progress: Pr
 #[cfg(test)]
 mod tests {
     use super::*;
-    use alif_core::Page;
 
     /// Fails on pages 30 pixels wide.
-    struct Fake;
-    impl Engine for Fake {
-        fn name(&self) -> &str {
-            "fake"
+    fn fake(_: Reader, image: &GrayImage) -> Result<(&'static str, Page)> {
+        anyhow::ensure!(image.width() != 30, "cannot read this");
+        Ok(("fake", Page { index: 0, width: image.width(), height: image.height(), lines: Vec::new() }))
+    }
+
+    #[test]
+    fn pages_keep_waiting_when_google_cannot_be_reached() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut project = Project::create(&dir.path().join("a.alif"), "x").unwrap();
+        for reader in [Reader::Offline, Reader::Lens, Reader::Lens] {
+            add_page(&mut project, &GrayImage::from_pixel(20, 20, Luma([255])), reader).unwrap();
         }
-        fn read_page(&mut self, image: &GrayImage) -> Result<Page> {
-            anyhow::ensure!(image.width() != 30, "cannot read this");
-            Ok(Page { index: 0, width: image.width(), height: image.height(), lines: Vec::new() })
-        }
+        let mut read = |reader, image: &GrayImage| match reader {
+            Reader::Lens => Err(anyhow!(Unavailable("no network".into()))),
+            Reader::Offline => fake(reader, image),
+        };
+        assert!(read_waiting(&mut project, &mut read, &mut |_, _| true).is_err());
+        let wanted: Vec<_> = project.pages().unwrap().into_iter().map(|p| (p.wanted, p.error)).collect();
+        assert_eq!(wanted, [(None, None), (Some(Reader::Lens), None), (Some(Reader::Lens), None)]);
+        project.want_offline_only().unwrap();
+        assert!(read_waiting(&mut project, &mut read, &mut |_, _| true).unwrap());
     }
 
     #[test]
@@ -198,13 +217,13 @@ mod tests {
             .collect();
         let path = dir.path().join("كتاب.alif");
         let mut project = Project::create(&path, "x").unwrap();
-        assert!(add_files(&mut project, &files, dir.path(), None, &mut |_, _| true).unwrap());
-        assert!(!read_waiting(&mut project, &mut Fake, &mut |_, _| false).unwrap());
+        assert!(add_files(&mut project, &files, dir.path(), None, Reader::Offline, &mut |_, _| true).unwrap());
+        assert!(!read_waiting(&mut project, &mut fake, &mut |_, _| false).unwrap());
         drop(project);
 
         let mut project = Project::open(&path).unwrap();
         let mut seen = Vec::new();
-        assert!(read_waiting(&mut project, &mut Fake, &mut |a, b| {
+        assert!(read_waiting(&mut project, &mut fake, &mut |a, b| {
             seen.push((a, b));
             true
         })

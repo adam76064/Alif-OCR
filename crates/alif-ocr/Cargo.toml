@@ -5,6 +5,8 @@ edition.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+prost = "0.14"
+ureq = { version = "3", default-features = false, features = ["rustls", "platform-verifier"] }
 alif-clean = { path = "../alif-clean" }
 alif-core = { path = "../alif-core" }
 alif-export = { path = "../alif-export" }

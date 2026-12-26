@@ -3,12 +3,13 @@
 
 use alif_core::project::PageInfo;
 use alif_core::{Page, Project};
-use alif_ocr::{add_files, clean_files, find_folder, read_waiting, Runtime, Steps, WaraqaEngine};
+use alif_ocr::{add_files, clean_files, find_folder, read_waiting, Reader, Readers, Runtime, Steps};
 use anyhow::{bail, Context, Result};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
+use std::thread::JoinHandle;
 use tauri::{AppHandle, Emitter, Manager, State};
 
 #[derive(Default)]
@@ -21,8 +22,26 @@ struct App {
 struct Book {
     project: Project,
     path: PathBuf,
+    /// Where the Word file goes by itself once every page is read.
+    save_to: Option<PathBuf>,
     /// Set to stop the work going on for this book.
     stop: Arc<AtomicBool>,
+    /// True while pages are still being taken from the chosen files.
+    adding: Arc<AtomicBool>,
+    worker: Option<JoinHandle<()>>,
+}
+
+impl Book {
+    fn new(project: Project, path: PathBuf, save_to: Option<PathBuf>) -> Self {
+        Self { project, path, save_to, stop: Default::default(), adding: Default::default(), worker: None }
+    }
+}
+
+/// What a new book is made from.
+struct Source {
+    files: Vec<PathBuf>,
+    fix: bool,
+    reader: Reader,
 }
 
 impl Drop for Book {
@@ -74,26 +93,59 @@ enum Work {
 }
 
 /// Starts a new book from PDFs and pictures. With `save_to`, the Word file is written by itself
-/// once every page is read. `fix` corrects the shape of the pages first.
+/// once every page is read. `fix` corrects the shape of the pages first. With `lens`,
+/// every page is sent to Google; the window has asked the person before this is called.
 #[tauri::command]
-fn new_book(app: AppHandle, files: Vec<PathBuf>, save_to: Option<PathBuf>, fix: bool) -> Answer<()> {
+fn new_book(app: AppHandle, files: Vec<PathBuf>, save_to: Option<PathBuf>, fix: bool, lens: bool) -> Answer<()> {
     let start = || -> Result<()> {
         let title = files.first().context("no files were chosen")?.file_stem().unwrap_or_default().to_string_lossy();
         let folder = app.path().document_dir().or_else(|_| app.path().home_dir())?.join("Alif-OCR");
         std::fs::create_dir_all(&folder)?;
         let path = free_name(&folder, &title);
         let project = Project::create(&path, &title)?;
-        begin(&app, Book { project, path, stop: Default::default() }, files.clone(), fix, save_to.clone());
+        let source = Source { files: files.clone(), fix, reader: if lens { Reader::Lens } else { Reader::Offline } };
+        app.state::<App>().set_cleaning(None);
+        *app.state::<App>().lock() = Some(Book::new(project, path, save_to.clone()));
+        begin(&app, Some(source));
         Ok(())
     };
     start().map_err(text)
 }
 
-/// Opens a saved book and carries on reading any pages still waiting.
+/// Opens a saved book and carries on reading any pages still waiting. Pages waiting for Google are
+/// not sent before the person says so.
 #[tauri::command]
 fn open_book(app: AppHandle, path: PathBuf) -> Answer<()> {
     let project = Project::open(&path).map_err(text)?;
-    begin(&app, Book { project, path, stop: Default::default() }, Vec::new(), false, None);
+    let ask = project.pages().map_err(text)?.iter().any(|p| p.wanted == Some(Reader::Lens));
+    app.state::<App>().set_cleaning(None);
+    *app.state::<App>().lock() = Some(Book::new(project, path, None));
+    if !ask {
+        begin(&app, None);
+    }
+    Ok(())
+}
+
+/// Goes on with the waiting pages, as planned or all on this computer.
+#[tauri::command]
+fn resume(app: AppHandle, offline: bool) -> Answer<()> {
+    if offline {
+        app.state::<App>().with(|b| b.project.want_offline_only())?;
+    }
+    begin(&app, None);
+    Ok(())
+}
+
+/// Reads one page again with Google Lens, or on this computer. Its old text is replaced.
+#[tauri::command]
+fn read_again(app: AppHandle, id: i64, lens: bool) -> Answer<()> {
+    app.state::<App>().with(|b| {
+        if b.adding.load(Ordering::Relaxed) {
+            bail!("wait until all pages are opened");
+        }
+        b.project.want(id, if lens { Reader::Lens } else { Reader::Offline })
+    })?;
+    begin(&app, None);
     Ok(())
 }
 
@@ -143,61 +195,90 @@ fn free_name(folder: &Path, title: &str) -> PathBuf {
     std::iter::once(first).chain(numbered).find(|p| !p.exists()).expect("some name is free")
 }
 
-fn begin(app: &AppHandle, book: Book, files: Vec<PathBuf>, fix: bool, save_to: Option<PathBuf>) {
-    app.state::<App>().set_cleaning(None);
-    let (path, stop) = (book.path.clone(), book.stop.clone());
-    *app.state::<App>().lock() = Some(book);
-    let app = app.clone();
-    std::thread::spawn(move || {
-        let tell = |work: Work| {
-            if !stop.load(Ordering::Relaxed) {
-                let _ = app.emit("work", work);
-            }
-        };
-        match work(&path, &files, fix, save_to.as_deref(), &stop, &tell) {
-            Ok(true) => tell(Work::Finished { saved: save_to }),
-            Ok(false) => {}
-            Err(e) => tell(Work::Failed { message: text(e) }),
+/// Starts working on the open book. Work already going on for it is stopped first.
+fn begin(app: &AppHandle, source: Option<Source>) {
+    let state = app.state::<App>();
+    let mut open = state.lock();
+    let Some(book) = open.as_mut() else { return };
+    book.stop.store(true, Ordering::Relaxed);
+    book.stop = Default::default();
+    book.adding.store(source.is_some(), Ordering::Relaxed);
+    let before = book.worker.take();
+    let job = Job {
+        path: book.path.clone(),
+        save_to: book.save_to.clone(),
+        source,
+        stop: book.stop.clone(),
+        adding: book.adding.clone(),
+        app: app.clone(),
+    };
+    book.worker = Some(std::thread::spawn(move || {
+        // Never two sets of models in memory at once.
+        if let Some(before) = before {
+            let _ = before.join();
         }
-    });
+        match job.run() {
+            Ok(true) => job.tell(Work::Finished { saved: job.save_to.clone() }),
+            Ok(false) => {}
+            Err(e) => job.tell(Work::Failed { message: text(e) }),
+        }
+        job.adding.store(false, Ordering::Relaxed);
+    }));
 }
 
-/// Runs beside the window on its own connection to the project file, so editing never waits.
-fn work(
-    path: &Path,
-    files: &[PathBuf],
-    fix: bool,
-    save_to: Option<&Path>,
-    stop: &AtomicBool,
-    tell: &dyn Fn(Work),
-) -> Result<bool> {
-    let mut project = Project::open(path)?;
-    let runtime = find_folder("runtime", "ALIF_RUNTIME")?;
-    let going = || !stop.load(Ordering::Relaxed);
-    let steps = fix.then(Steps::for_reading);
-    let added = add_files(&mut project, files, &runtime, steps.as_ref(), &mut |done, total| {
-        tell(Work::Opening { done, total });
-        going()
-    })?;
-    if !added {
-        return Ok(false);
+/// Work beside the window, on its own connection to the project file, so editing never waits.
+struct Job {
+    app: AppHandle,
+    path: PathBuf,
+    save_to: Option<PathBuf>,
+    source: Option<Source>,
+    stop: Arc<AtomicBool>,
+    adding: Arc<AtomicBool>,
+}
+
+impl Job {
+    fn going(&self) -> bool {
+        !self.stop.load(Ordering::Relaxed)
     }
-    if project.pages()?.iter().any(|p| p.engine.is_none() && p.error.is_none()) {
-        tell(Work::Preparing);
-        let models = find_folder("models", "ALIF_MODELS")?;
-        let mut engine = WaraqaEngine::load(&Runtime::load(&runtime, 0)?, &models)?;
-        let read = read_waiting(&mut project, &mut engine, &mut |done, total| {
-            tell(Work::Reading { done, total });
-            going()
-        })?;
-        if !read {
-            return Ok(false);
+
+    fn tell(&self, work: Work) {
+        if self.going() {
+            let _ = self.app.emit("work", work);
         }
     }
-    if let Some(to) = save_to {
-        save(&project, to)?;
+
+    fn run(&self) -> Result<bool> {
+        let mut project = Project::open(&self.path)?;
+        let runtime = find_folder("runtime", "ALIF_RUNTIME")?;
+        if let Some(Source { files, fix, reader }) = &self.source {
+            let steps = fix.then(Steps::for_reading);
+            let added = add_files(&mut project, files, &runtime, steps.as_ref(), *reader, &mut |done, total| {
+                self.tell(Work::Opening { done, total });
+                self.going()
+            })?;
+            if !added {
+                return Ok(false);
+            }
+        }
+        self.adding.store(false, Ordering::Relaxed);
+        if project.pages()?.iter().any(|p| p.wanted.is_some()) {
+            self.tell(Work::Preparing);
+            let models = find_folder("models", "ALIF_MODELS")?;
+            let mut readers = Readers::load(&Runtime::load(&runtime, 0)?, &models)?;
+            let mut read = |reader: Reader, image: &_| readers.read(reader, image);
+            let all = read_waiting(&mut project, &mut read, &mut |done, total| {
+                self.tell(Work::Reading { done, total });
+                self.going()
+            })?;
+            if !all {
+                return Ok(false);
+            }
+        }
+        if let Some(to) = &self.save_to {
+            save(&project, to)?;
+        }
+        Ok(true)
     }
-    Ok(true)
 }
 
 fn save(project: &Project, to: &Path) -> Result<()> {
@@ -257,7 +338,7 @@ fn main() {
             let app = app.handle().clone();
             let opened = match files.first() {
                 Some(f) if f.extension().is_some_and(|e| e == "alif") => open_book(app, f.clone()),
-                Some(_) => new_book(app, files, None, true),
+                Some(_) => new_book(app, files, None, true, false),
                 None => Ok(()),
             };
             if let Err(e) = opened {
@@ -268,6 +349,8 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             new_book,
             open_book,
+            resume,
+            read_again,
             clean,
             stop_cleaning,
             close_book,

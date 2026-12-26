@@ -7,8 +7,8 @@ use rusqlite::{params, Connection, OptionalExtension};
 use serde::Serialize;
 use std::path::Path;
 
-/// 2 added `line.doubts`.
-const FORMAT: i64 = 2;
+/// 2 added `line.doubts`, 3 added `page.wanted`.
+const FORMAT: i64 = 3;
 
 const SCHEMA: &str = "
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -19,7 +19,8 @@ CREATE TABLE page (
     height INTEGER NOT NULL,
     image BLOB NOT NULL,
     engine TEXT,
-    error TEXT
+    error TEXT,
+    wanted TEXT
 );
 CREATE TABLE line (
     id INTEGER PRIMARY KEY,
@@ -53,11 +54,41 @@ pub struct PageInfo {
     pub position: u32,
     pub width: u32,
     pub height: u32,
-    /// The engine that read this page, or `None` when it is still waiting.
+    /// The engine that read this page, or `None` when none has yet.
     pub engine: Option<String>,
+    /// The reader this page is waiting for. A page can be read again, so it may have text already.
+    pub wanted: Option<Reader>,
     pub error: Option<String>,
     /// Unsure words in lines nobody has reviewed yet.
     pub doubts: u32,
+}
+
+/// How a page is to be read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Reader {
+    /// The built-in models, on this computer.
+    Offline,
+    /// Google Lens. The page picture is sent to Google.
+    Lens,
+}
+
+impl Reader {
+    fn as_str(self) -> &'static str {
+        match self {
+            Reader::Offline => "offline",
+            Reader::Lens => "lens",
+        }
+    }
+
+    /// A reader this version does not know falls back to the one that sends nothing anywhere.
+    fn parse(s: &str) -> Reader {
+        if s == "lens" {
+            Reader::Lens
+        } else {
+            Reader::Offline
+        }
+    }
 }
 
 impl Project {
@@ -99,19 +130,34 @@ impl Project {
         Ok(self.db.query_row("SELECT value FROM meta WHERE key = 'title'", [], |r| r.get(0))?)
     }
 
-    /// Adds a page at the end. `image` is an encoded PNG or JPEG.
-    pub fn add_page(&mut self, image: &[u8], width: u32, height: u32) -> Result<i64> {
+    /// Adds a page at the end, waiting for `reader`. `image` is an encoded PNG or JPEG.
+    pub fn add_page(&mut self, image: &[u8], width: u32, height: u32, reader: Reader) -> Result<i64> {
         self.db.execute(
-            "INSERT INTO page (position, width, height, image)
-             VALUES ((SELECT COALESCE(MAX(position) + 1, 0) FROM page), ?1, ?2, ?3)",
-            params![width, height, image],
+            "INSERT INTO page (position, width, height, image, wanted)
+             VALUES ((SELECT COALESCE(MAX(position) + 1, 0) FROM page), ?1, ?2, ?3, ?4)",
+            params![width, height, image, reader.as_str()],
         )?;
         Ok(self.db.last_insert_rowid())
     }
 
+    /// Asks for a page to be read, again if it was read before. Its text stays until then.
+    pub fn want(&mut self, page_id: i64, reader: Reader) -> Result<()> {
+        self.db.execute("UPDATE page SET wanted = ?2 WHERE id = ?1", params![page_id, reader.as_str()])?;
+        Ok(())
+    }
+
+    /// Gives up on Google for the waiting pages: unread ones are read offline, others stay as they are.
+    pub fn want_offline_only(&mut self) -> Result<()> {
+        self.db.execute(
+            "UPDATE page SET wanted = CASE WHEN engine IS NULL THEN 'offline' END WHERE wanted IS NOT NULL",
+            [],
+        )?;
+        Ok(())
+    }
+
     pub fn pages(&self) -> Result<Vec<PageInfo>> {
         let mut q = self.db.prepare(
-            "SELECT id, position, width, height, engine, error,
+            "SELECT id, position, width, height, engine, error, wanted,
                     (SELECT COALESCE(SUM(json_array_length(doubts)), 0) FROM line WHERE page_id = page.id AND reviewed = 0)
              FROM page ORDER BY position",
         )?;
@@ -123,7 +169,8 @@ impl Project {
                 height: r.get(3)?,
                 engine: r.get(4)?,
                 error: r.get(5)?,
-                doubts: r.get(6)?,
+                wanted: r.get::<_, Option<String>>(6)?.map(|w| Reader::parse(&w)),
+                doubts: r.get(7)?,
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
@@ -148,8 +195,10 @@ impl Project {
                 ],
             )?;
         }
-        let changed =
-            tx.execute("UPDATE page SET engine = ?2, error = NULL WHERE id = ?1", params![page_id, engine])?;
+        let changed = tx.execute(
+            "UPDATE page SET engine = ?2, error = NULL, wanted = NULL WHERE id = ?1",
+            params![page_id, engine],
+        )?;
         if changed == 0 {
             bail!("page {page_id} is not in this project");
         }
@@ -158,7 +207,7 @@ impl Project {
     }
 
     pub fn set_page_error(&mut self, page_id: i64, error: &str) -> Result<()> {
-        self.db.execute("UPDATE page SET error = ?2 WHERE id = ?1", params![page_id, error])?;
+        self.db.execute("UPDATE page SET error = ?2, wanted = NULL WHERE id = ?1", params![page_id, error])?;
         Ok(())
     }
 
@@ -234,6 +283,12 @@ fn upgrade(db: &mut Connection) -> Result<()> {
     if format < 2 {
         tx.execute_batch("ALTER TABLE line ADD COLUMN doubts TEXT NOT NULL DEFAULT '[]'")?;
     }
+    if format < 3 {
+        tx.execute_batch(
+            "ALTER TABLE page ADD COLUMN wanted TEXT;
+             UPDATE page SET wanted = 'offline' WHERE engine IS NULL AND error IS NULL;",
+        )?;
+    }
     tx.pragma_update(None, "user_version", FORMAT)?;
     Ok(tx.commit()?)
 }
@@ -268,7 +323,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("كتاب الأغاني الجزء ١.alif");
         let mut p = Project::create(&path, "الأغاني").unwrap();
-        let page = p.add_page(b"img", 100, 200).unwrap();
+        let page = p.add_page(b"img", 100, 200, Reader::Offline).unwrap();
         p.set_page_result(page, "test", &[line("قال الشاعز"), line("ثانيا")]).unwrap();
         let id = p.page(page).unwrap().lines[0].id;
         p.edit_line(id, "قال الشاعر").unwrap();
@@ -292,7 +347,7 @@ mod tests {
     fn a_failed_result_leaves_the_old_lines() {
         let dir = tempfile::tempdir().unwrap();
         let mut p = Project::create(&dir.path().join("a.alif"), "t").unwrap();
-        let page = p.add_page(b"img", 1, 1).unwrap();
+        let page = p.add_page(b"img", 1, 1, Reader::Offline).unwrap();
         p.set_page_result(page, "test", &[line("أ")]).unwrap();
         let mut bad = line("ب");
         bad.confidence = f32::NAN; // SQLite stores NaN as NULL, which the table refuses
@@ -304,8 +359,11 @@ mod tests {
     fn pages_report_waiting_done_and_failed() {
         let dir = tempfile::tempdir().unwrap();
         let mut p = Project::create(&dir.path().join("a.alif"), "t").unwrap();
-        let (a, b, _) =
-            (p.add_page(b"1", 1, 1).unwrap(), p.add_page(b"2", 1, 1).unwrap(), p.add_page(b"3", 1, 1).unwrap());
+        let (a, b, _) = (
+            p.add_page(b"1", 1, 1, Reader::Offline).unwrap(),
+            p.add_page(b"2", 1, 1, Reader::Offline).unwrap(),
+            p.add_page(b"3", 1, 1, Reader::Offline).unwrap(),
+        );
         p.set_page_result(a, "waraqa", &[]).unwrap();
         p.set_page_error(b, "broken").unwrap();
         let s: Vec<_> = p.pages().unwrap().into_iter().map(|i| (i.position, i.engine, i.error)).collect();
@@ -317,7 +375,7 @@ mod tests {
     fn doubts_are_counted_until_the_line_is_reviewed() {
         let dir = tempfile::tempdir().unwrap();
         let mut p = Project::create(&dir.path().join("a.alif"), "t").unwrap();
-        let page = p.add_page(b"1", 1, 1).unwrap();
+        let page = p.add_page(b"1", 1, 1, Reader::Offline).unwrap();
         let unsure = Line { doubts: vec![0, 2], ..line("قال الشاعز ثم") };
         p.set_page_result(page, "test", &[unsure.clone(), unsure]).unwrap();
         assert_eq!(p.pages().unwrap()[0].doubts, 4);
@@ -334,15 +392,36 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("a.alif");
         let mut p = Project::create(&path, "t").unwrap();
-        let page = p.add_page(b"1", 1, 1).unwrap();
+        let page = p.add_page(b"1", 1, 1, Reader::Offline).unwrap();
         p.set_page_result(page, "test", &[line("أ")]).unwrap();
-        p.db.execute_batch("ALTER TABLE line DROP COLUMN doubts; PRAGMA user_version = 1;").unwrap();
+        p.add_page(b"2", 1, 1, Reader::Lens).unwrap();
+        p.db.execute_batch(
+            "ALTER TABLE line DROP COLUMN doubts; ALTER TABLE page DROP COLUMN wanted; PRAGMA user_version = 1;",
+        )
+        .unwrap();
         drop(p);
         for _ in 0..2 {
             let p = Project::open(&path).unwrap();
             let l = p.page(page).unwrap().lines[0].clone();
             assert_eq!((l.text.as_str(), l.doubts), ("أ", vec![]));
+            let wanted: Vec<_> = p.pages().unwrap().into_iter().map(|p| p.wanted).collect();
+            assert_eq!(wanted, [None, Some(Reader::Offline)]);
         }
+    }
+
+    #[test]
+    fn giving_up_on_google_keeps_pages_that_have_text() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut p = Project::create(&dir.path().join("a.alif"), "t").unwrap();
+        let read = p.add_page(b"1", 1, 1, Reader::Offline).unwrap();
+        p.add_page(b"2", 1, 1, Reader::Lens).unwrap();
+        p.set_page_result(read, "test", &[line("أ")]).unwrap();
+        p.want(read, Reader::Lens).unwrap();
+        let wanted = |p: &Project| p.pages().unwrap().into_iter().map(|p| p.wanted).collect::<Vec<_>>();
+        assert_eq!(wanted(&p), [Some(Reader::Lens), Some(Reader::Lens)]);
+        p.want_offline_only().unwrap();
+        assert_eq!(wanted(&p), [None, Some(Reader::Offline)]);
+        assert_eq!(p.page(read).unwrap().lines[0].text, "أ");
     }
 
     #[test]

@@ -1,6 +1,6 @@
 use alif_core::Project;
 use alif_export::{write_docx, write_text};
-use alif_ocr::{add_files, clean_files, find_folder, read_waiting, Runtime, Steps, WaraqaEngine};
+use alif_ocr::{add_files, clean_files, find_folder, read_waiting, Reader, Readers, Runtime, Steps};
 use anyhow::{bail, Result};
 use clap::{Parser, Subcommand};
 use std::io::Write;
@@ -33,6 +33,10 @@ enum Command {
         /// Read the pages exactly as they are: no splitting, straightening or trimming first.
         #[arg(long)]
         as_is: bool,
+        /// Read with Google Lens. EVERY PAGE PICTURE IS SENT TO GOOGLE. Without this, nothing
+        /// leaves your computer. It is not an official Google service and can stop working.
+        #[arg(long)]
+        google_lens: bool,
     },
     /// Clean PDFs or pictures and save them, without reading any text.
     Clean {
@@ -65,7 +69,10 @@ enum Command {
 
 fn main() -> Result<()> {
     match Args::parse().command {
-        Command::Read { files, output, project, threads, as_is } => read(files, output, project, threads, as_is),
+        Command::Read { files, output, project, threads, as_is, google_lens } => {
+            let reader = if google_lens { Reader::Lens } else { Reader::Offline };
+            read(files, output, project, threads, as_is, reader)
+        }
         Command::Clean { files, output, no_split, no_straighten, no_trim, no_whiten, no_specks, black_white } => {
             let steps = Steps {
                 split: !no_split,
@@ -82,7 +89,14 @@ fn main() -> Result<()> {
     }
 }
 
-fn read(files: Vec<PathBuf>, output: PathBuf, project: Option<PathBuf>, threads: usize, as_is: bool) -> Result<()> {
+fn read(
+    files: Vec<PathBuf>,
+    output: PathBuf,
+    project: Option<PathBuf>,
+    threads: usize,
+    as_is: bool,
+    reader: Reader,
+) -> Result<()> {
     let kind = output.extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase();
     if !matches!(kind.as_str(), "docx" | "txt") {
         bail!("the output must end in .docx or .txt");
@@ -95,9 +109,9 @@ fn read(files: Vec<PathBuf>, output: PathBuf, project: Option<PathBuf>, threads:
 
     let mut project = Project::create(&path, &title)?;
     let steps = (!as_is).then(Steps::for_reading);
-    add_files(&mut project, &files, &runtime, steps.as_ref(), &mut show("Opening"))?;
-    let mut engine = WaraqaEngine::load(&Runtime::load(&runtime, threads)?, &models)?;
-    read_waiting(&mut project, &mut engine, &mut show("Reading"))?;
+    add_files(&mut project, &files, &runtime, steps.as_ref(), reader, &mut show("Opening"))?;
+    let mut readers = Readers::load(&Runtime::load(&runtime, threads)?, &models)?;
+    read_waiting(&mut project, &mut |reader, image| readers.read(reader, image), &mut show("Reading"))?;
 
     let list = project.pages()?;
     let pages = list.iter().map(|p| project.page(p.id)).collect::<Result<Vec<_>>>()?;

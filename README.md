@@ -1,8 +1,9 @@
 # Alif-OCR
 
 A free, light, Arabic-first OCR app for Windows, Linux and Mac. It turns scanned books and
-documents into text you can review and edit, then saves them as Word files. Everything runs on
-your own computer.
+documents into text you can review and edit, then saves them as Word files. It runs on your own
+computer. Nothing is sent anywhere unless you choose Google Lens as the reader; then the page
+pictures go to Google. That is not an official Google service and can stop working.
 
 **Early development.** There is no release to download yet.
 

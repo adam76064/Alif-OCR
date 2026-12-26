@@ -11,3 +11,5 @@ Docling Heron (https://huggingface.co/docling-project), Apache License 2.0
   The layout model Waraqa trained further.
 ONNX Runtime (https://github.com/microsoft/onnxruntime), MIT License
 PDFium (https://pdfium.googlesource.com/pdfium), Apache License 2.0 and BSD 3-Clause
+chrome-lens-py (https://github.com/bropines/chrome-lens-py), MIT License
+  Showed how to ask Google Lens. crates/alif-ocr/src/lens.rs follows it.

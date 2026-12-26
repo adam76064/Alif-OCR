@@ -26,6 +26,11 @@
   <progress id="progress" hidden></progress>
   <button id="stop" data-t="stop" hidden></button>
 </div>
+<div id="paused" hidden>
+  <span id="paused-text" role="status"></span>
+  <button id="go-on" class="main"></button>
+  <button id="go-offline" data-t="goOffline"></button>
+</div>
 <div id="problem" role="alert" hidden><span id="problem-text"></span> <button id="problem-close" data-t="close"></button></div>
 
 <main id="start">
@@ -38,6 +43,11 @@
     <button id="start-clean" class="choice"><strong data-t="startClean"></strong><span data-t="startCleanMore"></span></button>
   </div>
   <label class="check"><input type="checkbox" id="fix" checked><span data-t="fix"></span></label>
+  <fieldset id="reader">
+    <legend data-t="reader"></legend>
+    <label class="check"><input type="radio" name="reader" value="offline" checked><span data-t="readerOffline"></span></label>
+    <label class="check"><input type="radio" name="reader" value="lens"><span data-t="readerLens"></span></label>
+  </fieldset>
 </main>
 
 <main id="review" hidden>
@@ -46,6 +56,8 @@
     <div class="tools">
       <button id="next-doubt" data-t="nextDoubt" aria-keyshortcuts="F8" title="F8"></button>
       <span id="doubts" role="status"></span>
+      <span class="gap"></span>
+      <button id="again" data-t="again"></button>
     </div>
     <div id="lines"></div>
   </section>
@@ -62,6 +74,21 @@
     <div id="scroll" tabindex="0" data-label="image"><div id="sheet"><img id="image" alt=""><div id="boxes" aria-hidden="true"></div></div></div>
   </section>
 </main>
+<dialog id="lens" aria-labelledby="lens-title" aria-describedby="lens-text">
+  <form method="dialog">
+    <h2 id="lens-title" data-t="lensTitle"></h2>
+    <div id="lens-text">
+      <p data-t="lensSends"></p>
+      <p data-t="lensPrivate"></p>
+      <p data-t="lensUnofficial"></p>
+      <p id="lens-replaces" data-t="lensReplaces" hidden></p>
+    </div>
+    <div class="buttons">
+      <button value="" class="main" data-t="lensNo" autofocus></button>
+      <button value="ok" data-t="lensYes"></button>
+    </div>
+  </form>
+</dialog>
 <dialog id="cleaning" aria-labelledby="cleaning-title">
   <form method="dialog">
     <h2 id="cleaning-title" data-t="startClean"></h2>

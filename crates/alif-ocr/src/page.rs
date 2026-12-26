@@ -4,7 +4,7 @@ use crate::english::{looks_english, EnglishReader};
 use crate::layout::{LayoutFinder, Region};
 use crate::lines::{cut_line, LineFinder};
 use crate::reader::LineReader;
-use crate::{Engine, Runtime};
+use crate::Runtime;
 use alif_core::bidi::is_rtl;
 use alif_core::order::{block_order, reading_order, typical_height};
 use alif_core::{BBox, Line, Page, Role};
@@ -32,12 +32,17 @@ impl WaraqaEngine {
     }
 }
 
-impl Engine for WaraqaEngine {
-    fn name(&self) -> &str {
-        "waraqa-v1"
-    }
+/// A line before its place on the page is known.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Found {
+    pub bbox: BBox,
+    pub text: String,
+    pub confidence: f32,
+    pub doubts: Vec<u32>,
+}
 
-    fn read_page(&mut self, image: &GrayImage) -> Result<Page> {
+impl WaraqaEngine {
+    pub(crate) fn find_lines(&mut self, image: &GrayImage) -> Result<Vec<Found>> {
         let mut boxes = self.lines.find(image)?;
         let mut cuts = Vec::with_capacity(boxes.len());
         let all = boxes.clone();
@@ -53,22 +58,29 @@ impl Engine for WaraqaEngine {
                 }
             }
         }
-        let mut regions = if boxes.is_empty() { Vec::new() } else { self.layout.find(image)? };
-        drop_lone_commentary(&mut regions);
-        let lines: Vec<(Option<usize>, Line)> = boxes
+        Ok(boxes
             .into_iter()
             .zip(readings)
             .filter(|(_, r)| !r.text.is_empty())
-            .map(|(bbox, r)| {
-                let region = region_of(&bbox, &regions);
-                let doubts = r.doubts();
+            .map(|(bbox, r)| Found { bbox, confidence: r.confidence, doubts: r.doubts(), text: r.text })
+            .collect())
+    }
+
+    /// Finds the parts of the page and puts the lines in their place and order.
+    pub(crate) fn build_page(&mut self, image: &GrayImage, found: Vec<Found>) -> Result<Page> {
+        let mut regions = if found.is_empty() { Vec::new() } else { self.layout.find(image)? };
+        drop_lone_commentary(&mut regions);
+        let lines: Vec<(Option<usize>, Line)> = found
+            .into_iter()
+            .map(|f| {
+                let region = region_of(&f.bbox, &regions);
                 let line = Line {
                     id: 0,
-                    bbox,
-                    ocr_text: r.text.clone(),
-                    text: r.text,
-                    confidence: r.confidence,
-                    doubts,
+                    bbox: f.bbox,
+                    ocr_text: f.text.clone(),
+                    text: f.text,
+                    confidence: f.confidence,
+                    doubts: f.doubts,
                     role: region.map_or(Role::Body, |i| regions[i].role),
                     starts_paragraph: false,
                     reviewed: false,

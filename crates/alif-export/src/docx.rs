@@ -67,7 +67,11 @@ pub fn write(pages: &[Page], font: Option<&str>, cut: Cut, out: impl Write + See
     }
     links.push_str("</Relationships>");
     let styles = match font {
-        Some(font) => STYLES.replacen(r#"w:cs="Times New Roman""#, &format!(r#"w:cs="{}""#, escape(font)), 1),
+        Some(font) => STYLES.replacen(
+            r#"w:cs="Times New Roman""#,
+            &format!(r#"w:cs="{}""#, escape(font).replace('"', "&quot;")),
+            1,
+        ),
         None => STYLES.to_owned(),
     };
     let files = [
@@ -491,11 +495,11 @@ pub(crate) mod tests {
         let pages = [page(&[(Role::Body, true, "أول")]), second];
         let mut file = std::io::Cursor::new(Vec::new());
         let cut = |page: usize, p: &Picture| Ok(format!("{page} {}", p.place.x1).into_bytes());
-        write(&pages, Some("Sakkal & Co"), &cut, &mut file).unwrap();
+        write(&pages, Some("Sakkal & \"Co\""), &cut, &mut file).unwrap();
         let mut zip = zip::ZipArchive::new(file).unwrap();
         let mut read = |name: &str| std::io::read_to_string(zip.by_name(name).unwrap()).unwrap();
         assert_eq!(read("word/media/picture1.jpg"), "1 600");
-        assert!(read("word/styles.xml").contains(r#"w:hAnsi="Times New Roman" w:cs="Sakkal &amp; Co"/>"#));
+        assert!(read("word/styles.xml").contains(r#"w:hAnsi="Times New Roman" w:cs="Sakkal &amp; &quot;Co&quot;"/>"#));
         assert!(read("word/_rels/document.xml.rels").contains(r#"Id="picture1""#));
         // Half as wide as the sheet, and half as tall as wide.
         assert!(read("word/document.xml").contains(r#"<wp:extent cx="3780155" cy="1890077"/>"#));

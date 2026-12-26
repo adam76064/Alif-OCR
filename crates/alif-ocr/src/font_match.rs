@@ -32,10 +32,11 @@ impl Fonts {
     }
 
     fn of(all: fontdb::Database) -> Self {
-        let plain = |f: &&fontdb::FaceInfo| f.weight == fontdb::Weight::NORMAL && f.style == fontdb::Style::Normal;
-        let mut list: Vec<(String, fontdb::ID)> = all
-            .faces()
-            .filter(plain)
+        let mut faces: Vec<&fontdb::FaceInfo> = all.faces().filter(|f| f.style == fontdb::Style::Normal).collect();
+        // The plain face of each family. Some call their only one medium or bold.
+        faces.sort_by_key(|f| f.weight.0.abs_diff(fontdb::Weight::NORMAL.0));
+        let mut list: Vec<(String, fontdb::ID)> = faces
+            .into_iter()
             .filter(|f| all.with_face_data(f.id, has_arabic).unwrap_or(false))
             // Hidden system fonts begin with a dot.
             .filter_map(|f| f.families.first().map(|(name, _)| (name.clone(), f.id)))

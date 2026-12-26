@@ -267,7 +267,8 @@ async function pickFont() {
   const list = $("font");
   const like = new Option(closest ? w("fontLike", closest) : w("fontUnlike", USUAL_FONT), "");
   const others = [...new Set([USUAL_FONT, ...names, ...(chosen ? [chosen] : [])])].sort((a, b) => a.localeCompare(b));
-  list.replaceChildren(like, ...others.map((name) => new Option(name, name)));
+  const here = (name) => name === USUAL_FONT || names.includes(name);
+  list.replaceChildren(like, ...others.map((name) => new Option(here(name) ? name : w("fontGone", name), name)));
   list.value = chosen ?? "";
   if (!(await ask($("fonts")))) return undefined;
   if (list.value !== (chosen ?? "")) await invoke("set_font", { name: list.value || null });
@@ -295,10 +296,15 @@ async function openAndShow(command, what, fromFile) {
     lastWork = null;
     say(null);
     await showBook(fromFile);
-    // What was told in between counted the pages of the book before.
-    if (lastWork) showWork(lastWork);
   } finally {
     changing = false;
+  }
+  if (lastWork) {
+    // What was told in between was passed over, and counted the pages of the book before.
+    book = await invoke("book");
+    showPages();
+    if (!current && book.pages.length) await showPage(book.pages[0].id);
+    if (lastWork) showWork(lastWork);
   }
   // The work can fail before the book is shown.
   await showTrouble();

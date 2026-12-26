@@ -1,8 +1,8 @@
 use alif_core::Project;
 use alif_export::{save_book, Kind};
 use alif_ocr::{
-    add_files, book_font, choose_font, clean_files, find_folder, read_waiting, AiSettings, Reader, Readers, Runtime,
-    Service, Steps, Vowels, CORRECT_VERSES, PRICES,
+    add_files, book_font, choose_font, clean_files, find_folder, read_waiting, AiSettings, Fonts, Reader, Readers,
+    Runtime, Service, Steps, Vowels, CORRECT_VERSES, PRICES,
 };
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand, ValueEnum};
@@ -171,6 +171,10 @@ fn read(
 ) -> Result<()> {
     // Known before hours of reading, not after.
     Kind::of(&output)?;
+    let font = font.map(|f| f.trim().to_owned()).filter(|f| !f.is_empty());
+    if let Some(name) = font.as_ref().filter(|name| !Fonts::installed().names().contains(name)) {
+        eprintln!("The font {name} is not on this computer. The file will name it all the same.");
+    }
     let runtime = find_folder("runtime", "ALIF_RUNTIME")?;
     let models = find_folder("models", "ALIF_MODELS")?;
     let folder = tempfile::tempdir()?;

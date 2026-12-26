@@ -4,14 +4,19 @@
 use crate::quran::quran_words;
 use crate::spelling::{is_letter, is_mark};
 use crate::Line;
-use anyhow::{ensure, Context, Result};
+use anyhow::{bail, ensure, Context, Result};
 use serde::Serialize;
 use std::collections::HashMap;
+use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
 use std::ops::Range;
+use std::sync::Mutex;
 
 /// The books, those most often named first.
 pub const BOOKS: [&str; 9] =
     ["bukhari", "muslim", "abu_dawud", "tirmidhi", "nasai", "ibn_maja", "malik", "ahmad", "darimi"];
+
+/// The last line of the file, to know that all of it is there.
+pub const WHOLE: &str = "whole\n";
 
 /// Words looked up together.
 const RUN: usize = 3;
@@ -32,18 +37,21 @@ const NARRATING: [&str; 14] =
 struct Hadith {
     book: u8,
     number: u32,
-    text: Range<usize>,
+    /// Where its words are in the file.
+    place: u64,
+    bytes: u32,
     first_word: usize,
 }
 
 /// The hadith books, ready to be searched.
-pub struct Hadiths {
-    text: String,
+pub struct Hadiths<R> {
+    /// The words stay in the file: they are only needed for a hadith that is found.
+    file: Mutex<R>,
     list: Vec<Hadith>,
     /// The hash of every word, one hadith after the other.
     words: Vec<u32>,
-    /// Where each run of words is: its hash and the place of its first word, in order.
-    runs: Vec<(u32, u32)>,
+    /// The place of the first word of each run of words, in the order of their hashes.
+    runs: Vec<u32>,
 }
 
 /// A hadith found on a page.
@@ -94,37 +102,46 @@ pub fn book_from_csv(book: usize, csv: &str) -> Result<String> {
     Ok(out)
 }
 
-impl Hadiths {
-    /// `text` has one hadith on each line: the place of its book in `BOOKS`, its number and its words, with a tab
-    /// between them.
-    pub fn new(text: String) -> Result<Self> {
+impl<R: Read + Seek> Hadiths<R> {
+    /// `file` has one hadith on each line: the place of its book in `BOOKS`, its number and its words, with a tab
+    /// between them. Its last line is `WHOLE`.
+    pub fn new(file: R) -> Result<Self> {
         let mut list = Vec::new();
         let mut words = Vec::new();
+        let mut file = BufReader::new(file);
+        let mut line = String::new();
         let mut at = 0;
-        for line in text.split_inclusive('\n') {
+        loop {
+            line.clear();
             let start = at;
-            at += line.len();
+            at += file.read_line(&mut line).context("the hadith file is broken")? as u64;
+            if line == WHOLE {
+                break;
+            }
             let mut parts = line.trim_end().splitn(3, '\t');
-            let (Some(book), Some(number), Some(said)) = (parts.next(), parts.next(), parts.next()) else { continue };
+            let (Some(book), Some(number), Some(said)) = (parts.next(), parts.next(), parts.next()) else {
+                bail!("the hadith file is broken");
+            };
             let book: u8 = book.parse().context("the hadith file is broken")?;
             ensure!(usize::from(book) < BOOKS.len(), "the hadith file is broken");
-            let from = start + (said.as_ptr() as usize - line.as_ptr() as usize);
             let number = number.parse().context("the hadith file is broken")?;
-            list.push(Hadith { book, number, text: from..from + said.len(), first_word: words.len() });
+            let place = start + (said.as_ptr() as usize - line.as_ptr() as usize) as u64;
+            list.push(Hadith { book, number, place, bytes: said.len() as u32, first_word: words.len() });
             words.extend(said.split_whitespace().filter_map(hash));
         }
         ensure!(!list.is_empty(), "the hadith file is empty");
         let mut runs = Vec::with_capacity(words.len());
         for (i, h) in list.iter().enumerate() {
             let end = list.get(i + 1).map_or(words.len(), |h| h.first_word);
-            runs.extend(words[h.first_word..end].windows(RUN).zip(h.first_word as u32..).map(|(w, at)| (run(w), at)));
+            runs.extend((h.first_word..end).take((end - h.first_word).saturating_sub(RUN - 1)).map(|at| at as u32));
         }
-        runs.sort_unstable();
-        Ok(Self { text, list, words, runs })
+        words.shrink_to_fit();
+        runs.sort_unstable_by_key(|&at| (run_at(&words, at), at));
+        Ok(Self { file: Mutex::new(file.into_inner()), list, words, runs })
     }
 
     /// The hadiths quoted on a page.
-    pub fn find(&self, lines: &[Line]) -> Vec<Found> {
+    pub fn find(&self, lines: &[Line]) -> Result<Vec<Found>> {
         let page = page_words(lines);
         let mut matches = self.matches(&page);
         matches.sort_by_key(|m| (std::cmp::Reverse(m.same), self.list[m.hadith].book, m.hadith));
@@ -152,12 +169,12 @@ impl Hadiths {
                 continue;
             }
             let hash = run(&[w[0].hash, w[1].hash, w[2].hash]);
-            let from = self.runs.partition_point(|r| r.0 < hash);
-            let places = self.runs[from..].iter().take_while(|r| r.0 == hash).take(COMMON + 1);
+            let from = self.runs.partition_point(|&at| run_at(&self.words, at) < hash);
+            let places = self.runs[from..].iter().take_while(|&&at| run_at(&self.words, at) == hash).take(COMMON + 1);
             if places.clone().count() > COMMON {
                 continue;
             }
-            for &(_, at) in places {
+            for &at in places {
                 let at = at as usize;
                 let hadith = self.list.partition_point(|h| h.first_word <= at) - 1;
                 hits.entry(hadith).or_default().push((i, at - self.list[hadith].first_word));
@@ -198,7 +215,7 @@ impl Hadiths {
         out
     }
 
-    fn found(&self, group: &[Match], page: &[PageWord]) -> Found {
+    fn found(&self, group: &[Match], page: &[PageWord]) -> Result<Found> {
         let best = &group[0];
         let mut sources: Vec<Source> = Vec::new();
         for m in group.iter().filter(|m| m.same * 10 >= best.same * 8) {
@@ -220,7 +237,15 @@ impl Hadiths {
         let hashes = &self.words[h.first_word + first.there.start..h.first_word + first.there.end];
         let here: Vec<u32> = page[first.page.clone()].iter().map(|w| w.hash).collect();
         let same = in_both(hashes, &here);
-        let text = self.text[h.text.clone()].split_whitespace().filter(|w| hash(w).is_some());
+        let mut said = vec![0; h.bytes as usize];
+        {
+            let mut file = self.file.lock().unwrap_or_else(|e| e.into_inner());
+            file.seek(SeekFrom::Start(h.place))
+                .and_then(|_| file.read_exact(&mut said))
+                .context("the hadith file is broken")?;
+        }
+        let said = std::str::from_utf8(&said).context("the hadith file is broken")?;
+        let text = said.split_whitespace().filter(|w| hash(w).is_some());
         let mut words: Vec<_> = text.skip(first.there.start).zip(same).map(|(w, same)| (w.to_owned(), same)).collect();
         // The end of "may God bless him and grant him peace" is not where a hadith starts.
         if let Some(end) = words.iter().take(4).position(|w| w.0 == "وسلم") {
@@ -228,7 +253,7 @@ impl Hadiths {
         }
         let mut lines: Vec<usize> = page[best.page.clone()].iter().map(|w| w.line).collect();
         lines.dedup();
-        Found { lines, sources, words }
+        Ok(Found { lines, sources, words })
     }
 }
 
@@ -303,6 +328,10 @@ fn hash(word: &str) -> Option<u32> {
     any.then_some(hash)
 }
 
+fn run_at(words: &[u32], at: u32) -> u32 {
+    run(&words[at as usize..][..RUN])
+}
+
 fn run(words: &[u32]) -> u32 {
     words.iter().fold(17, |h: u32, &w| (h.rotate_left(11) ^ w).wrapping_mul(0x9E37_79B1))
 }
@@ -311,14 +340,22 @@ fn run(words: &[u32]) -> u32 {
 mod tests {
     use super::*;
     use crate::BBox;
+    use std::io::Cursor;
 
     const INTENTIONS: &str = "حدثنا سفيان قال سمعت عمر بن الخطاب يقول سمعت رسول الله صلى الله عليه وسلم يقول إنما الأعمال بالنيات وإنما لكل امرئ ما نوى فمن كانت هجرته إلى دنيا يصيبها";
 
-    fn hadiths() -> Hadiths {
+    fn hadiths() -> Hadiths<Cursor<String>> {
         let mut text = book_from_csv(0, &format!("\u{feff}\"1\",\" {INTENTIONS} \"\n")).unwrap();
         text += &book_from_csv(1, &format!("\"3530\",\" حدثنا مالك {} \"\r\n", &INTENTIONS[13..])).unwrap();
         text += &book_from_csv(7, "\"5\",\"حدثنا سفيان عن نافع عن ابن عمر عن عمر بن الخطاب \"").unwrap();
-        Hadiths::new(text).unwrap()
+        Hadiths::new(Cursor::new(text + WHOLE)).unwrap()
+    }
+
+    #[test]
+    fn a_file_that_is_cut_short_is_refused() {
+        let text = book_from_csv(0, "\"1\",\"إنما الأعمال بالنيات\"\n\"2\",\"الدين النصيحة\"\n").unwrap();
+        assert!(Hadiths::new(Cursor::new(text.clone() + WHOLE)).is_ok());
+        assert!(Hadiths::new(Cursor::new(text)).is_err());
     }
 
     fn lines(text: &[&str]) -> Vec<Line> {
@@ -328,11 +365,11 @@ mod tests {
     #[test]
     fn a_quoted_hadith_is_found_with_its_differences() {
         let page = lines(&["وقال النبي ﷺ: «انما الأعمالُ بالنيّة،", "وإنما لكل امرىءٍ ما نوى» متفق عليه."]);
-        let found = hadiths().find(&page);
+        let found = hadiths().find(&page).unwrap();
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].lines, [1]);
         let page = lines(&["وقال النبي ﷺ: «انما الأعمالُ بالنياتِ،", "وإنما لكل امرىءٍ ما هوى فمن كانت هجرته» متفق عليه."]);
-        let found = hadiths().find(&page);
+        let found = hadiths().find(&page).unwrap();
         assert_eq!(found[0].lines, [0, 1]);
         let sources: Vec<_> = found[0].sources.iter().map(|s| (s.book, s.number)).collect();
         assert_eq!(sources, [("bukhari", 1), ("muslim", 3530)]);
@@ -344,6 +381,6 @@ mod tests {
     fn narrators_and_common_phrases_are_no_hadith() {
         let page =
             lines(&["حدثنا سفيان عن نافع عن ابن عمر عن عمر بن الخطاب", "رأى أن لكل امرئ ما نوى فمن كانت له حاجة"]);
-        assert_eq!(hadiths().find(&page), []);
+        assert_eq!(hadiths().find(&page).unwrap(), []);
     }
 }

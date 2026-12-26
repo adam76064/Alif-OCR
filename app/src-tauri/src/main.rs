@@ -14,6 +14,7 @@ use alif_ocr::{
 };
 use anyhow::{bail, Context, Result};
 use serde::Serialize;
+use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -26,7 +27,7 @@ struct App {
     /// Set to stop the cleaning job going on, if any.
     cleaning: Mutex<Option<Arc<AtomicBool>>>,
     /// The hadith books, once they were needed.
-    hadiths: Mutex<Option<Arc<Hadiths>>>,
+    hadiths: Mutex<Option<Arc<Hadiths<File>>>>,
 }
 
 struct Book {
@@ -550,8 +551,10 @@ fn has_hadiths(app: AppHandle) -> Answer<bool> {
 
 /// Fetches the hadith books. The window has asked the person before this is called.
 #[tauri::command(async)]
-fn get_hadiths(app: AppHandle) -> Answer<()> {
+fn get_hadiths(app: AppHandle, state: State<App>) -> Answer<()> {
     let to = hadith_file(&app).map_err(text)?;
+    // Windows does not replace a file that is open.
+    *state.hadiths.lock().unwrap_or_else(|e| e.into_inner()) = None;
     let mut told = 0;
     let mut tell = |done: usize, total: usize| {
         if done * 100 / total > told {
@@ -571,14 +574,18 @@ fn hadiths(app: AppHandle, state: State<App>, id: i64) -> Answer<Vec<Found>> {
         if kept.is_none() {
             let read = || {
                 let file = hadith_file(&app)?;
-                let said = std::fs::read_to_string(&file).with_context(|| format!("cannot read {}", file.display()))?;
-                Hadiths::new(said)
+                let found = File::open(&file).context("the hadith file is broken").and_then(Hadiths::new);
+                if found.is_err() {
+                    // So that it is fetched again.
+                    let _ = std::fs::remove_file(&file);
+                }
+                found
             };
             *kept = Some(Arc::new(read().map_err(text)?));
         }
         kept.clone().expect("just read")
     };
-    Ok(books.find(&page.lines))
+    books.find(&page.lines).map_err(text)
 }
 
 /// Corrects the verses that touch some lines of a page, given by their places on it.

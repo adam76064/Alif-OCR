@@ -1,6 +1,6 @@
 //! Fetches the hadith books, once, when the person asks for them.
 
-use alif_core::hadith::book_from_csv;
+use alif_core::hadith::{book_from_csv, WHOLE};
 use anyhow::{anyhow, bail, ensure, Context, Result};
 use std::io::Read;
 use std::path::Path;
@@ -49,6 +49,7 @@ pub fn fetch_hadiths(to: &Path, progress: &mut dyn FnMut(usize, usize)) -> Resul
         done += size;
         text += &book_from_csv(book, std::str::from_utf8(&csv).context("the hadith file is broken")?)?;
     }
+    text += WHOLE;
     if let Some(folder) = to.parent() {
         std::fs::create_dir_all(folder)?;
     }

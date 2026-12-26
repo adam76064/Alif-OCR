@@ -552,11 +552,10 @@ function showLines() {
     hint.textContent = out ? w("leftOut") : "";
     const quran = document.createElement("div");
     quran.className = "hint quran";
-    // Told once for every paragraph.
+    // Told once for every paragraph, poem and table.
     const added = document.createElement("div");
     added.className = "hint added";
-    const above = lines[lines.indexOf(line) - 1];
-    if (line.vowelled && (line.starts_paragraph || !above?.vowelled)) added.textContent = w("tashkeelAdded");
+    if (line.vowelled && !toldAbove(lines, line)) added.textContent = w("tashkeelAdded");
     const hadith = document.createElement("div");
     hadith.className = "hint hadith";
     row.append(back, f, hint, quran, hadith, added);
@@ -619,6 +618,16 @@ function showPicture(line, f) {
   frame.classList.toggle("out", !kept);
   frame.append(part, button);
   return frame;
+}
+
+/** Whether the note about added tashkeel already stands above, in the same paragraph, poem or table. */
+function toldAbove(lines, line) {
+  const oneBlock = (a, b) =>
+    a.role === b.role && (inTable(b) ? a.cell?.table === b.cell.table : b.role === "verse" || !b.starts_paragraph);
+  for (let i = lines.indexOf(line); i > 0 && oneBlock(lines[i - 1], lines[i]); i--) {
+    if (lines[i - 1].vowelled) return true;
+  }
+  return false;
 }
 
 const inTable = (line) => line?.role === "table" && Boolean(line.cell);
@@ -699,7 +708,14 @@ async function showVerses() {
 async function showHadiths() {
   if (!$("find-hadiths").checked) return;
   const { id } = current;
-  const found = await invoke("hadiths", { id });
+  let found;
+  try {
+    found = await invoke("hadiths", { id });
+  } catch (e) {
+    if (!/^the hadith file/.test(e)) throw e;
+    $("hadith-broken").hidden = false;
+    return findHadiths(true);
+  }
   if (current?.id !== id) return;
   const { lines } = current.page;
   for (const el of $("lines").querySelectorAll(".hadith")) el.replaceChildren();
@@ -737,7 +753,9 @@ const findHadiths = guard(async (on) => {
   const box = $("find-hadiths");
   if (on && !(await invoke("has_hadiths"))) {
     box.checked = false;
-    if (!(await ask($("get-hadiths")))) return;
+    const yes = await ask($("get-hadiths"));
+    $("hadith-broken").hidden = true;
+    if (!yes) return;
     box.disabled = true;
     try {
       say(w("hadithGetting"), 0, 100);
@@ -765,6 +783,7 @@ async function addTashkeel(lines) {
   const line = cursor;
   const { scrollTop } = $("text-side");
   $("tashkeel").disabled = true;
+  if (!working) say(null);
   try {
     if (!(await invoke("add_tashkeel", { id, lines }))) return say(w("tashkeelNone"));
   } finally {
@@ -1070,6 +1089,7 @@ const undo = guard(async () => {
   await saveTyping();
   const last = await invoke("undo");
   if (!last) return;
+  if (!working) say(null);
   book = await invoke("book");
   await showPage(last[0], last[1]);
 });

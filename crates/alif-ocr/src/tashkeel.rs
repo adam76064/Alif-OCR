@@ -36,6 +36,7 @@ const MARKS: [&str; 15] = [
     "\u{651}",
 ];
 const SHADDA: char = '\u{651}';
+const TWO_FATHAS: char = '\u{64B}';
 /// Letters looked at together. The model was made for no more than about a thousand.
 const MOST: usize = 600;
 /// Words before a cut that are looked at again. Without them the first word after it came out wrong 32 times in
@@ -57,6 +58,7 @@ impl Vowels {
     pub fn add(&mut self, lines: &mut [Line], chosen: impl Fn(&Line) -> bool) -> Result<Vec<usize>> {
         let mut words: Vec<Vec<String>> =
             lines.iter().map(|l| l.text.split_whitespace().map(str::to_owned).collect()).collect();
+        let mut touched = vec![false; lines.len()];
         let mut verse = HashMap::new();
         for w in quran_words(lines) {
             verse.insert((w.line, w.word), w.vowelled);
@@ -95,7 +97,10 @@ impl Vowels {
                             Some(None) => continue,
                             None => with(core, marks),
                         };
-                        words[*i][*k] = words[*i][*k].replacen(core, &new, 1);
+                        if new != *core {
+                            words[*i][*k] = words[*i][*k].replacen(core, &new, 1);
+                            touched[*i] = true;
+                        }
                     }
                 }
                 from = to;
@@ -103,9 +108,8 @@ impl Vowels {
         }
         let mut changed = Vec::new();
         for (i, (line, words)) in lines.iter_mut().zip(words).enumerate() {
-            let text = words.join(" ");
-            if chosen(line) && text != line.text {
-                line.text = text;
+            if touched[i] && chosen(line) {
+                line.text = words.join(" ");
                 line.vowelled = true;
                 // Nobody has looked at the new marks yet.
                 line.reviewed = false;
@@ -176,11 +180,13 @@ fn with(word: &str, marks: &[&str]) -> String {
         while let Some(m) = chars.next_if(|&m| is_mark(m)) {
             printed.push(m);
         }
+        // Many books print the two fathas on the alef, the model puts them on the letter before it.
+        let on_alef = matches!(chars.peek(), Some('ا' | 'ى')) && chars.clone().nth(1) == Some(TWO_FATHAS);
         if printed.is_empty() {
-            out.push_str(new);
+            out.extend(new.chars().filter(|&m| !on_alef || m != TWO_FATHAS));
         } else if printed.chars().eq([SHADDA]) {
             out.push(SHADDA);
-            out.extend(new.chars().filter(|&m| m != SHADDA && m != '\u{652}'));
+            out.extend(new.chars().filter(|&m| m != SHADDA && m != '\u{652}' && (!on_alef || m != TWO_FATHAS)));
         } else {
             out.push_str(&printed);
         }
@@ -206,6 +212,15 @@ mod tests {
         same(&with("علّم", &marks), "عَلَّمَ");
         same(&with("عُلم", &marks), "عُلَّمَ");
         same(&with("عِلْم", &marks), "عِلْم");
+    }
+
+    #[test]
+    fn two_fathas_on_the_alef_are_not_put_twice() {
+        same(&with("علماً", &["\u{650}", "\u{652}", "\u{64B}", ""]), "عِلْماً");
+        same(&with("علما", &["\u{650}", "\u{652}", "\u{64B}", ""]), "عِلْمًا");
+        let marks = ["\u{64F}", "\u{652}", "\u{64E}", "\u{650}", "\u{651}\u{64B}", ""];
+        same(&with("مستقلّاً", &marks), "مُسْتَقِلّاً");
+        same(&with("هدىً", &["\u{64F}", "\u{64B}", ""]), "هُدىً");
     }
 
     #[test]

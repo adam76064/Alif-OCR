@@ -42,6 +42,11 @@ The app can add tashkeel, only when you ask: to a paragraph or a page in the win
 `--tashkeel`. Printed marks stay, and clear Quran verses take theirs from the Quran text. The rest is a guess: about
 6 words in 100 came out wrong on old books. The window says where the app added it, and Undo takes it away.
 
+## Pictures
+
+Pictures on a page are cut out and kept, in colour, in Word files and e-books. In the window each has a button to
+leave it out. Words inside a picture stay part of it and are not saved as text.
+
 ## Hadiths
 
 The app can tell where a quoted hadith stands in the nine books and show the differences in wording. It never

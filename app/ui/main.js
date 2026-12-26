@@ -406,14 +406,16 @@ function showPages() {
   $("next").disabled = at < 0 || at >= book.pages.length - 1;
 }
 
+// Every book numbers its pages from 1, so the book is part of the address.
+const pageAddress = (id) => `${convertFileSrc(String(id), "page")}?${encodeURIComponent(book.path)}&${turned}`;
+
 async function showPage(id, line) {
   await saveTyping();
   const page = await invoke("page", { id });
   const moved = current?.id !== id;
   current = { id, page };
   if (moved) {
-    // Every book numbers its pages from 1, so the book is part of the address.
-    $("image").src = `${convertFileSrc(String(id), "page")}?${encodeURIComponent(book.path)}&${turned}`;
+    $("image").src = pageAddress(id);
     $("scroll").scrollTop = 0;
     $("text-side").scrollTop = 0;
   }
@@ -545,7 +547,9 @@ function showLines() {
     back.setAttribute("aria-hidden", "true");
     const hint = document.createElement("div");
     hint.className = "hint";
-    hint.textContent = ["header", "page_number"].includes(line.role) ? w("leftOut") : "";
+    // The words inside a picture are saved only as part of it.
+    const out = (["header", "page_number"].includes(line.role) && !isPicture(line)) || (line.role === "figure" && line.text);
+    hint.textContent = out ? w("leftOut") : "";
     const quran = document.createElement("div");
     quran.className = "hint quran";
     // Told once for every paragraph.
@@ -556,6 +560,7 @@ function showLines() {
     const hadith = document.createElement("div");
     hadith.className = "hint hadith";
     row.append(back, f, hint, quran, hadith, added);
+    if (isPicture(line)) row.append(showPicture(line, f));
     if (line.bold) row.classList.add("bold");
     if (line.align) row.classList.add(line.align);
     // The halves of a verse stand side by side, as in the book.
@@ -586,6 +591,34 @@ function showLines() {
   guard(showNotes)();
   guard(showVerses)();
   guard(showHadiths)();
+}
+
+/** A picture in the page has no text of its own. One that is left out of the saved files has another kind. */
+const isPicture = (line) => !line.text && !line.ocr_text && !line.cell;
+
+/** Shows a picture as cut from the page, with a button to leave it out of the saved files or put it back. */
+function showPicture(line, f) {
+  const { width, height } = current.page;
+  const { x0, y0, x1, y1 } = line.bbox;
+  const kept = line.role === "figure";
+  f.hidden = true;
+  const frame = document.createElement("div");
+  frame.className = "picture";
+  const part = document.createElement("div");
+  part.role = "img";
+  part.ariaLabel = w("picture");
+  part.style.aspectRatio = `${x1 - x0} / ${y1 - y0}`;
+  part.style.width = `${(100 * (x1 - x0)) / width}%`;
+  part.style.backgroundImage = `url("${pageAddress(current.id)}")`;
+  part.style.backgroundSize = `${(100 * width) / (x1 - x0)}% ${(100 * height) / (y1 - y0)}%`;
+  const at = (from, size, whole) => (whole > size ? (100 * from) / (whole - size) : 0);
+  part.style.backgroundPosition = `${at(x0, x1 - x0, width)}% ${at(y0, y1 - y0, height)}%`;
+  const button = document.createElement("button");
+  button.textContent = w(kept ? "pictureOut" : "pictureBack");
+  button.onclick = () => format({ role: kept ? "header" : "figure" }, [line.id]);
+  frame.classList.toggle("out", !kept);
+  frame.append(part, button);
+  return frame;
 }
 
 const inTable = (line) => line?.role === "table" && Boolean(line.cell);
@@ -814,8 +847,8 @@ const format = guard(async (change, ids = chosen) => {
 const changeKind = guard(async (role) => {
   const { lines } = current.page;
   const tables = lines.filter((l) => inTable(l) && chosen.includes(l.id)).map((l) => l.cell.table);
-  const picked = lines.filter((l) => chosen.includes(l.id) || (inTable(l) && tables.includes(l.cell.table)));
-  if (role !== "table") return format({ role }, tables.length ? picked.map((l) => l.id) : chosen);
+  const picked = lines.filter((l) => (chosen.includes(l.id) && !isPicture(l)) || (inTable(l) && tables.includes(l.cell.table)));
+  if (role !== "table") return format({ role }, picked.map((l) => l.id));
   try {
     await arrange("new_table", { lines: picked.map((l) => lines.indexOf(l)) });
   } finally {
@@ -992,7 +1025,7 @@ $("lines").addEventListener("focusout", guard(saveTyping));
 
 // Enter accepts the line and goes to the next one; the arrows move without accepting.
 $("lines").addEventListener("keydown", (e) => {
-  const fields = [...$("lines").querySelectorAll("textarea")];
+  const fields = [...$("lines").querySelectorAll("textarea:not([hidden])")];
   const at = fields.indexOf(e.target);
   if (e.key === "Enter" && !e.isComposing) {
     e.preventDefault();

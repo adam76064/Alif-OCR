@@ -1,7 +1,7 @@
 //! Joins the lines of a page into paragraphs.
 
 use crate::table::cell_of;
-use crate::{Align, Cell, Page, Role};
+use crate::{Align, BBox, Cell, Page, Role};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Paragraph {
@@ -14,17 +14,33 @@ pub struct Paragraph {
     pub first_line: i64,
     /// The table cell it is in. A cell without text has one empty paragraph.
     pub cell: Option<Cell>,
+    /// The place of a picture on the page. It has no text.
+    pub picture: Option<BBox>,
 }
 
-/// The paragraphs of a page. Running headers and page numbers are left out.
+/// The paragraphs of a page. Running headers, page numbers and the words inside pictures are
+/// left out.
 pub fn paragraphs(page: &Page) -> Vec<Paragraph> {
     let mut out: Vec<Paragraph> = Vec::new();
     let mut open = false;
     for line in &page.lines {
         let text = line.text.trim();
+        if line.is_picture() {
+            out.push(Paragraph {
+                role: line.role,
+                text: String::new(),
+                align: None,
+                bold: false,
+                first_line: line.id,
+                cell: None,
+                picture: Some(line.bbox),
+            });
+            open = false;
+            continue;
+        }
         let cell = cell_of(line);
         let new_cell = cell.is_some() && out.last().is_none_or(|p| p.cell != cell);
-        if text.is_empty() && !new_cell || matches!(line.role, Role::Header | Role::PageNumber) {
+        if text.is_empty() && !new_cell || matches!(line.role, Role::Header | Role::PageNumber | Role::Figure) {
             // A paragraph that started on an emptied line starts on the next one instead.
             open &= !line.starts_paragraph;
             continue;
@@ -43,6 +59,7 @@ pub fn paragraphs(page: &Page) -> Vec<Paragraph> {
                 bold: line.bold,
                 first_line: line.id,
                 cell,
+                picture: None,
             }),
         }
         open = true;
@@ -114,6 +131,19 @@ pub(crate) mod tests {
             (Role::PageNumber, true, "٣"),
         ]);
         assert_eq!(texts(&p), ["أول تتمة", "reading", "ثالث"]);
+    }
+
+    #[test]
+    fn a_picture_stands_alone_and_the_words_in_it_are_left_out() {
+        let p = page(&[
+            (Role::Body, true, "قبل"),
+            (Role::Figure, true, ""),
+            (Role::Figure, true, "كلمة في الصورة"),
+            (Role::Body, false, "بعد"),
+        ]);
+        let found = paragraphs(&p);
+        assert_eq!(found.iter().map(|p| p.picture.is_some()).collect::<Vec<_>>(), [false, true, false]);
+        assert_eq!(found[2].text, "بعد");
     }
 
     #[test]

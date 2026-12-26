@@ -1,7 +1,7 @@
 //! Saves page pictures: as one PDF, with or without text to search, or as a folder of pictures.
 
 use alif_core::bidi::visual_from_logical;
-use alif_core::Page;
+use alif_core::{BBox, Page};
 use anyhow::{Context, Result};
 use image::codecs::jpeg::JpegEncoder;
 use image::{GrayImage, ImageDecoder, ImageFormat, ImageReader, RgbImage};
@@ -191,6 +191,17 @@ impl PicturePdf {
         self.at += bytes.len();
         Ok(())
     }
+}
+
+/// A part of a page picture, as a JPEG of its own.
+pub fn cut(page: &[u8], place: &BBox) -> Result<Vec<u8>> {
+    let page = image::load_from_memory(page).context("a saved page image is damaged")?;
+    let (x, y) = (place.x0.max(0.0) as u32, place.y0.max(0.0) as u32);
+    let (x, y) = (x.min(page.width() - 1), y.min(page.height() - 1));
+    let part = page.crop_imm(x, y, (place.width() as u32).max(1), (place.height() as u32).max(1));
+    let mut jpeg = Vec::new();
+    JpegEncoder::new_with_quality(&mut jpeg, 92).encode_image(&part)?;
+    Ok(jpeg)
 }
 
 /// Saves one page as `001.png`, `002.jpg`... in `folder`. Black and white pages become PNG.

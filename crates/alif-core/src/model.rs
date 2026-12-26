@@ -137,6 +137,13 @@ impl Line {
     }
 }
 
+impl Line {
+    /// Whether this is a picture in the page and not text.
+    pub fn is_picture(&self) -> bool {
+        self.role == Role::Figure && self.text.is_empty() && self.ocr_text.is_empty()
+    }
+}
+
 /// One page, with its lines in reading order.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Page {

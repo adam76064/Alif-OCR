@@ -94,7 +94,7 @@ impl WaraqaEngine {
     /// Finds the parts of the page and puts the lines in their place and order.
     pub(crate) fn build_page(&mut self, image: &GrayImage, found: Vec<Found>, mut grids: Vec<Grid>) -> Result<Page> {
         let found = join_words(found);
-        let mut regions = if found.is_empty() { Vec::new() } else { self.layout.find(image)? };
+        let mut regions = self.layout.find(image)?;
         drop_lone_commentary(&mut regions);
         // Two columns in a frame can look like a small table.
         let is_table = |g: &Grid| {
@@ -119,10 +119,38 @@ impl WaraqaEngine {
                 (region, line)
             })
             .collect();
-        let mut lines = arrange(into_tables(in_plain_columns(in_likely_tables(lines, &regions), &grids), grids));
+        let mut lines = into_tables(in_plain_columns(in_likely_tables(lines, &regions), &grids), grids);
+        add_pictures(&mut lines, &regions, image);
+        let mut lines = arrange(lines);
         settle_final_yeh(&mut lines);
         Ok(Page { index: 0, width: image.width(), height: image.height(), lines })
     }
+}
+
+/// Adds a line without text for every picture. What is mostly text is no picture, and its lines are read as usual.
+fn add_pictures(lines: &mut Vec<(Option<usize>, Line)>, regions: &[Region], image: &GrayImage) {
+    let page = BBox::new(0.0, 0.0, image.width() as f32, image.height() as f32);
+    let mut figures: Vec<&Region> = regions.iter().filter(|r| r.role == Role::Figure && r.score >= 0.5).collect();
+    figures.sort_by(|a, b| b.bbox.area().total_cmp(&a.bbox.area()));
+    let mut pictures: Vec<BBox> = Vec::new();
+    for figure in figures {
+        let f = &figure.bbox;
+        let place = BBox::new(f.x0.max(page.x0), f.y0.max(page.y0), f.x1.min(page.x1), f.y1.min(page.y1));
+        let covers = |b: &BBox| b.intersection(&place);
+        let text: f32 = lines.iter().filter(|(_, l)| !l.text.is_empty()).map(|(_, l)| covers(&l.bbox)).sum();
+        let table = lines.iter().any(|(_, l)| l.cell.is_some() && covers(&l.bbox) > 0.5 * l.bbox.area());
+        let seen = pictures.iter().any(|p| covers(p) > 0.5 * place.area());
+        if place.area() > 0.005 * page.area() && text < 0.3 * place.area() && !table && !seen {
+            pictures.push(place);
+        }
+    }
+    for (_, l) in lines.iter_mut().filter(|(_, l)| l.role == Role::Figure) {
+        if !pictures.iter().any(|p| p.intersection(&l.bbox) > 0.5 * l.bbox.area()) {
+            l.role = Role::Body;
+        }
+    }
+    let line = |(k, p): (usize, BBox)| (Some(PICTURES + k), Line { role: Role::Figure, ..Line::new(p, "") });
+    lines.extend(pictures.into_iter().enumerate().map(line));
 }
 
 /// Lines in what may be a table count as such when they stand in rows and columns.
@@ -318,7 +346,7 @@ fn region_of(line: &BBox, regions: &[Region]) -> Option<usize> {
 /// Puts lines in reading order: running header, text, footnotes, page number. Lines of one region
 /// stay together, and so do the verses of a poem.
 fn arrange(lines: Vec<(Option<usize>, Line)>) -> Vec<Line> {
-    let height = typical_height(lines.iter().map(|(_, l)| &l.bbox));
+    let height = typical_height(lines.iter().filter(|(_, l)| !l.is_picture()).map(|(_, l)| &l.bbox));
     let (regions, mut lines): (Vec<Option<usize>>, Vec<Line>) = lines.into_iter().unzip();
     let poems = find_poems(&lines);
     let areas: Vec<BBox> = poems.iter().map(|p| poem_area(p, &lines)).collect();
@@ -420,6 +448,7 @@ const LOOSE: usize = usize::MAX;
 const POEMS: usize = usize::MAX / 2;
 const TABLES: usize = usize::MAX / 4;
 const PLAIN_TABLES: usize = usize::MAX / 8;
+const PICTURES: usize = usize::MAX / 16;
 
 fn poem_area(poem: &[Verse], lines: &[Line]) -> BBox {
     let boxes = poem.iter().map(|&(a, b)| lines[a].bbox.union(&lines[b].bbox));

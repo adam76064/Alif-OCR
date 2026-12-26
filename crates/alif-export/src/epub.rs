@@ -1,8 +1,9 @@
 //! A book for phones and e-readers. The text flows from page to page, and footnotes open where they are.
 
 use crate::docx::{escape, right_to_left};
+use crate::Cut;
 use alif_core::table::shape;
-use alif_core::{link_notes, paragraphs, Align, Note, Page, Paragraph, Role};
+use alif_core::{link_notes, paragraphs, Align, BBox, Note, Page, Paragraph, Role};
 use anyhow::Result;
 use std::fmt::Write as _;
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -41,8 +42,8 @@ struct Part {
     notes: String,
 }
 
-pub fn write(title: &str, pages: &[Page], out: impl Write + Seek) -> Result<()> {
-    let parts = parts(title, pages);
+pub fn write(title: &str, pages: &[Page], cut: Cut, out: impl Write + Seek) -> Result<()> {
+    let (parts, pictures) = parts(title, pages);
     let mut zip = ZipWriter::new(out);
     // E-readers look for this file first, and not compressed.
     zip.start_file("mimetype", SimpleFileOptions::default().compression_method(CompressionMethod::Stored))?;
@@ -65,6 +66,9 @@ pub fn write(title: &str, pages: &[Page], out: impl Write + Seek) -> Result<()> 
         let _ = write!(order, r#"<itemref idref="p{n}"/>"#);
         let _ = write!(contents, r#"<li><a href="part{n}.xhtml">{}</a></li>"#, escape(&part.title));
     }
+    for n in 1..=pictures.len() {
+        let _ = write!(files, r#"<item id="picture{n}" href="picture{n}.jpg" media-type="image/jpeg"/>"#);
+    }
     let contents = format!(r#"<nav epub:type="toc"><h2>{}</h2><ol>{contents}</ol></nav>"#, escape(title));
     put("OEBPS/contents.xhtml", &page(title, &contents, direction, language))?;
     let mut mark = DefaultHasher::new();
@@ -79,6 +83,11 @@ pub fn write(title: &str, pages: &[Page], out: impl Write + Seek) -> Result<()> 
             now()
         ),
     )?;
+    for (n, (page, place)) in pictures.iter().enumerate() {
+        let packed = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
+        zip.start_file(format!("OEBPS/picture{}.jpg", n + 1), packed)?;
+        zip.write_all(&cut(*page, place)?)?;
+    }
     zip.finish()?.flush()?;
     Ok(())
 }
@@ -103,18 +112,31 @@ fn page(title: &str, body: &str, direction: &str, language: &str) -> String {
     )
 }
 
-fn parts(title: &str, pages: &[Page]) -> Vec<Part> {
+/// The parts of the book, and its pictures: the page of each, and its place there.
+fn parts(title: &str, pages: &[Page]) -> (Vec<Part>, Vec<(usize, BBox)>) {
     let new = |title: &str| Part { title: title.into(), body: String::new(), notes: String::new() };
     let mut parts = vec![new(title)];
+    let mut pictures = Vec::new();
     let mut count = 0;
     // Set while the last paragraph of a page may go on on the next one.
     let mut open = false;
-    for page in pages {
+    for (number, page) in pages.iter().enumerate() {
         let text = link_notes(paragraphs(page));
         let last_body = text.paragraphs.iter().rposition(|p| p.role == Role::Body);
         for (i, p) in text.paragraphs.iter().enumerate() {
             let notes: Vec<&Note> = text.notes.iter().filter(|n| n.paragraph == i).collect();
             let mut part = parts.last_mut().expect("there is always a part");
+            if let Some(place) = p.picture {
+                close(part, &mut open);
+                pictures.push((number, place));
+                let width = (100.0 * place.width() / page.width as f32).clamp(1.0, 100.0);
+                let _ = writeln!(
+                    part.body,
+                    r#"<p class="center"><img src="picture{}.jpg" alt="" style="width: {width:.0}%"/></p>"#,
+                    pictures.len()
+                );
+                continue;
+            }
             if let Some(cell) = p.cell {
                 close(part, &mut open);
                 let before = i.checked_sub(1).and_then(|i| text.paragraphs[i].cell).filter(|c| c.table == cell.table);
@@ -178,7 +200,7 @@ fn parts(title: &str, pages: &[Page]) -> Vec<Part> {
         }
     }
     close(parts.last_mut().expect("there is always a part"), &mut open);
-    parts
+    (parts, pictures)
 }
 
 fn close(part: &mut Part, open: &mut bool) {
@@ -281,7 +303,7 @@ mod tests {
     fn a_sentence_goes_on_over_the_page() {
         let first = page(&[(Role::Heading, true, "باب"), (Role::Body, true, "قال الرجل"), (Role::Header, true, "رأس")]);
         let second = page(&[(Role::Body, true, "لصاحبه (١) نعم."), (Role::Footnote, true, "(١) هو زيد & عمرو")]);
-        let parts = parts("x", &[first, second.clone(), second]);
+        let parts = parts("x", &[first, second.clone(), second]).0;
         assert_eq!((parts.len(), parts[0].title.as_str()), (1, "باب"));
         let body = &parts[0].body;
         assert!(body.starts_with(r##"<h2 dir="rtl">باب</h2><p dir="rtl">قال الرجل لصاحبه <sup><a epub:type="noteref" id="r1" href="#n1">(١)</a></sup> نعم.</p>"##), "{body}");

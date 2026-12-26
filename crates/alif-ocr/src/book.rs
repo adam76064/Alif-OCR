@@ -11,7 +11,7 @@ use alif_core::{NewPage, Page, Project};
 use alif_export::{write_picture, PicturePdf};
 use anyhow::{anyhow, bail, Context, Result};
 use image::codecs::jpeg::JpegEncoder;
-use image::{GrayImage, Luma, RgbImage};
+use image::{GrayImage, ImageBuffer, Luma, PixelWithColorType, Rgb, RgbImage};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
@@ -216,7 +216,11 @@ pub fn add_files(
 fn new_page(page: Result<PagePicture>) -> Result<NewPage> {
     match page {
         Ok(page) => {
-            let new = encode(&image::imageops::grayscale(&page.image))?;
+            let new = if is_coloured(&page.image) {
+                encode(&page.image)?
+            } else {
+                encode(&image::imageops::grayscale(&page.image))?
+            };
             Ok(NewPage { printed: page.printed, ..new })
         }
         Err(e) => {
@@ -226,7 +230,19 @@ fn new_page(page: Result<PagePicture>) -> Result<NewPage> {
     }
 }
 
-fn encode(image: &GrayImage) -> Result<NewPage> {
+/// Whether a page has more colour than old paper has. Only then is the colour worth its place in the book.
+fn is_coloured(image: &RgbImage) -> bool {
+    let strong = |p: &&Rgb<u8>| {
+        let [r, g, b] = p.0.map(i32::from);
+        // Paper turns yellow or brown: from red over green to blue.
+        let paper = r >= g && g >= b;
+        r.max(g).max(b) - r.min(g).min(b) > if paper { 90 } else { 40 }
+    };
+    let seen = image.pixels().step_by(7);
+    seen.clone().filter(strong).count() * 200 > seen.len()
+}
+
+fn encode<P: PixelWithColorType<Subpixel = u8>>(image: &ImageBuffer<P, Vec<u8>>) -> Result<NewPage> {
     let mut jpeg = Vec::new();
     JpegEncoder::new_with_quality(&mut jpeg, 90).encode_image(image)?;
     Ok(NewPage { image: jpeg, width: image.width(), height: image.height(), error: None, printed: Vec::new() })
@@ -235,7 +251,12 @@ fn encode(image: &GrayImage) -> Result<NewPage> {
 /// Turns a page a quarter to the right and asks for it to be read again on this computer.
 pub fn turn_page(project: &mut Project, page_id: i64) -> Result<()> {
     let image = image::load_from_memory(&project.image(page_id)?).context("a saved page image is damaged")?;
-    project.replace_picture(page_id, &encode(&image::imageops::rotate90(&image.into_luma8()))?, Reader::Offline)
+    let turned = if image.color().has_color() {
+        encode(&image::imageops::rotate90(&image.into_rgb8()))?
+    } else {
+        encode(&image::imageops::rotate90(&image.into_luma8()))?
+    };
+    project.replace_picture(page_id, &turned, Reader::Offline)
 }
 
 /// Reads every waiting page with `read`, which is usually [`Readers::read`]. A page that fails is

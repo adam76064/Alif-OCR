@@ -1,25 +1,26 @@
 //! A small Word file writer. Arabic is stored the way Word itself does it: right-to-left
 //! paragraphs, with every run marked by its direction.
 
+use crate::Cut;
 use alif_core::bidi::is_rtl;
 use alif_core::table::{shape, Shape};
-use alif_core::{link_notes, paragraphs, Align, Cell, Note, Page, PageText, Paragraph, Role};
+use alif_core::{link_notes, paragraphs, Align, BBox, Cell, Note, Page, PageText, Paragraph, Role};
 use anyhow::Result;
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::io::{Seek, Write};
 use std::ops::Range;
 use zip::write::SimpleFileOptions;
-use zip::ZipWriter;
+use zip::{CompressionMethod, ZipWriter};
 
 const TYPES: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/><Override PartName="/word/settings.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml"/><Override PartName="/word/footnotes.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footnotes+xml"/></Types>"#;
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Default Extension="jpg" ContentType="image/jpeg"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/><Override PartName="/word/settings.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml"/><Override PartName="/word/footnotes.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footnotes+xml"/></Types>"#;
 
 const RELS: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>"#;
 
 const DOCUMENT_RELS: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings" Target="settings.xml"/><Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/footnotes" Target="footnotes.xml"/></Relationships>"#;
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings" Target="settings.xml"/><Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/footnotes" Target="footnotes.xml"/>"#;
 
 const SETTINGS: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <w:settings xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:footnotePr><w:numRestart w:val="eachPage"/><w:footnote w:id="-1"/><w:footnote w:id="0"/></w:footnotePr><w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/></w:compat></w:settings>"#;
@@ -48,14 +49,27 @@ const STYLES: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <w:style w:type="paragraph" w:styleId="Caption"><w:name w:val="caption"/><w:basedOn w:val="Normal"/><w:pPr><w:jc w:val="center"/></w:pPr><w:rPr><w:sz w:val="22"/><w:szCs w:val="26"/></w:rPr></w:style>
 </w:styles>"#;
 
+/// Sizes in Word's units, 914,400 to an inch: a sheet of A4, and the most a picture can take of it.
+const SHEET: f32 = 7_560_310.0;
+const WIDEST: f32 = 6_120_130.0;
+const TALLEST: f32 = 8_800_000.0;
+
 /// Writes a Word file with one Word page for each book page.
-pub fn write(pages: &[Page], out: impl Write + Seek) -> Result<()> {
+pub fn write(pages: &[Page], cut: Cut, out: impl Write + Seek) -> Result<()> {
     let mut zip = ZipWriter::new(out);
-    let (document, footnotes) = document(pages);
+    let Book { body: document, notes: footnotes, pictures, .. } = document(pages);
+    let mut links = DOCUMENT_RELS.to_owned();
+    for n in 1..=pictures.len() {
+        let _ = write!(
+            links,
+            r#"<Relationship Id="picture{n}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/picture{n}.jpg"/>"#
+        );
+    }
+    links.push_str("</Relationships>");
     let files = [
         ("[Content_Types].xml", TYPES),
         ("_rels/.rels", RELS),
-        ("word/_rels/document.xml.rels", DOCUMENT_RELS),
+        ("word/_rels/document.xml.rels", &links),
         ("word/styles.xml", STYLES),
         ("word/settings.xml", SETTINGS),
         ("word/footnotes.xml", &footnotes),
@@ -65,12 +79,17 @@ pub fn write(pages: &[Page], out: impl Write + Seek) -> Result<()> {
         zip.start_file(name, SimpleFileOptions::default())?;
         zip.write_all(content.as_bytes())?;
     }
+    for (n, (page, place)) in pictures.iter().enumerate() {
+        let packed = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
+        zip.start_file(format!("word/media/picture{}.jpg", n + 1), packed)?;
+        zip.write_all(&cut(*page, place)?)?;
+    }
     zip.finish()?.flush()?;
     Ok(())
 }
 
-/// The text of the book and its footnotes.
-fn document(pages: &[Page]) -> (String, String) {
+/// The text of the book, its footnotes and its pictures.
+fn document(pages: &[Page]) -> Book {
     const OPEN: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 "#;
     const SPACE: &str = r#"xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main""#;
@@ -79,13 +98,14 @@ fn document(pages: &[Page]) -> (String, String) {
         notes: format!("{OPEN}<w:footnotes {SPACE}>{SEPARATORS}"),
         count: 0,
         numbered: true,
+        pictures: Vec::new(),
     };
     for (n, page) in pages.iter().enumerate() {
-        book.page(page, n > 0);
+        book.page(page, n);
     }
     book.body.push_str(r#"<w:sectPr><w:footnotePr><w:numRestart w:val="eachPage"/></w:footnotePr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1134" w:right="1134" w:bottom="1134" w:left="1134" w:header="567" w:footer="567" w:gutter="0"/><w:bidi/></w:sectPr></w:body></w:document>"#);
     book.notes.push_str("</w:footnotes>");
-    (book.body, book.notes)
+    book
 }
 
 struct Book {
@@ -94,10 +114,13 @@ struct Book {
     count: usize,
     /// Whether Word numbers the notes of this page itself.
     numbered: bool,
+    /// The page of each picture, and its place there.
+    pictures: Vec<(usize, BBox)>,
 }
 
 impl Book {
-    fn page(&mut self, page: &Page, mut new_page: bool) {
+    fn page(&mut self, page: &Page, number: usize) {
+        let mut new_page = number > 0;
         let text = link_notes(paragraphs(page));
         // Word's own numbers are used unless they could clash with a note that is still plain
         // text, or the book marks its notes with stars. Then the book's marks are kept.
@@ -141,6 +164,11 @@ impl Book {
             if std::mem::take(&mut new_page) {
                 extra.push_str("<w:pageBreakBefore/>");
             }
+            if let Some(place) = p.picture {
+                self.pictures.push((number, place));
+                self.picture(&extra, place.width() / page.width as f32, place.height() / place.width());
+                continue;
+            }
             if p.role == Role::Footnote && !std::mem::replace(&mut in_notes, true) {
                 extra.push_str(r#"<w:pBdr><w:top w:val="single" w:sz="4" w:space="4" w:color="auto"/></w:pBdr>"#);
             }
@@ -151,6 +179,17 @@ impl Book {
         if in_verses {
             let _ = write!(self.body, "</w:tbl><w:p><w:pPr>{TINY}");
         }
+    }
+
+    /// Writes the last picture of the list. `part` is how much of the width of the page it takes.
+    fn picture(&mut self, extra: &str, part: f32, shape: f32) {
+        let n = self.pictures.len();
+        let width = (part * SHEET).min(WIDEST).min(TALLEST / shape);
+        let (w, h) = (width as u32, (width * shape) as u32);
+        let _ = write!(
+            self.body,
+            r#"<w:p><w:pPr>{extra}<w:jc w:val="center"/></w:pPr><w:r><w:drawing><wp:inline xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" distT="0" distB="0" distL="0" distR="0"><wp:extent cx="{w}" cy="{h}"/><wp:docPr id="{n}" name="Picture {n}"/><a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:nvPicPr><pic:cNvPr id="{n}" name="picture{n}.jpg"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" r:embed="picture{n}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="{w}" cy="{h}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>"#
+        );
     }
 
     /// Writes the table that begins with paragraph `from`.
@@ -389,7 +428,7 @@ pub(crate) mod tests {
 
     #[test]
     fn directions_are_marked() {
-        let (x, _) =
+        let Book { body: x, .. } =
             document(&[page(&[(Role::Body, true, "قال word ثم <قام> & جلس"), (Role::Body, true, "English only 12")])]);
         assert!(x.contains(r#"<w:bidi/><w:jc w:val="both"/></w:pPr><w:r><w:rPr><w:rtl/></w:rPr><w:t xml:space="preserve">قال </w:t></w:r><w:r><w:t xml:space="preserve">word</w:t></w:r>"#), "{x}");
         assert!(x.contains("&lt;قام&gt; &amp; جلس"));
@@ -407,7 +446,7 @@ pub(crate) mod tests {
 
     #[test]
     fn empty_pages_and_control_characters_are_fine() {
-        let (x, _) = document(&[page(&[]), page(&[(Role::Body, true, "a\u{1}b")])]);
+        let Book { body: x, .. } = document(&[page(&[]), page(&[(Role::Body, true, "a\u{1}b")])]);
         assert!(x.contains("ab") && x.contains("pageBreakBefore"));
     }
 
@@ -430,7 +469,7 @@ pub(crate) mod tests {
 
     #[test]
     fn tables_keep_their_merged_and_empty_cells() {
-        let (x, _) = document(&[table_page()]);
+        let Book { body: x, .. } = document(&[table_page()]);
         assert_eq!(x.matches("<w:tr>").count(), 3, "{x}");
         assert_eq!(x.matches("<w:tc>").count(), 5);
         assert!(x.contains(r#"<w:tbl><w:tblPr><w:bidiVisual/><w:tblW"#));
@@ -441,6 +480,23 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn pictures_are_cut_from_their_pages() {
+        let mut second = page(&[(Role::Body, true, "نص"), (Role::Figure, true, "")]);
+        (second.width, second.height) = (1000, 1400);
+        second.lines[1].bbox = BBox::new(100., 200., 600., 450.);
+        let pages = [page(&[(Role::Body, true, "أول")]), second];
+        let mut file = std::io::Cursor::new(Vec::new());
+        let cut = |page: usize, place: &BBox| Ok(format!("{page} {}", place.x1).into_bytes());
+        write(&pages, &cut, &mut file).unwrap();
+        let mut zip = zip::ZipArchive::new(file).unwrap();
+        let mut read = |name: &str| std::io::read_to_string(zip.by_name(name).unwrap()).unwrap();
+        assert_eq!(read("word/media/picture1.jpg"), "1 600");
+        assert!(read("word/_rels/document.xml.rels").contains(r#"Id="picture1""#));
+        // Half as wide as the sheet, and half as tall as wide.
+        assert!(read("word/document.xml").contains(r#"<wp:extent cx="3780155" cy="1890077"/>"#));
+    }
+
+    #[test]
     fn verses_and_notes() {
         let verse = [
             (Role::Verse, true, "أرى من فرندي"),
@@ -448,10 +504,10 @@ pub(crate) mod tests {
             (Role::Footnote, true, "١ الفرند : جوهر"),
             (Role::Footnote, true, "٢ بلا موضع"),
         ];
-        let (x, _) = document(&[page(&verse[..3])]);
+        let Book { body: x, .. } = document(&[page(&verse[..3])]);
         assert!(x.contains(r#"جودة الصقل</w:t></w:r><w:r><w:rPr><w:rStyle w:val="FootnoteReference"/><w:rtl/></w:rPr><w:footnoteReference w:id="1"/></w:r>"#), "{x}");
         // The second note has no place in the text, so the book's own numbers are kept.
-        let (x, notes) = document(&[page(&verse), page(&verse[..2])]);
+        let Book { body: x, notes, .. } = document(&[page(&verse), page(&verse[..2])]);
         assert_eq!((x.matches("<w:tbl>").count(), x.matches("</w:tbl>").count()), (2, 2));
         assert!(x.contains(r#"جودة الصقل</w:t></w:r><w:r><w:rPr><w:rStyle w:val="FootnoteReference"/><w:rtl/></w:rPr><w:footnoteReference w:customMarkFollows="1" w:id="1"/><w:t>١</w:t></w:r>"#), "{x}");
         assert!(notes.contains("الفرند : جوهر") && !x.contains("جوهر"));

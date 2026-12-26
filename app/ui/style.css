@@ -94,8 +94,12 @@ select { font: inherit; color: inherit; background: var(--paper); border: 1px so
 .line.center > * { text-align: center; }
 .line.end > * { text-align: end; }
 .line .hint { grid-area: 2 / 1; font: 0.8rem/1.4 system-ui, "Noto Sans Arabic", sans-serif; color: var(--soft); padding: 0 6px 4px; text-align: start; }
+.line textarea[hidden] { display: none; }
+.picture { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 6px; }
+.picture.out > div { opacity: 0.35; }
+.picture button { font-size: 0.85rem; padding: 3px 10px; min-height: 30px; }
 .line .quran { grid-area: 3 / 1; }
-#again, #tashkeel { max-width: 7.8rem; padding-inline: 4px 0; }
+#again, #tashkeel { max-width: 7.2rem; padding-inline: 3px 0; font-size: 0.95rem; }
 .line .hadith { grid-area: 4 / 1; }
 .line .added { grid-area: 5 / 1; }
 .said { font: 1.2rem/1.9 "Traditional Arabic", "Amiri", "Noto Naskh Arabic", "Times New Roman", serif; }

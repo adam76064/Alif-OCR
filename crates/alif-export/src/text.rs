@@ -9,7 +9,7 @@ pub fn text(pages: &[Page]) -> String {
 fn page_text(page: &Page) -> String {
     let mut out = String::new();
     let mut before: Option<Cell> = None;
-    for p in paragraphs(page) {
+    for p in paragraphs(page).into_iter().filter(|p| p.picture.is_none()) {
         let same_row = p.cell.zip(before).filter(|(a, b)| (a.table, a.row) == (b.table, b.row));
         out.push_str(match same_row {
             Some((a, b)) if a.col == b.col => " ",

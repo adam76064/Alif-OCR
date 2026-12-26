@@ -42,38 +42,84 @@ impl LineFinder {
         let outputs = self.session.run(ort::inputs![input])?;
         let (shape, map) = outputs[0].try_extract_tensor::<f32>()?;
         let (mh, mw) = (shape[2] as usize, shape[3] as usize);
-        Ok(without_marks(boxes_from_map(map, mw, mh, w as f32, h as f32)))
+        let mut map = map.to_vec();
+        part_rows(&mut map, mw, mh);
+        Ok(without_marks(boxes_from_map(&map, mw, mh, w as f32, h as f32)))
     }
 }
 
-/// Joins rows of tashkeel, which can be found as lines of their own, with the line they belong to.
+/// Joins rows of tashkeel, which can be found as lines of their own, with the line they belong to. A line does not
+/// grow beyond the usual height of the page's lines this way.
 fn without_marks(boxes: Vec<BBox>) -> Vec<BBox> {
+    let mut heights: Vec<f32> = boxes.iter().filter(|b| b.width() > 4.0 * b.height()).map(BBox::height).collect();
+    heights.sort_by(f32::total_cmp);
+    let usual = heights.get(heights.len() / 2).copied().unwrap_or(0.0);
     let line_of = |b: &BBox| {
         boxes.iter().position(|line| {
-            b.height() < 0.5 * line.height()
-                && b.width() < 0.5 * line.width()
+            b.height() < 0.5 * line.height().max(usual.min(1.5 * line.height()))
+                && b.width() < 0.7 * line.width()
                 && b.overlap_x(line) > 0.9 * b.width()
-                && b.overlap_y(line) > 0.5 * b.height()
+                && b.overlap_y(line) > 0.25 * b.height()
         })
     };
     let lines: Vec<Option<usize>> = boxes.iter().map(line_of).collect();
     let mut out = boxes.clone();
     for (b, line) in boxes.iter().zip(&lines) {
-        if let Some(k) = *line {
-            (out[k].y0, out[k].y1) = (out[k].y0.min(b.y0), out[k].y1.max(b.y1));
+        if let Some(line) = line.map(|k| &mut out[k]) {
+            let room = (usual - line.height()).max(0.0);
+            line.y0 -= (line.y0 - b.y0).clamp(0.0, room);
+            line.y1 += (b.y1 - line.y1).clamp(0.0, (usual - line.height()).max(0.0));
         }
     }
     out.into_iter().zip(lines).filter(|(_, line)| line.is_none()).map(|(b, _)| b).collect()
+}
+
+/// Parts lines from the tashkeel above them, and from other lines, where they only touch here and there. From its
+/// middle a line gets thinner row by row; where the rows fill up again, something else begins.
+fn part_rows(map: &mut [f32], w: usize, h: usize) {
+    for blob in blobs(map, w, h) {
+        let y0 = blob[0].1 as usize;
+        // The two ends of each row come one after the other.
+        let ends: Vec<(usize, usize)> = blob.chunks(2).map(|e| (e[0].0 as usize, e[1].0 as usize)).collect();
+        let full: Vec<usize> = blob.chunks(2).map(|ends| filled(ends, map, w)).collect();
+        let Some((middle, &most)) = full.iter().enumerate().max_by_key(|f| f.1) else { continue };
+        // Letters of a title and drawings are not made of rows.
+        if most < 4 * full.len() {
+            continue;
+        }
+        let mut cuts = Vec::new();
+        for up in [true, false] {
+            let rows: Vec<usize> = if up { (0..middle).rev().collect() } else { (middle + 1..full.len()).collect() };
+            let mut thin = middle;
+            for y in rows {
+                if full[y] < full[thin] {
+                    thin = y;
+                } else if full[thin] * 10 < most * 3 && full[y] * 2 > full[thin] * 3 + 8 {
+                    cuts.push(thin);
+                    thin = y;
+                }
+            }
+        }
+        for k in cuts {
+            let (a, b) = ends[k];
+            map[(y0 + k) * w + a..=(y0 + k) * w + b].fill(0.0);
+        }
+    }
 }
 
 fn boxes_from_map(map: &[f32], w: usize, h: usize, page_w: f32, page_h: f32) -> Vec<BBox> {
     let (sx, sy) = (page_w / w as f32, page_h / h as f32);
     let mut out = Vec::new();
     for blob in blobs(map, w, h) {
+        let sure = |r: &Rect| r.short() >= MIN_SIZE && r.mean(map, w, h) >= SURE;
         let Some(rect) = Rect::around(&blob) else { continue };
-        if rect.short() < MIN_SIZE || rect.mean(map, w, h) < SURE {
-            continue;
-        }
+        let rect = if sure(&rect) {
+            rect
+        } else {
+            // One mark or tail that sticks out can make the box of a clear line mostly empty.
+            let Some(rect) = Rect::around(&without_tails(&blob, map, w)).filter(sure) else { continue };
+            rect
+        };
         let grow = rect.a * rect.b * GROW / (2.0 * (rect.a + rect.b));
         let rect = Rect { a: rect.a + 2.0 * grow, b: rect.b + 2.0 * grow, ..rect };
         if rect.short() < MIN_SIZE + 2.0 {
@@ -92,6 +138,23 @@ fn boxes_from_map(map: &[f32], w: usize, h: usize, page_w: f32, page_h: f32) -> 
         }
     }
     out
+}
+
+/// The rows of a line of text without the thin ones above and below. Nothing when it is no such line.
+fn without_tails(blob: &[(f32, f32)], map: &[f32], w: usize) -> Vec<(f32, f32)> {
+    let full: Vec<usize> = blob.chunks(2).map(|ends| filled(ends, map, w)).collect();
+    let most = full.iter().copied().max().unwrap_or(0);
+    let thick = |f: &usize| *f * 4 > most;
+    match (full.iter().position(thick), full.iter().rposition(thick)) {
+        (Some(a), Some(b)) if most > 4 * (b - a + 1) => blob[2 * a..=2 * b + 1].to_vec(),
+        _ => Vec::new(),
+    }
+}
+
+/// How many ink pixels a row has between its two ends.
+fn filled(ends: &[(f32, f32)], map: &[f32], w: usize) -> usize {
+    let row = ends[0].1 as usize * w;
+    map[row + ends[0].0 as usize..=row + ends[1].0 as usize].iter().filter(|v| **v > INK).count()
 }
 
 /// Border points of each connected group of ink pixels.
@@ -255,7 +318,23 @@ mod tests {
         let next = BBox::new(131., 235., 1450., 332.);
         let small = BBox::new(600., 340., 900., 370.);
         let out = without_marks(vec![BBox::new(1129., 128., 1265., 171.), line, next, small]);
-        assert_eq!(out, [BBox::new(134., 128., 1454., 235.), next, small]);
+        assert_eq!(out, [line, next, small]);
+    }
+
+    #[test]
+    fn a_line_is_parted_from_the_tashkeel_that_touches_it() {
+        let (w, h) = (200, 60);
+        let mut map = vec![0.0; w * h];
+        let mut fill = |x: std::ops::Range<usize>, y: std::ops::Range<usize>| {
+            y.for_each(|y| x.clone().for_each(|x| map[y * w + x] = 1.0));
+        };
+        fill(10..190, 20..38);
+        [20, 60, 100, 140].into_iter().for_each(|x| fill(x..x + 16, 10..17));
+        [20, 60, 100, 140].into_iter().for_each(|x| fill(x..x + 5, 17..20));
+        part_rows(&mut map, w, h);
+        let out = without_marks(boxes_from_map(&map, w, h, 200.0, 60.0));
+        assert_eq!(out.len(), 1);
+        assert!(out[0].y0 > 5.0 && out[0].y1 > 40.0, "{out:?}");
     }
 
     #[test]

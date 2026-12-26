@@ -6,11 +6,13 @@ mkdir -p models runtime
 ORT=1.32.0
 PDFIUM=8230
 MODELS=https://huggingface.co/ieasybooks-org/waraqa/resolve/main
+WORDS=https://raw.githubusercontent.com/LibreOffice/dictionaries/libreoffice-27.2.0.1/ar
 
 get() { [ -s "$2" ] || { echo "Fetching $2"; curl -fL --retry 3 -sS -o "$2.part" "$1"; mv "$2.part" "$2"; }; }
 
 get "$MODELS/models/v1-int8.onnx" models/reader.onnx
 for name in lines english layout; do get "$MODELS/book/$name.onnx" "models/$name.onnx"; done
+for name in ar.aff ar.dic; do get "$WORDS/$name" "models/$name"; done
 
 case "$(uname -s)-$(uname -m)" in
   Linux-x86_64) ort=linux-x64 pdf=linux-x64 lib=libonnxruntime.so pdflib=lib/libpdfium.so ;;

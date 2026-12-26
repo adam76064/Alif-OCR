@@ -60,7 +60,12 @@ impl EnglishReader {
         let confidence = sure.iter().sum::<f32>() / sure.len().max(1) as f32;
         let start = text.iter().take_while(|c| c.is_whitespace()).count();
         let end = text.len() - text[start..].iter().rev().take_while(|c| c.is_whitespace()).count();
-        Ok(Reading { text: text[start..end].iter().collect(), confidence, sure: sure[start..end].to_vec() })
+        Ok(Reading {
+            text: text[start..end].iter().collect(),
+            confidence,
+            sure: sure[start..end].to_vec(),
+            ..Reading::default()
+        })
     }
 }
 

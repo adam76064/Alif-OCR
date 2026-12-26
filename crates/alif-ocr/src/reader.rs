@@ -1,8 +1,10 @@
 //! Reads the text of cut-out lines with the Waraqa model (Apache-2.0, adapted from Ketab OCR).
 
+use crate::guess::other_words;
 use crate::image_ops::{normalize_contrast, resize_area, resize_cubic};
 use crate::Runtime;
 use alif_core::bidi::logical_with_places;
+use alif_core::spelling::{arabic_word, is_letter, is_mark, Guess, Speller};
 use anyhow::{Context, Result};
 use image::GrayImage;
 use ort::session::Session;
@@ -28,6 +30,10 @@ pub struct Reading {
     pub confidence: f32,
     /// How sure each character of `text` is, 0 to 1.
     pub sure: Vec<f32>,
+    /// Words that are not in the dictionary, though the reader was sure of their letters.
+    pub unknown: Vec<u32>,
+    /// Other readings of its doubtful words.
+    pub guesses: Vec<Guess>,
 }
 
 /// A letter below this makes its word doubtful. On the pages typed by hand this and `SURE_MARK`
@@ -35,6 +41,9 @@ pub struct Reading {
 const SURE_LETTER: f32 = 0.9;
 /// Tashkeel is less certain even when right, so it only counts when the reader is really unsure.
 const SURE_MARK: f32 = 0.5;
+/// How likely a known word must be to put a word that is not in the dictionary in doubt. On the sample pages
+/// this marks ten more wrong words and four right ones.
+const LIKELY_SLIP: f32 = 8e-4;
 
 impl Reading {
     /// The words the reader was unsure of, counted from 0. Lone punctuation is never doubtful.
@@ -54,6 +63,8 @@ impl Reading {
                 doubts.push(word);
             }
         }
+        doubts.extend(&self.unknown);
+        doubts.sort_unstable();
         doubts
     }
 }
@@ -70,7 +81,8 @@ impl LineReader {
         Ok(Self { session, alphabet, height, max_width })
     }
 
-    pub fn read(&mut self, lines: &[GrayImage]) -> Result<Vec<Reading>> {
+    /// With a `speller`, words in doubt come with guesses.
+    pub fn read(&mut self, lines: &[GrayImage], speller: Option<&Speller>) -> Result<Vec<Reading>> {
         let lines: Vec<GrayImage> = lines.iter().map(|l| self.prepare(l.clone())).collect();
         let mut order: Vec<usize> = (0..lines.len()).collect();
         order.sort_by_key(|&i| lines[i].width());
@@ -83,7 +95,7 @@ impl LineReader {
                 n += 1;
             }
             let (batch, later) = rest.split_at(n);
-            self.read_batch(&lines, batch, padded(batch[n - 1]), &mut out)?;
+            self.read_batch(&lines, batch, padded(batch[n - 1]), speller, &mut out)?;
             rest = later;
         }
         Ok(out)
@@ -97,7 +109,14 @@ impl LineReader {
         resize(&line, width, self.height as u32)
     }
 
-    fn read_batch(&mut self, lines: &[GrayImage], batch: &[usize], width: usize, out: &mut [Reading]) -> Result<()> {
+    fn read_batch(
+        &mut self,
+        lines: &[GrayImage],
+        batch: &[usize],
+        width: usize,
+        speller: Option<&Speller>,
+        out: &mut [Reading],
+    ) -> Result<()> {
         let size = self.height * width;
         let mut x = vec![0f32; batch.len() * size];
         for (row, &i) in batch.iter().enumerate() {
@@ -119,29 +138,32 @@ impl LineReader {
         for (row, &i) in batch.iter().enumerate() {
             let len = (lengths[row] as usize).min(steps);
             let start = row * steps * classes;
-            out[i] = decode(&scores[start..start + len * classes], classes, &self.alphabet);
+            out[i] = decode(&scores[start..start + len * classes], classes, &self.alphabet, speller);
         }
         Ok(())
     }
 }
 
 /// Takes the best class at each step, drops blanks (class 0) and joins repeats.
-fn decode(scores: &[f32], classes: usize, alphabet: &[String]) -> Reading {
+fn decode(scores: &[f32], classes: usize, alphabet: &[String], speller: Option<&Speller>) -> Reading {
     let mut visual: Vec<char> = Vec::new();
     let mut from: Vec<usize> = Vec::new(); // the entry of `sure` each character belongs to
     let mut sure: Vec<f32> = Vec::new();
+    let mut steps: Vec<(usize, usize)> = Vec::new(); // where each entry of `sure` begins and ends
     let mut previous = 0;
-    for step in scores.chunks_exact(classes) {
+    for (at, step) in scores.chunks_exact(classes).enumerate() {
         let (best, score) = step.iter().copied().enumerate().fold((0, f32::MIN), |a, b| if b.1 > a.1 { b } else { a });
         if best != 0 && best == previous {
             let last = sure.last_mut().expect("a repeat follows a character");
             *last = last.max(score.exp());
+            steps.last_mut().expect("a repeat follows a character").1 = at + 1;
         } else if best != 0 {
             for c in alphabet.get(best - 1).map_or("", String::as_str).chars() {
                 visual.push(c);
                 from.push(sure.len());
             }
             sure.push(score.exp());
+            steps.push((at, at + 1));
         }
         previous = best;
     }
@@ -153,7 +175,44 @@ fn decode(scores: &[f32], classes: usize, alphabet: &[String]) -> Reading {
     line.truncate(line.iter().rposition(|p| !p.0.is_whitespace()).map_or(0, |k| k + 1));
     line.drain(..line.iter().take_while(|p| p.0.is_whitespace()).count());
     let of = |p: &(char, usize)| sure[from[start + p.1]];
-    Reading { text: line.iter().map(|p| p.0).collect(), confidence, sure: line.iter().map(of).collect() }
+    let mut reading = Reading {
+        text: line.iter().map(|p| p.0).collect(),
+        confidence,
+        sure: line.iter().map(of).collect(),
+        unknown: Vec::new(),
+        guesses: Vec::new(),
+    };
+    let Some(speller) = speller else { return reading };
+    let letter = |class: usize| {
+        let mut chars = alphabet.get(class - 1)?.chars();
+        chars.next().filter(|&c| chars.next().is_none() && (is_letter(c) || is_mark(c)))
+    };
+    let doubts = reading.doubts();
+    let mut more = Vec::new();
+    for (k, word) in line.split(|p| p.0.is_whitespace()).filter(|w| !w.is_empty()).enumerate() {
+        let text: String = word.iter().map(|p| p.0).collect();
+        let Some(core) = arabic_word(&text) else { continue };
+        if !doubts.contains(&(k as u32)) && speller.knows(core) {
+            continue;
+        }
+        let skip = text[..text.find(core).unwrap_or(0)].chars().count();
+        let places = || word[skip..skip + core.chars().count()].iter().map(|p| from[start + p.1]);
+        let (Some(first), Some(last)) = (places().min(), places().max()) else { continue };
+        // The picture of the word reaches from the character before it to the one after it.
+        let begin = if first == 0 { 0 } else { steps[first - 1].1 };
+        let end = steps.get(last + 1).map_or(scores.len() / classes, |s| s.0);
+        let others = other_words(&scores[begin * classes..end * classes], classes, &letter, core, speller);
+        if !doubts.contains(&(k as u32)) {
+            // Probably a name or a rare word, unless a known word is likely too.
+            if others.chance < LIKELY_SLIP {
+                continue;
+            }
+            more.push(k as u32);
+        }
+        reading.guesses.push(Guess { word: core.into(), instead: others.words });
+    }
+    reading.unknown = more;
+    reading
 }
 
 /// An Arabic zero looks like a dot. In a line that is only a number, a few dots after a digit are zeros. They
@@ -190,10 +249,17 @@ mod tests {
         let mut sure = vec![1.0; text.chars().count()];
         sure[4] = 0.1; // the dash
         sure[9] = 0.7; // a fatha
-        assert_eq!(Reading { text: text.into(), confidence: 1.0, sure: sure.clone() }.doubts(), [0u32; 0]);
+        assert_eq!(
+            Reading { text: text.into(), confidence: 1.0, sure: sure.clone(), unknown: vec![], guesses: vec![] }
+                .doubts(),
+            [0u32; 0]
+        );
         sure[9] = 0.3;
         sure[16] = 0.8; // a letter of the last word
-        assert_eq!(Reading { text: text.into(), confidence: 1.0, sure }.doubts(), [2, 3]);
+        assert_eq!(
+            Reading { text: text.into(), confidence: 1.0, sure, unknown: vec![], guesses: vec![] }.doubts(),
+            [2, 3]
+        );
     }
 
     #[test]
@@ -219,9 +285,9 @@ mod tests {
         // printed left to right: ب ب(repeat) blank ا  ->  read: ا ب
         let step = |k: usize| (0..3).map(move |i| if i == k { -0.1f32 } else { -5.0 });
         let scores: Vec<f32> = [1, 1, 0, 2].into_iter().flat_map(step).collect();
-        let r = decode(&scores, 3, &alphabet);
+        let r = decode(&scores, 3, &alphabet, None);
         assert_eq!(r.text, "اب");
         assert!((r.confidence - (-0.1f32).exp()).abs() < 1e-6);
-        assert_eq!(decode(&[], 3, &alphabet), Reading::default());
+        assert_eq!(decode(&[], 3, &alphabet, None), Reading::default());
     }
 }

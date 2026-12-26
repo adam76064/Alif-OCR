@@ -5,6 +5,7 @@ mod book;
 mod combine;
 mod english;
 mod fonts;
+mod guess;
 mod gutters;
 mod image_ops;
 mod layout;
@@ -19,6 +20,7 @@ mod reader;
 mod readers;
 mod runtime;
 mod tables;
+mod yeh;
 
 pub use ai::{AiSettings, Price, Service, PRICES};
 pub use alif_clean::Steps;

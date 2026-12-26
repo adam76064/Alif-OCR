@@ -6,6 +6,7 @@ const $ = (id) => document.getElementById(id);
 
 const SURE = 0.85; // below this a line without marked words is still marked for checking
 const TYPING_PAUSE = 700; // ms before a change is saved while typing
+const PATIENCE = 20000; // ms without news from an online service before the person is told
 const PICTURES = ["png", "jpg", "jpeg", "tif", "tiff", "bmp", "webp"];
 
 let language = localStorage.getItem("language") ?? (navigator.language.startsWith("ar") ? "ar" : "en");
@@ -183,7 +184,9 @@ const retry = guard(async () => {
 });
 
 const resume = (offline) => guard(async () => {
-  if (!offline) for (const reader of book.online) if (!(await agreeTo(reader, unread))) return;
+  // Pages that have a text already are to be read again.
+  const replaces = (reader) => book.pages.some((p) => p.engine && p.wanted === reader);
+  if (!offline) for (const reader of book.online) if (!(await agreeTo(reader, unread, replaces(reader)))) return;
   await invoke("resume", { offline });
   working = true;
   book = await invoke("book");
@@ -302,13 +305,20 @@ const state = (p) => (p.error ? "failed" : p.wanted ? "waiting" : "ready");
 /** Pages still to be read, also those not taken from their files yet. */
 const unread = () => book.pages.filter((p) => p.wanted).length + book.unopened;
 
+let slow; // tells of a service that takes long to answer
+
 function showWork(work) {
   lastWork = work;
   $("stop").hidden = work.step !== "cleaning";
   if (work.step === "cleaning") say(w("cleaning", work.done, work.total), work.done, work.total);
   if (work.step === "opening") say(w("opening", work.done, work.total), work.done, work.total);
   if (work.step === "preparing") say(w("preparing"));
-  if (work.step === "reading") say(w("reading", work.done, work.total), work.done, work.total);
+  clearTimeout(slow);
+  if (work.step === "reading") {
+    say(w("reading", work.done, work.total), work.done, work.total);
+    const online = book?.pages.some((p) => p.wanted && p.wanted !== "offline");
+    if (online) slow = setTimeout(() => say(`${w("reading", work.done, work.total)}. ${w("slow")}`, work.done, work.total), PATIENCE);
+  }
   if (work.step === "finished") sayFinished(work.saved);
 }
 
@@ -439,7 +449,8 @@ function looksTurned({ lines }) {
   return tall * 2 > lines.length || sure < 0.78 * letters;
 }
 
-/** Where the unsure words are in `text`. Words already changed while typing are skipped. */
+/** Where the unsure words are in `text`: start, end, and which word of the line as read. Words already
+    changed while typing are skipped. */
 function doubtPlaces(line, text) {
   if (line.reviewed) return [];
   const words = line.ocr_text.match(/\S+/g) ?? [];
@@ -450,7 +461,7 @@ function doubtPlaces(line, text) {
     const at = now.findIndex((m, k) => k >= from && m[0] === word);
     if (at < 0) return;
     from = at + 1;
-    if (line.doubts.includes(i)) places.push([now[at].index, now[at].index + word.length]);
+    if (line.doubts.includes(i)) places.push([now[at].index, now[at].index + word.length, i]);
   });
   return places;
 }
@@ -760,6 +771,71 @@ function growAll(fields = [...$("lines").querySelectorAll("textarea")]) {
   fields.forEach((f, i) => (f.style.height = `${tall[i]}px`));
 }
 
+// ---- other choices for a doubtful word
+
+let offered = null; // { id, start, end, word } of the word under the cursor
+
+/** Shows what the doubtful word under the cursor may be instead. */
+function showChoices() {
+  const f = document.activeElement?.closest?.("#lines textarea");
+  const line = f && current?.page.lines.find((l) => l.id === Number(f.dataset.id));
+  const place = line && doubtPlaces(line, f.value).find(([a, b]) => a <= f.selectionStart && f.selectionEnd <= b);
+  if (!place) {
+    offered = null;
+    $("choices")?.remove();
+    return;
+  }
+  const [start, end, word] = place;
+  if (offered?.id === line.id && offered.start === start && offered.end === end && $("choices")) return;
+  offered = { id: line.id, start, end, word };
+  const read = f.value.slice(start, end);
+  const guess = line.guesses.find((g) => read.includes(g.word));
+  const el = document.createElement("div");
+  el.id = "choices";
+  el.setAttribute("role", "toolbar");
+  el.setAttribute("aria-label", w("choices"));
+  const add = (text, label, key) => {
+    const button = document.createElement("button");
+    button.textContent = label;
+    button.title = button.ariaKeyShortcuts = `Alt+${key}`;
+    button.dataset.key = key;
+    // Keeps the cursor in the text.
+    button.onmousedown = (e) => e.preventDefault();
+    button.onclick = () => settle(text);
+    el.append(button);
+    return button;
+  };
+  (guess?.instead ?? []).forEach((other, i) => (add(read.replace(guess.word, () => other), other, i + 1).className = "word"));
+  add(read, w("asRead"), 0);
+  $("choices")?.remove();
+  f.parentElement.append(el);
+}
+
+/** Puts `text` in place of the word offered, and goes on to the next doubtful one. */
+const settle = guard(async (text) => {
+  const { id, start, end, word } = offered;
+  await saveTyping();
+  const line = current.page.lines.find((l) => l.id === id);
+  if (line.reviewed) return;
+  const f = field(id);
+  const now = f.value.slice(0, start) + text + f.value.slice(end);
+  await invoke("settle_word", { id, word, text: now });
+  line.text = f.value = now;
+  line.doubts = line.doubts.filter((d) => d !== word);
+  line.reviewed = !line.doubts.length;
+  book.pages.find((p) => p.id === current.id).doubts -= 1;
+  f.setSelectionRange(start + text.length, start + text.length);
+  growAll([f]);
+  mark(line, current.page.lines.indexOf(line) + 1);
+  showPages();
+  showChoices();
+  await showNotes();
+  await showVerses();
+  if (!$("next-doubt").disabled) await nextDoubt();
+});
+
+document.addEventListener("selectionchange", showChoices);
+
 let typing = null; // { id, timer } of a change not saved yet
 
 async function saveTyping() {
@@ -848,7 +924,7 @@ const nextDoubt = guard(async () => {
     const place = places[0];
     if (!place) return false;
     field(line.id).focus();
-    field(line.id).setSelectionRange(...place);
+    field(line.id).setSelectionRange(place[0], place[1]);
     return true;
   };
   const inPage = (from, after) =>
@@ -946,6 +1022,14 @@ $("language").onclick = guard(async () => {
 });
 
 document.addEventListener("keydown", (e) => {
+  if (e.altKey && !e.ctrlKey && !e.metaKey && /^(Digit|Numpad)\d$/.test(e.code)) {
+    const choice = $("choices")?.querySelector(`[data-key="${e.code.slice(-1)}"]`);
+    if (choice) {
+      e.preventDefault();
+      choice.click();
+    }
+    return;
+  }
   if (e.key === "F8") {
     e.preventDefault();
     if (current && !$("next-doubt").disabled) nextDoubt();

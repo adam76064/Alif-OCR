@@ -132,7 +132,8 @@ pub fn correct_sure(lines: &mut [Line]) {
             let place = words(&line.text).position(|w| w.start < range.end && range.start < w.end);
             let Some(place) = place.map(|p| p as u32).filter(|p| !line.doubts.contains(p)) else { return true };
             let old = &line.text[range.clone()];
-            let other_reading = spelling(old) != spelling(new) && skeleton(old) == skeleton(new);
+            let other_reading =
+                spelling(old) != spelling(new) && skeleton(old) == skeleton(new) && !lost_small_alef(old, new);
             if other_reading {
                 kept.push((part.line, place));
             }
@@ -144,6 +145,15 @@ pub fn correct_sure(lines: &mut [Line]) {
         lines[line].doubts.push(place);
         lines[line].doubts.sort_unstable();
     }
+}
+
+/// Whether a word differs only by an alef that the Uthmani script writes small, which is easily overlooked. A
+/// word that stands elsewhere in the Quran, such as «مَلِكِ» for «مَالِكِ», may be meant as it is.
+fn lost_small_alef(read: &str, right: &str) -> bool {
+    let word = in_order(read.trim_matches(|c: char| !c.is_alphabetic() && !is_mark(c)));
+    let without = |(at, _): (usize, &str)| format!("{}{}", &right[..at], &right[at + 'ا'.len_utf8()..]);
+    right.match_indices("\u{64E}ا").any(|(at, m)| without((at + '\u{64E}'.len_utf8(), m)) == word)
+        && !quran().iter().any(|w| bare(&w.text) == bare(&word))
 }
 
 /// Whether a text is about the readings of the Quran, which quote verses in other words on purpose.
@@ -573,6 +583,9 @@ mod tests {
         l[0].doubts = vec![6];
         correct_sure(&mut l);
         assert_eq!((l[0].text.as_str(), l[0].doubts.len()), (&*read.replace("مَلِكِ", "مَالِكِ"), 0));
+        // The small alef of the Uthmani script was overlooked.
+        let right = "قُلْ يَا أَيُّهَا الْكَافِرُونَ لَا أَعْبُدُ مَا تَعْبُدُونَ وَلَا أَنْتُمْ عَابِدُونَ مَا أَعْبُدُ";
+        assert_eq!(corrected(&[&right.replace("الْكَافِرُونَ", "الْكَفِرُونَ")]), [right]);
         let about = ["وقرأ نافع", &read.replace("نَعْبُدُ", "يُعْبَدُ")];
         assert_eq!(corrected(&about), about);
     }

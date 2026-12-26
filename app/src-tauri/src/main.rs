@@ -489,6 +489,12 @@ fn edit_line(app: State<App>, id: i64, text: String) -> Answer<()> {
     app.with(|b| b.project.edit_line(id, &text))
 }
 
+/// Settles one doubtful word, counted in what was read, and leaves the others of the line in doubt.
+#[tauri::command]
+fn settle_word(app: State<App>, id: i64, word: u32, text: String) -> Answer<()> {
+    app.with(|b| b.project.settle_word(id, word, &text))
+}
+
 /// Changes the kind or the look of lines.
 #[tauri::command]
 fn format_lines(app: State<App>, ids: Vec<i64>, change: Format) -> Answer<()> {
@@ -625,6 +631,7 @@ fn main() {
             book,
             page,
             edit_line,
+            settle_word,
             format_lines,
             untied_notes,
             table,

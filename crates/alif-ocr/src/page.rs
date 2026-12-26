@@ -6,10 +6,12 @@ use crate::layout::{LayoutFinder, Region};
 use crate::lines::{cut_line, LineFinder};
 use crate::reader::LineReader;
 use crate::tables::{grid_from_text, ruled_grids, split_at_rules, without_rules, Grid, GridCell};
+use crate::yeh::settle_final_yeh;
 use crate::Runtime;
 use alif_core::bidi::is_rtl;
 use alif_core::notes::starts_with_number;
 use alif_core::order::{block_order, reading_order, typical_height};
+use alif_core::spelling::{Guess, Speller};
 use alif_core::verse::{find_poems, Verse};
 use alif_core::{Align, BBox, Cell, Line, Page, Role};
 use anyhow::Result;
@@ -22,16 +24,18 @@ pub struct WaraqaEngine {
     reader: LineReader,
     english: EnglishReader,
     layout: LayoutFinder,
+    pub(crate) speller: Speller,
 }
 
 impl WaraqaEngine {
-    /// `models` holds `lines.onnx`, `reader.onnx`, `english.onnx` and `layout.onnx`.
+    /// `models` holds `lines.onnx`, `reader.onnx`, `english.onnx`, `layout.onnx` and the dictionary.
     pub fn load(runtime: &Runtime, models: &Path) -> Result<Self> {
         Ok(Self {
             lines: LineFinder::load(runtime, &models.join("lines.onnx"))?,
             reader: LineReader::load(runtime, &models.join("reader.onnx"))?,
             english: EnglishReader::load(runtime, &models.join("english.onnx"))?,
             layout: LayoutFinder::load(runtime, &models.join("layout.onnx"))?,
+            speller: Speller::load(models)?,
         })
     }
 }
@@ -43,6 +47,7 @@ pub(crate) struct Found {
     pub text: String,
     pub confidence: f32,
     pub doubts: Vec<u32>,
+    pub guesses: Vec<Guess>,
     /// What the line is, when an AI service said so.
     pub role: Option<Role>,
 }
@@ -59,7 +64,7 @@ impl WaraqaEngine {
         let mut cuts = Vec::with_capacity(boxes.len());
         let all = boxes.clone();
         boxes.retain(|b| cut_line(image, b, &all).map(|c| cuts.push(c)).is_some());
-        let mut readings = self.reader.read(&cuts)?;
+        let mut readings = self.reader.read(&cuts, Some(&self.speller))?;
         for (reading, cut) in readings.iter_mut().zip(cuts) {
             if looks_english(&reading.text) {
                 let english = self.english.read(cut)?;
@@ -74,7 +79,14 @@ impl WaraqaEngine {
             .into_iter()
             .zip(readings)
             .filter(|(_, r)| !r.text.is_empty())
-            .map(|(bbox, r)| Found { bbox, confidence: r.confidence, doubts: r.doubts(), text: r.text, role: None })
+            .map(|(bbox, r)| Found {
+                bbox,
+                confidence: r.confidence,
+                doubts: r.doubts(),
+                text: r.text,
+                guesses: r.guesses,
+                role: None,
+            })
             .collect();
         Ok((found, grids))
     }
@@ -100,13 +112,15 @@ impl WaraqaEngine {
                 let line = Line {
                     confidence: f.confidence,
                     doubts: f.doubts,
+                    guesses: f.guesses,
                     role: role_of(f.role, region.map(|i| regions[i].role)),
                     ..Line::new(f.bbox, f.text)
                 };
                 (region, line)
             })
             .collect();
-        let lines = arrange(into_tables(in_plain_columns(in_likely_tables(lines, &regions), &grids), grids));
+        let mut lines = arrange(into_tables(in_plain_columns(in_likely_tables(lines, &regions), &grids), grids));
+        settle_final_yeh(&mut lines);
         Ok(Page { index: 0, width: image.width(), height: image.height(), lines })
     }
 }
@@ -256,6 +270,7 @@ fn join_words(mut found: Vec<Found>) -> Vec<Found> {
                 let (a, b) = (o.text.chars().count() as f32, f.text.chars().count() as f32);
                 o.confidence = (o.confidence * a + f.confidence * b) / (a + b);
                 o.doubts.extend(f.doubts.iter().map(|d| d + words));
+                o.guesses.extend(f.guesses);
                 o.text = format!("{} {}", o.text, f.text);
                 o.bbox = o.bbox.union(&f.bbox);
             }
@@ -578,6 +593,7 @@ mod tests {
             text: text.into(),
             confidence: 1.0,
             doubts: vec![0],
+            guesses: vec![],
             role: None,
         };
         let words =

@@ -5,9 +5,10 @@ use crate::lens::OnlineLine;
 use crate::page::Found;
 use crate::tables::Grid;
 use alif_core::bidi::is_rtl;
+use alif_core::spelling::{arabic_word, Guess, Speller};
 use alif_core::BBox;
 
-pub(crate) fn combine(online: Vec<OnlineLine>, offline: Vec<Found>, grids: &[Grid]) -> Vec<Found> {
+pub(crate) fn combine(online: Vec<OnlineLine>, offline: Vec<Found>, grids: &[Grid], speller: &Speller) -> Vec<Found> {
     let mut used = vec![false; offline.len()];
     let mut out = Vec::new();
     for line in online {
@@ -28,13 +29,11 @@ pub(crate) fn combine(online: Vec<OnlineLine>, offline: Vec<Found>, grids: &[Gri
             continue;
         }
         for (bbox, text) in parts {
-            let other: Vec<&str> = halves
-                .iter()
-                .filter(|h| h.bbox.overlap_x(&bbox) > 0.3 * h.bbox.width().min(bbox.width()))
-                .flat_map(|h| h.text.split_whitespace())
-                .collect();
-            let (text, doubts) = compare(&text, &other);
-            out.push(Found { bbox, text, confidence: 1.0, doubts, role: line.role });
+            let beside = || halves.iter().filter(|h| h.bbox.overlap_x(&bbox) > 0.3 * h.bbox.width().min(bbox.width()));
+            let other: Vec<&str> = beside().flat_map(|h| h.text.split_whitespace()).collect();
+            let known: Vec<&Guess> = beside().flat_map(|h| &h.guesses).collect();
+            let (text, doubts, guesses) = compare(&text, &other, &known, speller);
+            out.push(Found { bbox, text, confidence: 1.0, doubts, guesses, role: line.role });
         }
     }
     // Lens sometimes leaves out a line. Only clear ones are taken, as the rest are often stains.
@@ -91,30 +90,51 @@ fn part(line: &OnlineLine, beside: &[&Found]) -> Vec<(BBox, String)> {
     cuts.windows(2).enumerate().map(piece).collect()
 }
 
-/// Returns the text of the service and the words the other reader disagrees with. Lens often drops
-/// tashkeel, so a word with the same letters is taken from whichever reader saw more of it.
-fn compare(text: &str, other: &[&str]) -> (String, Vec<u32>) {
+/// Returns the text of the service, the words the other reader disagrees with, and what it saw instead.
+/// Lens often drops tashkeel, so a word with the same letters is taken from whichever reader saw more of
+/// it. A word that was the other reader's second choice is not in doubt.
+fn compare(text: &str, other: &[&str], known: &[&Guess], speller: &Speller) -> (String, Vec<u32>, Vec<Guess>) {
     let words: Vec<&str> = text.split_whitespace().collect();
     let a: Vec<String> = words.iter().map(|w| letters(w)).collect();
     let b: Vec<String> = other.iter().map(|w| letters(w)).collect();
     let mut partner = vec![None; words.len()];
-    for (i, j) in common(&a, &b) {
-        partner[i] = Some(j);
+    // Words that stand in the same place between two that agree.
+    let mut beside = vec![None; words.len()];
+    let (mut i, mut j) = (0, 0);
+    for (next_i, next_j) in common(&a, &b).into_iter().chain([(a.len(), b.len())]) {
+        if next_i - i == next_j - j {
+            (i..next_i).zip(j..next_j).for_each(|(i, j)| beside[i] = Some(j));
+        }
+        if next_i < a.len() {
+            partner[next_i] = Some(next_j);
+        }
+        (i, j) = (next_i + 1, next_j + 1);
     }
-    let mut doubts = Vec::new();
+    let (mut doubts, mut guesses) = (Vec::new(), Vec::new());
     let mut out: Vec<String> = Vec::with_capacity(words.len());
     for (i, word) in words.iter().enumerate() {
-        match partner[i] {
-            Some(j) if !a[i].is_empty() => out.push(with_yeh(&with_marks(word, other[j]), other[j])),
-            _ => {
-                if !a[i].is_empty() {
-                    doubts.push(i as u32);
-                }
-                out.push(word.to_string());
-            }
+        if let Some(j) = partner[i].filter(|_| !a[i].is_empty()) {
+            out.push(with_yeh(&with_marks(word, other[j]), other[j]));
+            continue;
+        }
+        out.push(word.to_string());
+        if a[i].is_empty() {
+            continue;
+        }
+        let seen = beside[i].and_then(|j| arabic_word(other[j]));
+        let choices = seen.and_then(|seen| known.iter().find(|g| g.word == seen)).map(|g| &g.instead[..]);
+        if choices.is_some_and(|c| c.iter().any(|c| letters(c) == a[i])) {
+            continue;
+        }
+        doubts.push(i as u32);
+        if let (Some(word), Some(seen)) = (arabic_word(word), seen) {
+            let mut instead: Vec<String> =
+                Some(seen).filter(|w| speller.knows(w)).map(str::to_owned).into_iter().collect();
+            instead.extend(choices.into_iter().flatten().cloned());
+            guesses.push(Guess { word: word.into(), instead });
         }
     }
-    (out.join(" "), doubts)
+    (out.join(" "), doubts, guesses)
 }
 
 fn is_mark(c: char) -> bool {
@@ -202,12 +222,22 @@ pub(crate) fn common(a: &[String], b: &[String]) -> Vec<(usize, usize)> {
 mod tests {
     use super::*;
 
+    fn speller(words: &[&str]) -> Speller {
+        Speller::new("SET UTF-8\n", &format!("{}\n{}\n", words.len(), words.join("\n"))).unwrap()
+    }
+
     #[test]
     fn different_words_are_doubtful_and_tashkeel_is_kept() {
         let other = ["قَالَ", "الشاعز", "فى", "٣", "الكِتَابِ."];
-        let (text, doubts) = compare("قال الشاعر في، 3 «الكتاب»", &other);
+        let (text, doubts, guesses) = compare("قال الشاعر في، 3 «الكتاب»", &other, &[], &speller(&["الشاعز"]));
         assert_eq!(text, "قَالَ الشاعر فى، 3 «الكِتَابِ»");
         assert_eq!(doubts, [1]);
+        assert_eq!(guesses, [Guess { word: "الشاعر".into(), instead: vec!["الشاعز".into()] }]);
+        // Not a word, but the other reader's second choice settles it.
+        let known =
+            Guess { word: "الشاعز".into(), instead: vec!["الشاعل".into(), "الشَاعر".into()] };
+        let (_, doubts, guesses) = compare("قال الشاعر", &["قال", "الشاعز"], &[&known], &speller(&[]));
+        assert_eq!((doubts, guesses), (vec![], vec![]));
     }
 
     #[test]
@@ -217,11 +247,16 @@ mod tests {
             text: text.into(),
             confidence,
             doubts: vec![],
+            guesses: vec![],
             role: None,
         };
         let lens = vec![OnlineLine { bbox: BBox::new(2., 1., 98., 19.), text: "سطر أول".into(), role: None }];
-        let out =
-            combine(lens, vec![found(0., "سطر أول", 0.99), found(30., "سطر ثان", 0.95), found(60., "لل", 0.4)], &[]);
+        let out = combine(
+            lens,
+            vec![found(0., "سطر أول", 0.99), found(30., "سطر ثان", 0.95), found(60., "لل", 0.4)],
+            &[],
+            &speller(&[]),
+        );
         assert_eq!(out.len(), 2);
         assert_eq!((out[0].doubts.len(), out[1].text.as_str(), &out[1].doubts[..]), (0, "سطر ثان", &[0u32, 1][..]));
     }
@@ -233,6 +268,7 @@ mod tests {
             text: text.into(),
             confidence: 0.99,
             doubts: vec![],
+            guesses: vec![],
             role: None,
         };
         let lens = OnlineLine {
@@ -240,7 +276,12 @@ mod tests {
             text: "أرى من فرندي قطعة وجودة ضرب الهام".into(),
             role: None,
         };
-        let out = combine(vec![lens], vec![found(0., "وحوده ضرب الهام"), found(220., "أرى من فرندي قطعة")], &[]);
+        let out = combine(
+            vec![lens],
+            vec![found(0., "وحوده ضرب الهام"), found(220., "أرى من فرندي قطعة")],
+            &[],
+            &speller(&[]),
+        );
         let got: Vec<_> = out.iter().map(|f| (f.text.as_str(), f.bbox.x0, f.bbox.x1, f.doubts.len())).collect();
         assert_eq!(got, [("أرى من فرندي قطعة", 220., 398., 0), ("وجودة ضرب الهام", 2., 180., 1)]);
     }
@@ -252,11 +293,12 @@ mod tests {
             text: text.into(),
             confidence: 0.99,
             doubts: vec![],
+            guesses: vec![],
             role: None,
         };
         let cells = vec![found(200., "القاهرة"), found(100., "٦٠٦ كم"), found(0., "أحمد حسن")];
         let line = |text: &str| vec![OnlineLine { bbox: BBox::new(0., 0., 280., 20.), text: text.into(), role: None }];
-        let out = combine(line("القاهرة 606 كم احمد حسن"), cells, &[]);
+        let out = combine(line("القاهرة 606 كم احمد حسن"), cells, &[], &speller(&[]));
         assert_eq!(out.iter().map(|f| f.text.as_str()).collect::<Vec<_>>(), ["القاهرة", "606 كم", "احمد حسن"]);
     }
 }

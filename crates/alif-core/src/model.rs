@@ -1,3 +1,4 @@
+use crate::spelling::Guess;
 use crate::BBox;
 use serde::{Deserialize, Serialize};
 
@@ -94,6 +95,9 @@ pub struct Line {
     /// Words of `ocr_text` the engine was unsure of, counted from 0.
     #[serde(default)]
     pub doubts: Vec<u32>,
+    /// What the doubtful words may be instead.
+    #[serde(default)]
+    pub guesses: Vec<Guess>,
     pub role: Role,
     pub starts_paragraph: bool,
     /// `None` leaves it to the kind of text. The first line decides for its paragraph.
@@ -118,6 +122,7 @@ impl Line {
             text,
             confidence: 1.0,
             doubts: Vec::new(),
+            guesses: Vec::new(),
             role: Role::Body,
             starts_paragraph: false,
             align: None,

@@ -89,7 +89,9 @@ impl AiSettings {
         let address = self.address.trim();
         let near = host(address).is_some_and(is_near);
         if !(address.starts_with("https://") || address.starts_with("http://") && near) {
-            bail!("the address of the AI service must begin with https://");
+            bail!(
+                "the address of the AI service must begin with https://, or http:// for a program on your own network"
+            );
         }
         Ok(())
     }
@@ -223,6 +225,7 @@ impl Ai {
                     404 => "the AI service does not know this model or address",
                     429 => "the limit of the AI key is reached",
                     400..=499 => "the AI service refused the request",
+                    500..=599 => "the AI service has a problem of its own",
                     _ => "the AI service did not answer",
                 };
                 let code = if status == 0 { String::new() } else { format!("{status} ") };

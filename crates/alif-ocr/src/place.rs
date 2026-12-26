@@ -39,6 +39,10 @@ pub(crate) fn place(lines: Vec<AiLine>, offline: &[Found], width: f32, height: f
             piece.place = Some(free.swap_remove(at));
         }
     }
+    // Some models say "Here is the text:" first.
+    if pieces.first().is_some_and(|p| p.place.is_none() && p.text == lines[0].text && p.text.ends_with(':')) {
+        pieces.remove(0);
+    }
     // A lone dash or star that has no place is not worth a line.
     pieces.retain(|p| p.place.is_some() || p.text.contains(char::is_alphanumeric));
     // A model that marks titles and notes also means it when it marks nothing.
@@ -231,7 +235,14 @@ mod tests {
     use super::*;
 
     fn found(x0: f32, y: f32, x1: f32, text: &str) -> Found {
-        Found { bbox: BBox::new(x0, y, x1, y + 20.), text: text.into(), confidence: 0.9, doubts: vec![], role: None }
+        Found {
+            bbox: BBox::new(x0, y, x1, y + 20.),
+            text: text.into(),
+            confidence: 0.9,
+            doubts: vec![],
+            guesses: vec![],
+            role: None,
+        }
     }
 
     fn placed(lines: &[&str], offline: &[Found]) -> Vec<(f32, f32, String)> {
@@ -262,6 +273,7 @@ mod tests {
         let got = placed(&["السطر الأول هنا", "كلام لم يره أحد", "السطر الثالث هناك"], &offline);
         assert_eq!(got[1], (100., 40., "كلام لم يره أحد".to_string()));
         assert_eq!(placed(&["وحيد"], &[]).len(), 1);
+        assert_eq!(placed(&["Here is the text:", "السطر الأول هنا"], &offline[..1]).len(), 1);
     }
 
     #[test]

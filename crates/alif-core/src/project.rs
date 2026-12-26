@@ -11,8 +11,9 @@ use serde::{Deserialize, Serialize};
 use std::path::Path;
 
 /// 2 added `line.doubts`, 3 added `page.wanted`, 4 added `line.align`, `line.bold` and undo for them,
-/// 5 added `line.cell`, `edit.old_page` and lines out of use, whose position is -1.
-const FORMAT: i64 = 6;
+/// 5 added `line.cell`, `edit.old_page` and lines out of use, whose position is -1,
+/// 6 added `page.printed`, 7 added `line.guesses`.
+const FORMAT: i64 = 7;
 
 const SCHEMA: &str = "
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -41,7 +42,8 @@ CREATE TABLE line (
     reviewed INTEGER NOT NULL DEFAULT 0,
     align TEXT,
     bold INTEGER NOT NULL DEFAULT 0,
-    cell TEXT
+    cell TEXT,
+    guesses TEXT NOT NULL DEFAULT '[]'
 );
 CREATE INDEX line_page ON line(page_id, position);
 CREATE TABLE edit (
@@ -299,7 +301,24 @@ impl Project {
     /// Stores what an engine read, replacing the page's earlier lines in one step.
     pub fn set_page_result(&mut self, page_id: i64, engine: &str, lines: &[Line]) -> Result<()> {
         let tx = self.db.transaction()?;
-        tx.execute("DELETE FROM line WHERE page_id = ?1", [page_id])?;
+        // What the person did to an earlier reading stays in the book, so that undo can bring it back.
+        let touched: bool = tx.query_row(
+            "SELECT EXISTS (SELECT 1 FROM edit JOIN line ON line.id = line_id WHERE page_id = ?1)",
+            [page_id],
+            |r| r.get(0),
+        )?;
+        if touched {
+            let first = tx
+                .query_row(
+                    "SELECT id FROM line WHERE page_id = ?1 AND position >= 0 ORDER BY position",
+                    [page_id],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            replace_lines(&tx, page_id, first)?;
+        } else {
+            tx.execute("DELETE FROM line WHERE page_id = ?1", [page_id])?;
+        }
         for (k, l) in lines.iter().enumerate() {
             insert_line(&tx, page_id, k, l)?;
         }
@@ -325,13 +344,15 @@ impl Project {
                 Ok((r.get(0)?, r.get(1)?, r.get(2)?))
             })?;
         let mut q = self.db.prepare(
-            "SELECT id, x0, y0, x1, y1, ocr_text, text, confidence, role, starts_paragraph, reviewed, doubts, align, bold, cell
+            "SELECT id, x0, y0, x1, y1, ocr_text, text, confidence, role, starts_paragraph, reviewed, doubts, align, bold, cell,
+                    guesses
              FROM line WHERE page_id = ?1 AND position >= 0 ORDER BY position",
         )?;
         let lines = q
             .query_map([page_id], |r| {
                 let role: String = r.get(8)?;
                 let doubts: String = r.get(11)?;
+                let guesses: String = r.get(15)?;
                 Ok(Line {
                     id: r.get(0)?,
                     bbox: BBox::new(r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?),
@@ -339,6 +360,7 @@ impl Project {
                     text: r.get(6)?,
                     confidence: r.get(7)?,
                     doubts: serde_json::from_str(&doubts).unwrap_or_default(),
+                    guesses: serde_json::from_str(&guesses).unwrap_or_default(),
                     role: Role::parse(&role).unwrap_or(Role::Body),
                     starts_paragraph: r.get(9)?,
                     reviewed: r.get(10)?,
@@ -371,6 +393,17 @@ impl Project {
         Ok(())
     }
 
+    /// Settles one doubtful word of a line, counted in `ocr_text`, with the new text of the line. The line
+    /// counts as reviewed once none are left.
+    pub fn settle_word(&mut self, line_id: i64, word: u32, text: &str) -> Result<()> {
+        let page = self.page(self.page_of(line_id)?)?;
+        let mut line = page.lines.into_iter().find(|l| l.id == line_id).context("the line is not on the page")?;
+        line.text = text.to_owned();
+        line.doubts.retain(|&d| d != word);
+        line.reviewed |= line.doubts.is_empty();
+        self.correct_lines(&[&line])
+    }
+
     /// Saves lines whose text was corrected by the app, in one step that undo takes back whole.
     pub fn correct_lines(&mut self, lines: &[&Line]) -> Result<()> {
         let tx = self.db.transaction()?;
@@ -401,17 +434,7 @@ impl Project {
         let first = if changed > 0 && !in_table(changed) && in_table(changed - 1) { changed - 1 } else { changed };
         let first = now.get(first).map(|l| l.id);
         let tx = self.db.transaction()?;
-        let before: Option<String> = tx.query_row(
-            "SELECT json_group_array(json_array(id, position, role, starts_paragraph, cell)) FROM line WHERE page_id = ?1",
-            [page_id],
-            |r| r.get(0),
-        )?;
-        tx.execute(
-            "INSERT INTO edit (line_id, old_text, old_reviewed, old_page)
-             SELECT id, text, reviewed, ?2 FROM line WHERE id = ?1",
-            params![first, before],
-        )?;
-        tx.execute("UPDATE line SET position = -1 WHERE page_id = ?1", [page_id])?;
+        replace_lines(&tx, page_id, first)?;
         for (k, l) in lines.iter().enumerate() {
             if l.id == 0 {
                 insert_line(&tx, page_id, k, l)?;
@@ -536,15 +559,34 @@ fn upgrade(db: &mut Connection) -> Result<()> {
     if format < 6 {
         tx.execute_batch("ALTER TABLE page ADD COLUMN printed TEXT")?;
     }
+    if format < 7 {
+        tx.execute_batch("ALTER TABLE line ADD COLUMN guesses TEXT NOT NULL DEFAULT '[]'")?;
+    }
     tx.pragma_update(None, "user_version", FORMAT)?;
     Ok(tx.commit()?)
+}
+
+/// Takes the lines of a page out of use, and keeps their arrangement for undo, which goes back to line `first`.
+fn replace_lines(db: &Connection, page_id: i64, first: Option<i64>) -> Result<()> {
+    let before: Option<String> = db.query_row(
+        "SELECT json_group_array(json_array(id, position, role, starts_paragraph, cell)) FROM line WHERE page_id = ?1",
+        [page_id],
+        |r| r.get(0),
+    )?;
+    db.execute(
+        "INSERT INTO edit (line_id, old_text, old_reviewed, old_page)
+         SELECT id, text, reviewed, ?2 FROM line WHERE id = ?1",
+        params![first, before],
+    )?;
+    db.execute("UPDATE line SET position = -1 WHERE page_id = ?1", [page_id])?;
+    Ok(())
 }
 
 fn insert_line(db: &Connection, page_id: i64, position: usize, l: &Line) -> Result<()> {
     db.execute(
         "INSERT INTO line (page_id, position, x0, y0, x1, y1, ocr_text, text, confidence, role, starts_paragraph,
-                           reviewed, doubts, align, bold, cell)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
+                           reviewed, doubts, align, bold, cell, guesses)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)",
         params![
             page_id,
             position as i64,
@@ -561,7 +603,8 @@ fn insert_line(db: &Connection, page_id: i64, position: usize, l: &Line) -> Resu
             serde_json::to_string(&l.doubts)?,
             l.align.map(Align::as_str),
             l.bold,
-            l.cell.map(|c| serde_json::to_string(&c)).transpose()?
+            l.cell.map(|c| serde_json::to_string(&c)).transpose()?,
+            serde_json::to_string(&l.guesses)?,
         ],
     )?;
     Ok(())
@@ -708,6 +751,45 @@ mod tests {
     }
 
     #[test]
+    fn doubtful_words_are_settled_one_by_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut p = Project::create(&dir.path().join("a.alif"), "t").unwrap();
+        let page = p.add_page(b"1", 1, 1, Reader::Offline).unwrap();
+        let guesses = vec![crate::Guess { word: "الشاعز".into(), instead: vec!["الشاعر".into()] }];
+        p.set_page_result(page, "test", &[Line { doubts: vec![1, 2], guesses, ..line("قال الشاعز ثم") }]).unwrap();
+        let now = |p: &Project| p.page(page).unwrap().lines.remove(0);
+        let first = now(&p);
+        assert_eq!(first.guesses[0].instead, ["الشاعر"]);
+        p.settle_word(first.id, 1, "قال الشاعر ثم").unwrap();
+        assert_eq!((now(&p).text.as_str(), now(&p).doubts, now(&p).reviewed), ("قال الشاعر ثم", vec![2], false));
+        p.settle_word(first.id, 2, "قال الشاعر ثم").unwrap();
+        assert!(now(&p).reviewed);
+        p.undo().unwrap();
+        p.undo().unwrap();
+        assert_eq!(now(&p), first);
+    }
+
+    #[test]
+    fn corrections_come_back_after_reading_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut p = Project::create(&dir.path().join("a.alif"), "t").unwrap();
+        let page = p.add_page(b"1", 1, 1, Reader::Offline).unwrap();
+        let texts = |p: &Project| p.page(page).unwrap().lines.into_iter().map(|l| l.text).collect::<Vec<_>>();
+        p.set_page_result(page, "test", &[line("أ"), line("ب")]).unwrap();
+        // Nothing to keep yet.
+        p.set_page_result(page, "test", &[line("ت"), line("ب")]).unwrap();
+        assert_eq!(p.undo().unwrap(), None);
+        let id = p.page(page).unwrap().lines[0].id;
+        p.edit_line(id, "تصحيح").unwrap();
+        p.set_page_result(page, "test", &[line("جديد")]).unwrap();
+        assert_eq!(texts(&p), ["جديد"]);
+        assert_eq!(p.undo().unwrap(), Some(id));
+        assert_eq!(texts(&p), ["تصحيح", "ب"]);
+        p.undo().unwrap();
+        assert_eq!(texts(&p), ["ت", "ب"]);
+    }
+
+    #[test]
     fn doubts_are_counted_until_the_line_is_reviewed() {
         let dir = tempfile::tempdir().unwrap();
         let mut p = Project::create(&dir.path().join("a.alif"), "t").unwrap();
@@ -732,7 +814,7 @@ mod tests {
         p.set_page_result(page, "test", &[line("أ")]).unwrap();
         p.add_page(b"2", 1, 1, Reader::Lens).unwrap();
         p.db.execute_batch(
-            "ALTER TABLE line DROP COLUMN doubts; ALTER TABLE page DROP COLUMN wanted;
+            "ALTER TABLE line DROP COLUMN doubts; ALTER TABLE line DROP COLUMN guesses; ALTER TABLE page DROP COLUMN wanted;
              ALTER TABLE page DROP COLUMN printed;
              ALTER TABLE line DROP COLUMN align; ALTER TABLE line DROP COLUMN bold;
              ALTER TABLE line DROP COLUMN cell; ALTER TABLE edit DROP COLUMN old_page;

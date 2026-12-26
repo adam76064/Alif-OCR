@@ -40,7 +40,10 @@ impl Readers {
                 // Google goes first: when it cannot be reached, no time is lost.
                 let online = self.lens.get_or_insert_default().read(image)?;
                 let (offline, grids) = self.offline.find_lines(image)?;
-                Ok(("google-lens".into(), self.offline.build_page(image, combine(online, offline, &grids), grids)?))
+                Ok((
+                    "google-lens".into(),
+                    self.offline.build_page(image, combine(online, offline, &grids, &self.offline.speller), grids)?,
+                ))
             }
             Reader::Ai => {
                 let ai = self.ai.as_ref().ok_or_else(|| anyhow!("no AI service was chosen"))?;
@@ -52,7 +55,10 @@ impl Readers {
                 });
                 let (lines, (offline, grids)) = (lines?, found?);
                 let online = place(lines, &offline, image.width() as f32, image.height() as f32);
-                Ok((ai.engine(), self.offline.build_page(image, combine(online, offline, &grids), grids)?))
+                Ok((
+                    ai.engine(),
+                    self.offline.build_page(image, combine(online, offline, &grids, &self.offline.speller), grids)?,
+                ))
             }
         }
     }

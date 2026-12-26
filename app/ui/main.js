@@ -4,7 +4,7 @@ const { listen } = window.__TAURI__.event;
 const dialog = window.__TAURI__.dialog;
 const $ = (id) => document.getElementById(id);
 
-const SURE = 0.85; // below this a line is marked for checking
+const SURE = 0.85; // below this a line without marked words is still marked for checking
 const TYPING_PAUSE = 700; // ms before a change is saved while typing
 const PICTURES = ["png", "jpg", "jpeg", "tif", "tiff", "bmp", "webp"];
 
@@ -206,13 +206,16 @@ function showPages() {
     }
     button.onclick = guard(() => showPage(p.id));
     button.firstChild.textContent = w("page", i + 1);
-    button.lastChild.textContent = state(p) === "ready" ? "" : w(state(p));
+    button.lastChild.textContent = state(p) !== "ready" ? w(state(p)) : p.doubts ? w("toCheck", p.doubts) : "";
     button.dataset.state = state(p);
     if (p.id === current?.id) button.setAttribute("aria-current", "page");
     else button.removeAttribute("aria-current");
   });
   const at = book.pages.findIndex((p) => p.id === current?.id);
   $("place").textContent = at < 0 ? "" : w("place", at + 1, book.pages.length);
+  const left = book.pages.reduce((sum, p) => sum + p.doubts, 0);
+  $("doubts").textContent = book.pages.some((p) => p.engine) ? w("doubts", left) : "";
+  $("next-doubt").disabled = !left;
   $("previous").disabled = at <= 0;
   $("next").disabled = at < 0 || at >= book.pages.length - 1;
 }
@@ -244,18 +247,54 @@ const turn = (step) => guard(async () => {
 const field = (id) => $("lines").querySelector(`[data-id="${id}"]`);
 const box = (id) => $("boxes").querySelector(`[data-id="${id}"]`);
 
+const needsCheck = (line) => !line.reviewed && (line.doubts.length > 0 || line.confidence < SURE);
+
+/** Where the unsure words are in `text`. Words already changed while typing are skipped. */
+function doubtPlaces(line, text) {
+  if (line.reviewed) return [];
+  const words = line.ocr_text.match(/\S+/g) ?? [];
+  const now = [...text.matchAll(/\S+/g)];
+  const places = [];
+  let from = 0;
+  words.forEach((word, i) => {
+    const at = now.findIndex((m, k) => k >= from && m[0] === word);
+    if (at < 0) return;
+    from = at + 1;
+    if (line.doubts.includes(i)) places.push([now[at].index, now[at].index + word.length]);
+  });
+  return places;
+}
+
+/** Colours the unsure words behind the text of a line. */
+function showDoubts(line, f) {
+  const back = f.previousElementSibling;
+  const parts = [];
+  let from = 0;
+  for (const [a, b] of doubtPlaces(line, f.value)) {
+    const word = document.createElement("mark");
+    word.textContent = f.value.slice(a, b);
+    parts.push(f.value.slice(from, a), word);
+    from = b;
+  }
+  back.replaceChildren(...parts, f.value.slice(from));
+}
+
 function describe(line, n) {
   const parts = [w("line", n)];
   if (["heading", "footnote", "header", "page_number"].includes(line.role)) parts.push(w(line.role));
   if (line.reviewed) parts.push(w("reviewed"));
-  else if (line.confidence < SURE) parts.push(w("check"));
+  else if (needsCheck(line)) {
+    const words = doubtPlaces(line, line.text).map(([a, b]) => line.text.slice(a, b));
+    parts.push(words.length ? `${w("check")}: ${words.join(" ")}` : w("check"));
+  }
   return parts.join("، ");
 }
 
 function mark(line, n) {
   const f = field(line.id);
   f.setAttribute("aria-label", describe(line, n));
-  const kind = line.reviewed ? "reviewed" : line.confidence < SURE ? "check" : "";
+  const kind = line.reviewed ? "reviewed" : needsCheck(line) ? "check" : "";
+  showDoubts(line, f);
   f.parentElement.dataset.kind = kind;
   f.parentElement.title = kind && w(kind);
   box(line.id).dataset.kind = kind;
@@ -282,7 +321,11 @@ function showLines() {
     f.spellcheck = false;
     f.value = line.text;
     f.dataset.id = line.id;
-    row.append(f);
+    const back = document.createElement("div");
+    back.className = "back";
+    back.dir = "auto";
+    back.setAttribute("aria-hidden", "true");
+    row.append(back, f);
     texts.append(row);
     const b = document.createElement("div");
     b.dataset.id = line.id;
@@ -318,8 +361,11 @@ async function saveLine(id, text) {
   const at = current.page.lines.findIndex((l) => l.id === id);
   const line = current.page.lines[at];
   await invoke("edit_line", { id, text });
+  const info = book.pages.find((p) => p.id === current.id);
+  if (!line.reviewed) info.doubts -= line.doubts.length;
   line.text = text;
   line.reviewed = true;
+  showPages();
   if (field(id)) mark(line, at + 1);
 }
 
@@ -327,6 +373,7 @@ $("lines").addEventListener("input", (e) => {
   const f = e.target;
   if (f.value.includes("\n")) f.value = f.value.replace(/\s*\n\s*/g, " ");
   growAll([f]);
+  showDoubts(current.page.lines.find((l) => l.id === Number(f.dataset.id)), f);
   if (typing) clearTimeout(typing.timer);
   typing = { id: Number(f.dataset.id), timer: setTimeout(guard(saveTyping), TYPING_PAUSE) };
 });
@@ -348,8 +395,9 @@ $("lines").addEventListener("keydown", (e) => {
     e.preventDefault();
     if (typing) clearTimeout(typing.timer);
     typing = null;
-    guard(saveLine)(Number(e.target.dataset.id), e.target.value);
-    fields[at + 1]?.focus();
+    const saved = guard(saveLine)(Number(e.target.dataset.id), e.target.value);
+    if (e.ctrlKey || e.metaKey) saved.then(nextDoubt);
+    else fields[at + 1]?.focus();
   } else if (e.altKey && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
     e.preventDefault();
     fields[at + (e.key === "ArrowDown" ? 1 : -1)]?.focus();
@@ -358,10 +406,36 @@ $("lines").addEventListener("keydown", (e) => {
 
 $("boxes").addEventListener("click", (e) => field(e.target.dataset.id)?.focus());
 
+/** Goes to the next unsure word after the cursor, on this page or a later one, and selects it. */
+const nextDoubt = guard(async () => {
+  await saveTyping();
+  const here = document.activeElement?.closest?.("#lines textarea");
+  const { lines } = current.page;
+  const at = here ? lines.findIndex((l) => l.id === Number(here.dataset.id)) : 0;
+  const select = (line, places) => {
+    const place = places[0];
+    if (!place) return false;
+    field(line.id).focus();
+    field(line.id).setSelectionRange(...place);
+    return true;
+  };
+  const inPage = (from, after) =>
+    current.page.lines.slice(from).some((l, i) =>
+      select(l, doubtPlaces(l, field(l.id).value).filter(([a]) => i > 0 || a >= after)));
+  if (inPage(at, here ? here.selectionEnd : 0)) return;
+  const page = book.pages.findIndex((p) => p.id === current.id);
+  const next = [...book.pages.slice(page + 1), ...book.pages.slice(0, page + 1)].find((p) => p.doubts);
+  if (!next) return;
+  if (next.id !== current.id) await showPage(next.id);
+  inPage(0, 0);
+});
+
 const undo = guard(async () => {
   await saveTyping();
   const last = await invoke("undo");
-  if (last) await showPage(last[0], last[1]);
+  if (!last) return;
+  book = await invoke("book");
+  await showPage(last[0], last[1]);
 });
 
 // ---- zoom
@@ -386,6 +460,9 @@ $("home").onclick = goHome;
 $("open-book").onclick = $("start-book").onclick = openBook;
 $("save").onclick = save;
 $("undo").onclick = undo;
+$("next-doubt").onclick = nextDoubt;
+// Keeps the cursor in the text, so the search goes on from there.
+$("next-doubt").onmousedown = (e) => e.preventDefault();
 $("previous").onclick = () => turn(-1);
 $("next").onclick = () => turn(1);
 $("larger").onclick = () => changeZoom(1.25);
@@ -403,6 +480,11 @@ $("language").onclick = guard(async () => {
 });
 
 document.addEventListener("keydown", (e) => {
+  if (e.key === "F8") {
+    e.preventDefault();
+    if (current && !$("next-doubt").disabled) nextDoubt();
+    return;
+  }
   if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
   const keys = { o: openFiles, s: () => book && save(), z: () => book && !typing && undo() };
   // The key's place is used too, so shortcuts work with an Arabic keyboard.

@@ -61,12 +61,14 @@ impl Engine for WaraqaEngine {
             .filter(|(_, r)| !r.text.is_empty())
             .map(|(bbox, r)| {
                 let region = region_of(&bbox, &regions);
+                let doubts = r.doubts();
                 let line = Line {
                     id: 0,
                     bbox,
                     ocr_text: r.text.clone(),
                     text: r.text,
                     confidence: r.confidence,
+                    doubts,
                     role: region.map_or(Role::Body, |i| regions[i].role),
                     starts_paragraph: false,
                     reviewed: false,
@@ -214,6 +216,7 @@ mod tests {
             ocr_text: text.into(),
             text: text.into(),
             confidence: 1.0,
+            doubts: Vec::new(),
             role,
             starts_paragraph: false,
             reviewed: false,

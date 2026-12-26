@@ -56,17 +56,22 @@ nav { overflow: auto; border-inline-end: 1px solid var(--edge); }
 #pages [aria-current] { background: var(--main); color: var(--on-main); }
 #pages [aria-current] small { color: inherit; }
 
-#text-side { overflow: auto; background: var(--paper); padding: 16px; }
-.line { border-inline-start: 4px solid transparent; padding-inline-start: 6px; }
+#text-side { overflow: auto; background: var(--paper); padding: 0 16px 16px; }
+#text-side .tools { position: sticky; top: 0; z-index: 1; background: var(--paper); margin: 0 -16px 8px; }
+#doubts { color: var(--soft); }
+.line { display: grid; border-inline-start: 4px solid transparent; padding-inline-start: 6px; }
 .line.first { margin-top: 12px; }
 .line[data-kind="check"] { border-color: var(--check); }
 .line[data-kind="reviewed"] { border-color: var(--main); }
-.line textarea { display: block; width: 100%; resize: none; overflow: hidden; border: 1px solid transparent; border-radius: 4px; background: none; color: inherit; padding: 2px 6px; font: 1.2rem/1.7 "Traditional Arabic", "Amiri", "Noto Naskh Arabic", "Times New Roman", serif; }
+.line > * { grid-area: 1 / 1; min-width: 0; }
+.line mark { color: transparent; background: light-dark(#ffe0a3, #6b4a10); border-radius: 3px; }
+.line :is(textarea, .back) { display: block; width: 100%; resize: none; overflow: hidden; border: 1px solid transparent; border-radius: 4px; background: none; color: inherit; padding: 2px 6px; font: 1.2rem/1.7 "Traditional Arabic", "Amiri", "Noto Naskh Arabic", "Times New Roman", serif; }
+.line .back { color: transparent; white-space: pre-wrap; overflow-wrap: break-word; }
 .line textarea:hover { border-color: var(--edge); }
-.line textarea:focus { background: var(--back); }
-.heading textarea { font-weight: bold; }
-.footnote textarea, .header textarea, .page_number textarea { font-size: 1.05rem; }
-.header textarea, .page_number textarea { color: var(--soft); }
+.line textarea:focus { border-color: var(--main); }
+.line.heading > * { font-weight: bold; }
+.line:is(.footnote, .header, .page_number) > * { font-size: 1.05rem; }
+.line:is(.header, .page_number) textarea { color: var(--soft); }
 .note { color: var(--soft); }
 
 #image-side { display: flex; flex-direction: column; border-inline-start: 1px solid var(--edge); }

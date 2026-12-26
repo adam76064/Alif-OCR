@@ -60,6 +60,7 @@ pub(crate) mod tests {
                 ocr_text: text.into(),
                 text: text.into(),
                 confidence: 1.0,
+                doubts: Vec::new(),
                 role,
                 starts_paragraph,
                 reviewed: false,

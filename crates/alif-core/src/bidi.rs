@@ -5,20 +5,29 @@ use unicode_bidi::{bidi_class, BidiClass as B};
 
 /// Visual (left-to-right, as printed) text to logical (reading) order.
 pub fn logical_from_visual(visual: &str) -> String {
-    let v: Vec<char> = visual.chars().collect();
-    if !has_rtl(&v) {
-        return visual.to_owned();
+    let visual: Vec<char> = visual.chars().collect();
+    logical_with_places(&visual).into_iter().map(|(c, _)| c).collect()
+}
+
+/// The same, and for each character its place in `visual`.
+pub fn logical_with_places(visual: &[char]) -> Vec<Placed> {
+    if !has_rtl(visual) {
+        return visual.iter().copied().zip(0..).collect();
     }
-    let candidates = [islands(&v, true), reverse_runs(&v), islands(&v, false)];
+    let [a, b, c] = [islands(visual, true), reverse_runs(visual), islands(visual, false)];
+    let chars = [&a, &b, &c].map(|x| x.iter().map(|p| p.0).collect::<Vec<char>>());
     for base in [1u8, 0] {
-        for c in &candidates {
-            if visual_from_logical(c, base) == v {
-                return c.iter().collect();
+        for (chars, candidate) in chars.iter().zip([&a, &b, &c]) {
+            if visual_from_logical(chars, base) == visual {
+                return candidate.clone();
             }
         }
     }
-    candidates[0].iter().collect()
+    a
 }
+
+/// A character and its place in the line as printed.
+pub type Placed = (char, usize);
 
 /// Whether a paragraph should be laid out right to left.
 pub fn is_rtl(text: &str) -> bool {
@@ -235,12 +244,12 @@ fn bracket_pairs(chars: &[char], types: &[B]) -> Vec<(usize, usize)> {
 }
 
 /// Candidate: reverse the whole line, then restore its left-to-right runs.
-fn reverse_runs(visual: &[char]) -> Vec<char> {
-    let mut out: Vec<char> = visual.iter().rev().map(|&c| mirror(c)).collect();
-    let levels = levels(&out, 1);
+fn reverse_runs(visual: &[char]) -> Vec<Placed> {
+    let mut out: Vec<Placed> = visual.iter().enumerate().rev().map(|(i, &c)| (mirror(c), i)).collect();
+    let levels = levels(&out.iter().map(|p| p.0).collect::<Vec<_>>(), 1);
     for (s, e) in runs(&levels, |l| l % 2 == 0) {
         out[s..e].reverse();
-        for c in &mut out[s..e] {
+        for (c, _) in &mut out[s..e] {
             *c = mirror(*c);
         }
     }
@@ -249,7 +258,7 @@ fn reverse_runs(visual: &[char]) -> Vec<char> {
 
 /// Candidate: reverse the line but keep each left-to-right stretch (Latin words, numbers and
 /// the punctuation between them) together and in its own order.
-fn islands(visual: &[char], digits_join: bool) -> Vec<char> {
+fn islands(visual: &[char], digits_join: bool) -> Vec<Placed> {
     #[derive(PartialEq, Clone, Copy)]
     enum Kind {
         Ltr,
@@ -267,12 +276,12 @@ fn islands(visual: &[char], digits_join: bool) -> Vec<char> {
             _ => Kind::Neutral,
         })
         .collect();
-    let mut tokens: Vec<Vec<char>> = Vec::new();
+    let mut tokens: Vec<Vec<Placed>> = Vec::new();
     let mut i = 0;
     while i < visual.len() {
         let k = kinds[i];
         if k != Kind::Ltr && k != Kind::Digit {
-            tokens.push(vec![mirror(visual[i])]);
+            tokens.push(vec![(mirror(visual[i]), i)]);
             i += 1;
             continue;
         }
@@ -291,7 +300,7 @@ fn islands(visual: &[char], digits_join: bool) -> Vec<char> {
         {
             last += 1;
         }
-        tokens.push(visual[i..=last].to_vec());
+        tokens.push((i..=last).map(|k| (visual[k], k)).collect());
         i = last + 1;
     }
     tokens.into_iter().rev().flatten().collect()
@@ -317,6 +326,16 @@ mod tests {
         assert!(cases.len() > 400);
         for (visual, logical) in cases {
             assert_eq!(logical_from_visual(&visual), logical, "visual: {visual:?}");
+            let chars: Vec<char> = visual.chars().collect();
+            let mut places: Vec<usize> = logical_with_places(&chars)
+                .into_iter()
+                .map(|(c, i)| {
+                    assert!(c == chars[i] || c == mirror(chars[i]));
+                    i
+                })
+                .collect();
+            places.sort_unstable();
+            assert!(places.into_iter().eq(0..chars.len()));
         }
     }
 

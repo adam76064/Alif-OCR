@@ -50,6 +50,9 @@ pub struct Line {
     /// The current text, after any edits.
     pub text: String,
     pub confidence: f32,
+    /// Words of `ocr_text` the engine was unsure of, counted from 0.
+    #[serde(default)]
+    pub doubts: Vec<u32>,
     pub role: Role,
     pub starts_paragraph: bool,
     pub reviewed: bool,

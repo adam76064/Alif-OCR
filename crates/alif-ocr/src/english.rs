@@ -45,18 +45,22 @@ impl EnglishReader {
         let input = Tensor::from_array(([1usize, 3, HEIGHT, width], x.repeat(3)))?;
         let outputs = self.session.run(ort::inputs![input])?;
         let (shape, scores) = outputs[0].try_extract_tensor::<f32>()?;
-        let (mut text, mut sum, mut count, mut previous) = (String::new(), 0.0, 0, 0);
+        let (mut text, mut sure, mut previous) = (Vec::<char>::new(), Vec::new(), 0);
         for step in scores.chunks_exact(shape[2] as usize) {
             let (best, score) =
                 step.iter().copied().enumerate().fold((0, f32::MIN), |a, b| if b.1 > a.1 { b } else { a });
             if best != 0 && best != previous {
-                text.push_str(self.characters.get(best - 1).map_or("", String::as_str));
-                sum += score;
-                count += 1;
+                for c in self.characters.get(best - 1).map_or("", String::as_str).chars() {
+                    text.push(c);
+                    sure.push(score);
+                }
             }
             previous = best;
         }
-        Ok(Reading { text: text.trim().to_owned(), confidence: sum / count.max(1) as f32 })
+        let confidence = sure.iter().sum::<f32>() / sure.len().max(1) as f32;
+        let start = text.iter().take_while(|c| c.is_whitespace()).count();
+        let end = text.len() - text[start..].iter().rev().take_while(|c| c.is_whitespace()).count();
+        Ok(Reading { text: text[start..end].iter().collect(), confidence, sure: sure[start..end].to_vec() })
     }
 }
 

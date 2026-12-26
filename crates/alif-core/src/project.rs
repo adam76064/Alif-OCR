@@ -7,7 +7,8 @@ use rusqlite::{params, Connection, OptionalExtension};
 use serde::Serialize;
 use std::path::Path;
 
-const FORMAT: i64 = 1;
+/// 2 added `line.doubts`.
+const FORMAT: i64 = 2;
 
 const SCHEMA: &str = "
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -28,6 +29,7 @@ CREATE TABLE line (
     ocr_text TEXT NOT NULL,
     text TEXT NOT NULL,
     confidence REAL NOT NULL,
+    doubts TEXT NOT NULL DEFAULT '[]',
     role TEXT NOT NULL,
     starts_paragraph INTEGER NOT NULL,
     reviewed INTEGER NOT NULL DEFAULT 0
@@ -54,6 +56,8 @@ pub struct PageInfo {
     /// The engine that read this page, or `None` when it is still waiting.
     pub engine: Option<String>,
     pub error: Option<String>,
+    /// Unsure words in lines nobody has reviewed yet.
+    pub doubts: u32,
 }
 
 impl Project {
@@ -75,7 +79,7 @@ impl Project {
         if !path.is_file() {
             bail!("{} does not exist", path.display());
         }
-        let db = Connection::open(path)?;
+        let mut db = Connection::open(path)?;
         let format: i64 = db
             .pragma_query_value(None, "user_version", |r| r.get(0))
             .with_context(|| format!("{} is not an Alif-OCR project", path.display()))?;
@@ -85,6 +89,9 @@ impl Project {
             _ => {}
         }
         prepare(&db)?;
+        if format < FORMAT {
+            upgrade(&mut db)?;
+        }
         Ok(Self { db })
     }
 
@@ -103,7 +110,11 @@ impl Project {
     }
 
     pub fn pages(&self) -> Result<Vec<PageInfo>> {
-        let mut q = self.db.prepare("SELECT id, position, width, height, engine, error FROM page ORDER BY position")?;
+        let mut q = self.db.prepare(
+            "SELECT id, position, width, height, engine, error,
+                    (SELECT COALESCE(SUM(json_array_length(doubts)), 0) FROM line WHERE page_id = page.id AND reviewed = 0)
+             FROM page ORDER BY position",
+        )?;
         let rows = q.query_map([], |r| {
             Ok(PageInfo {
                 id: r.get(0)?,
@@ -112,6 +123,7 @@ impl Project {
                 height: r.get(3)?,
                 engine: r.get(4)?,
                 error: r.get(5)?,
+                doubts: r.get(6)?,
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
@@ -127,11 +139,12 @@ impl Project {
         tx.execute("DELETE FROM line WHERE page_id = ?1", [page_id])?;
         for (k, l) in lines.iter().enumerate() {
             tx.execute(
-                "INSERT INTO line (page_id, position, x0, y0, x1, y1, ocr_text, text, confidence, role, starts_paragraph, reviewed)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+                "INSERT INTO line (page_id, position, x0, y0, x1, y1, ocr_text, text, confidence, role, starts_paragraph, reviewed, doubts)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
                 params![
                     page_id, k as i64, l.bbox.x0, l.bbox.y0, l.bbox.x1, l.bbox.y1, l.ocr_text, l.text,
-                    l.confidence, l.role.as_str(), l.starts_paragraph, l.reviewed
+                    l.confidence, l.role.as_str(), l.starts_paragraph, l.reviewed,
+                    serde_json::to_string(&l.doubts)?
                 ],
             )?;
         }
@@ -155,18 +168,20 @@ impl Project {
                 Ok((r.get(0)?, r.get(1)?, r.get(2)?))
             })?;
         let mut q = self.db.prepare(
-            "SELECT id, x0, y0, x1, y1, ocr_text, text, confidence, role, starts_paragraph, reviewed
+            "SELECT id, x0, y0, x1, y1, ocr_text, text, confidence, role, starts_paragraph, reviewed, doubts
              FROM line WHERE page_id = ?1 ORDER BY position",
         )?;
         let lines = q
             .query_map([page_id], |r| {
                 let role: String = r.get(8)?;
+                let doubts: String = r.get(11)?;
                 Ok(Line {
                     id: r.get(0)?,
                     bbox: BBox::new(r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?),
                     ocr_text: r.get(5)?,
                     text: r.get(6)?,
                     confidence: r.get(7)?,
+                    doubts: serde_json::from_str(&doubts).unwrap_or_default(),
                     role: Role::parse(&role).unwrap_or(Role::Body),
                     starts_paragraph: r.get(9)?,
                     reviewed: r.get(10)?,
@@ -212,6 +227,17 @@ impl Project {
     }
 }
 
+/// Brings a book made by an earlier version up to date. Two windows may try this at once.
+fn upgrade(db: &mut Connection) -> Result<()> {
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    let format: i64 = tx.pragma_query_value(None, "user_version", |r| r.get(0))?;
+    if format < 2 {
+        tx.execute_batch("ALTER TABLE line ADD COLUMN doubts TEXT NOT NULL DEFAULT '[]'")?;
+    }
+    tx.pragma_update(None, "user_version", FORMAT)?;
+    Ok(tx.commit()?)
+}
+
 fn prepare(db: &Connection) -> Result<()> {
     db.pragma_update(None, "foreign_keys", true)?;
     db.pragma_update(None, "synchronous", "FULL")?;
@@ -230,6 +256,7 @@ mod tests {
             ocr_text: text.into(),
             text: text.into(),
             confidence: 0.9,
+            doubts: Vec::new(),
             role: Role::Footnote,
             starts_paragraph: true,
             reviewed: false,
@@ -284,6 +311,38 @@ mod tests {
         let s: Vec<_> = p.pages().unwrap().into_iter().map(|i| (i.position, i.engine, i.error)).collect();
         assert_eq!(s, [(0, Some("waraqa".into()), None), (1, None, Some("broken".into())), (2, None, None)]);
         assert_eq!(p.image(b).unwrap(), b"2");
+    }
+
+    #[test]
+    fn doubts_are_counted_until_the_line_is_reviewed() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut p = Project::create(&dir.path().join("a.alif"), "t").unwrap();
+        let page = p.add_page(b"1", 1, 1).unwrap();
+        let unsure = Line { doubts: vec![0, 2], ..line("قال الشاعز ثم") };
+        p.set_page_result(page, "test", &[unsure.clone(), unsure]).unwrap();
+        assert_eq!(p.pages().unwrap()[0].doubts, 4);
+        let first = p.page(page).unwrap().lines[0].clone();
+        assert_eq!(first.doubts, [0, 2]);
+        p.edit_line(first.id, &first.text).unwrap();
+        assert_eq!(p.pages().unwrap()[0].doubts, 2);
+        p.undo().unwrap();
+        assert_eq!(p.pages().unwrap()[0].doubts, 4);
+    }
+
+    #[test]
+    fn a_book_from_the_first_version_still_opens() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.alif");
+        let mut p = Project::create(&path, "t").unwrap();
+        let page = p.add_page(b"1", 1, 1).unwrap();
+        p.set_page_result(page, "test", &[line("أ")]).unwrap();
+        p.db.execute_batch("ALTER TABLE line DROP COLUMN doubts; PRAGMA user_version = 1;").unwrap();
+        drop(p);
+        for _ in 0..2 {
+            let p = Project::open(&path).unwrap();
+            let l = p.page(page).unwrap().lines[0].clone();
+            assert_eq!((l.text.as_str(), l.doubts), ("أ", vec![]));
+        }
     }
 
     #[test]

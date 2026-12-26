@@ -80,8 +80,7 @@ async function start(files, saveTo) {
   await saveTyping();
   const lens = document.querySelector("[name=reader]:checked").value === "lens";
   if (lens && !(await agreeToSend())) return;
-  await invoke("new_book", { files, saveTo, fix: $("fix").checked, lens });
-  await showBook();
+  await openAndShow("new_book", { files, saveTo, fix: $("fix").checked, lens });
 }
 
 /** Shows a dialog and waits for the person. */
@@ -108,6 +107,13 @@ const readAgain = guard(async () => {
   showPages();
 });
 
+const retry = guard(async () => {
+  await invoke("read_again", { id: current.id, lens: false });
+  working = true;
+  book = await invoke("book");
+  await showPage(current.id);
+});
+
 const resume = (offline) => guard(async () => {
   if (!offline && waitsForLens() && !(await agreeToSend())) return;
   await invoke("resume", { offline });
@@ -132,10 +138,7 @@ const openBook = guard(async () => {
   const path = await dialog.open({ filters: [{ name: w("book"), extensions: ["alif"] }] });
   if (!path) return;
   await saveTyping();
-  await invoke("open_book", { path });
-  lastWork = null;
-  say(null);
-  await showBook(true);
+  await openAndShow("open_book", { path }, true);
 });
 
 const cleanOnly = guard(async () => {
@@ -190,9 +193,25 @@ const save = guard(async () => {
   if (!path) return;
   await invoke("export", { path });
   book = await invoke("book");
-  const missing = unread();
+  const missing = unread() + book.pages.filter((p) => p.error).length;
   say(missing ? w("savedPart", path, missing) : w("savedTo", path));
 });
+
+let changing = false; // one book is making way for another
+
+async function openAndShow(command, what, fromFile) {
+  changing = true;
+  try {
+    await invoke(command, what);
+    lastWork = null;
+    say(null);
+    await showBook(fromFile);
+  } finally {
+    changing = false;
+  }
+  // The work can fail before the book is shown.
+  await showTrouble();
+}
 
 async function showBook(fromFile = false) {
   book = await invoke("book");
@@ -223,7 +242,13 @@ function showWork(work) {
   if (work.step === "opening") say(w("opening", work.done, work.total), work.done, work.total);
   if (work.step === "preparing") say(w("preparing"));
   if (work.step === "reading") say(w("reading", work.done, work.total), work.done, work.total);
-  if (work.step === "finished") say(work.saved ? w("savedTo", work.saved) : w("finished"));
+  if (work.step === "finished") sayFinished(work.saved);
+}
+
+function sayFinished(saved) {
+  const failed = book?.pages.filter((p) => p.error).length ?? 0;
+  if (saved) say(failed ? w("savedPart", saved, failed) : w("savedTo", saved));
+  else say(failed ? w("finishedPart", failed) : w("finished"));
 }
 
 listen("work", guard(async ({ payload }) => {
@@ -233,22 +258,26 @@ listen("work", guard(async ({ payload }) => {
     $("stop").hidden = true;
     say(null);
     problem(payload.message);
-    if (!book) return;
-    book = await invoke("book");
-    await showTrouble();
+    if (book && !changing) await showTrouble();
     return;
   }
   showWork(payload);
-  if (!book) return;
+  if (!book || changing) return;
   const before = current && state(book.pages.find((p) => p.id === current.id));
   book = await invoke("book");
   showPages();
+  if (payload.step === "finished") sayFinished(payload.saved);
   if (!current && book.pages.length) await showPage(book.pages[0].id);
   else if (current && before !== state(book.pages.find((p) => p.id === current.id))) await showPage(current.id);
   else if (current && payload.step === "finished") await refreshKinds();
 }));
 
+/** Tells why the work on the book failed, if it did. */
 async function showTrouble() {
+  const now = await invoke("book").catch(() => null);
+  if (!now?.trouble) return;
+  book = now;
+  working = false;
   const { trouble } = book;
   if (book.pages.length) showPages();
   // Nothing could be opened, so there is no book to show.
@@ -405,6 +434,13 @@ function showLines() {
     note.className = "note";
     note.textContent = info.error ? `${w("failed")}: ${inWords(info.error)}` : info.wanted ? w("notYet") : w("noText");
     texts.append(note);
+    // A page whose picture could not be opened has nothing to read again.
+    if (/^(reading failed|Non-zero)/.test(info.error ?? "")) {
+      const again = document.createElement("button");
+      again.textContent = w("retry");
+      again.onclick = retry;
+      texts.append(again);
+    }
   } else if (looksTurned(current.page)) {
     const note = document.createElement("p");
     note.className = "note";
@@ -502,11 +538,14 @@ function choose(ids) {
 
 const format = guard(async (change, ids = chosen) => {
   if (!ids.length) return;
+  const chosenBefore = chosen;
   await saveTyping();
   await invoke("format_lines", { ids, change });
   const line = cursor;
   const { scrollTop } = $("text-side");
   await showPage(current.id, line);
+  // Several paragraphs stay chosen for the next change.
+  if (ids === chosenBefore) choose(ids);
   $("text-side").scrollTop = scrollTop;
 });
 
@@ -719,8 +758,5 @@ showLanguage();
 // The window can be reloaded while a book is open.
 invoke("book").then(async () => {
   await showBook(true);
-  if (book.trouble) {
-    working = false;
-    await showTrouble();
-  }
+  await showTrouble();
 }, () => {});

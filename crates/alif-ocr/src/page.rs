@@ -71,6 +71,7 @@ impl WaraqaEngine {
 
     /// Finds the parts of the page and puts the lines in their place and order.
     pub(crate) fn build_page(&mut self, image: &GrayImage, found: Vec<Found>) -> Result<Page> {
+        let found = join_words(found);
         let mut regions = if found.is_empty() { Vec::new() } else { self.layout.find(image)? };
         drop_lone_commentary(&mut regions);
         let lines: Vec<(Option<usize>, Line)> = found
@@ -88,6 +89,43 @@ impl WaraqaEngine {
             .collect();
         Ok(Page { index: 0, width: image.width(), height: image.height(), lines: arrange(lines) })
     }
+}
+
+/// Joins the words of an English line that is spread so wide that each was taken for a line of its own.
+/// A line above or below that runs on through the space between them shows that they are not in columns.
+fn join_words(mut found: Vec<Found>) -> Vec<Found> {
+    let height = typical_height(found.iter().map(|f| &f.bbox));
+    let english: Vec<BBox> = found.iter().filter(|f| !is_rtl(&f.text)).map(|f| f.bbox).collect();
+    found.sort_by(|a, b| a.bbox.x0.total_cmp(&b.bbox.x0));
+    let mut out: Vec<Found> = Vec::with_capacity(found.len());
+    for f in found {
+        let before = out.iter_mut().filter(|o| goes_on(o, &f, &english, height));
+        match before.max_by(|a, b| a.bbox.x1.total_cmp(&b.bbox.x1)) {
+            Some(o) => {
+                let words = o.text.split_whitespace().count() as u32;
+                let (a, b) = (o.text.chars().count() as f32, f.text.chars().count() as f32);
+                o.confidence = (o.confidence * a + f.confidence * b) / (a + b);
+                o.doubts.extend(f.doubts.iter().map(|d| d + words));
+                o.text = format!("{} {}", o.text, f.text);
+                o.bbox = o.bbox.union(&f.bbox);
+            }
+            None => out.push(f),
+        }
+    }
+    out
+}
+
+fn goes_on(before: &Found, after: &Found, english: &[BBox], height: f32) -> bool {
+    let (a, b) = (&before.bbox, &after.bbox);
+    let same_row = a.overlap_y(b) > 0.6 * a.height().min(b.height()) && b.x0 > a.x1 - 0.5 * height;
+    let latin = |f: &Found| !is_rtl(&f.text) && f.text.chars().any(|c| c.is_ascii_alphabetic());
+    same_row
+        && latin(before)
+        && latin(after)
+        && english.iter().any(|c| {
+            let near = (c.center_y() - a.center_y()).abs();
+            near > 0.6 * height && near < 2.5 * height && c.x0 < a.x1 - height && c.x1 > b.x0 + height
+        })
 }
 
 /// A commentary only makes sense beside the text it explains.
@@ -361,6 +399,26 @@ mod tests {
         assert_eq!(got[3], ("أرى من فرندي", Role::Verse, true));
         assert_eq!(got[4], ("جودة الصقل", Role::Verse, false));
         assert_eq!((got[5].1, got[5].2), (Role::Body, true));
+    }
+
+    #[test]
+    fn the_words_of_a_wide_line_are_joined_but_not_columns() {
+        let word = |x0: f32, y: f32, x1: f32, text: &str| Found {
+            bbox: BBox::new(x0, y, x1, y + 20.),
+            text: text.into(),
+            confidence: 1.0,
+            doubts: vec![0],
+        };
+        let words =
+            [word(320., 30., 400., "during"), word(0., 30., 80., "venture"), word(160., 30., 240., "presented")];
+        let mut spread = vec![word(0., 0., 400., "maintain the composition of the joint")];
+        spread.extend(words.clone());
+        let joined = join_words(spread);
+        assert_eq!(joined.len(), 2);
+        let line = joined.iter().find(|f| f.bbox.y0 == 30.).unwrap();
+        assert_eq!((line.text.as_str(), &line.doubts), ("venture presented during", &vec![0, 1, 2]));
+        // Without a line that runs through, they can be columns.
+        assert_eq!(join_words(words.to_vec()).len(), 3);
     }
 
     #[test]

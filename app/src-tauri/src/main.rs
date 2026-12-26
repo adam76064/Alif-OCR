@@ -235,7 +235,22 @@ fn close_book(app: State<App>) {
 /// Closes the window. It asks for this once the last typing is saved.
 #[tauri::command]
 fn quit(app: AppHandle) {
+    // The page being read is finished first, which nobody should have to watch.
+    app.webview_windows().values().for_each(|window| drop(window.hide()));
     app.exit(0);
+}
+
+/// Stops the work and waits for it, because the reading library must not be taken away while it runs.
+fn finish_work(app: &AppHandle) {
+    let state = app.state::<App>();
+    state.set_cleaning(None);
+    let Some(mut book) = state.lock().take() else { return };
+    book.stop.store(true, Ordering::Relaxed);
+    let Some(worker) = book.worker.take() else { return };
+    let started = std::time::Instant::now();
+    while !worker.is_finished() && started.elapsed().as_secs() < 60 {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
 }
 
 fn free_name(folder: &Path, title: &str) -> PathBuf {
@@ -442,7 +457,7 @@ fn main() {
                 let _ = app.emit("closing", ());
                 std::thread::spawn(move || {
                     std::thread::sleep(std::time::Duration::from_secs(2));
-                    app.exit(0);
+                    quit(app);
                 });
             }
         })
@@ -464,6 +479,11 @@ fn main() {
             undo,
             export
         ])
-        .run(tauri::generate_context!())
-        .expect("the window could not be opened");
+        .build(tauri::generate_context!())
+        .expect("the window could not be opened")
+        .run(|app, event| {
+            if let tauri::RunEvent::Exit = event {
+                finish_work(app);
+            }
+        });
 }

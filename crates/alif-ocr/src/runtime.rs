@@ -56,6 +56,8 @@ impl Runtime {
                 .with_intra_op_spinning(false)?
                 // Line widths change all the time, so remembered memory plans only cost memory.
                 .with_memory_pattern(false)?
+                // Kept memory took 200 MB more and saved no time.
+                .with_execution_providers([ort::ep::CPU::default().with_arena_allocator(false).build()])?
                 .commit_from_file(model)
         };
         build().with_context(|| format!("cannot open the model {}", model.display()))

@@ -227,7 +227,13 @@ pub fn read_waiting(
         match image.and_then(|i| read(reader, &i.into_luma8())) {
             Ok((engine, page)) => project.set_page_result(id, engine, &page.lines)?,
             Err(e) if e.is::<Unavailable>() => return Err(e),
-            Err(e) => project.set_page_error(id, &format!("{e:#}"))?,
+            Err(e) => {
+                // An app that is closing can break off a page. That page is not at fault, and waits.
+                if !progress(done, total) {
+                    return Ok(false);
+                }
+                project.set_page_error(id, &format!("reading failed: {e:#}"))?;
+            }
         }
         done += 1;
         if !progress(done, total) {
@@ -265,6 +271,19 @@ mod tests {
         assert_eq!(wanted, [(None, None), (Some(Reader::Lens), None), (Some(Reader::Lens), None)]);
         project.want_offline_only().unwrap();
         assert!(read_waiting(&mut project, &mut read, &mut |_, _| true).unwrap());
+    }
+
+    #[test]
+    fn a_page_broken_off_by_closing_keeps_waiting() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut project = Project::create(&dir.path().join("a.alif"), "x").unwrap();
+        let page = encode(&GrayImage::from_pixel(30, 20, Luma([255]))).unwrap();
+        project.add_page(&page.image, page.width, page.height, Reader::Offline).unwrap();
+        assert!(!read_waiting(&mut project, &mut fake, &mut |_, _| false).unwrap());
+        let page = project.pages().unwrap().remove(0);
+        assert_eq!((page.wanted, page.error), (Some(Reader::Offline), None));
+        assert!(read_waiting(&mut project, &mut fake, &mut |_, _| true).unwrap());
+        assert!(project.pages().unwrap()[0].error.as_ref().is_some_and(|e| e.starts_with("reading failed")));
     }
 
     #[test]
@@ -329,9 +348,9 @@ mod tests {
             true
         })
         .unwrap());
-        assert_eq!(seen, [(2, 3), (3, 3)]);
+        assert_eq!(seen, [(1, 3), (2, 3), (3, 3)]);
         let pages = project.pages().unwrap();
         assert!(pages[0].engine.is_some() && pages[2].engine.is_some());
-        assert_eq!(pages[1].error.as_deref(), Some("cannot read this"));
+        assert_eq!(pages[1].error.as_deref(), Some("reading failed: cannot read this"));
     }
 }

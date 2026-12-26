@@ -70,7 +70,55 @@ pub fn split_at_gutters(page: &GrayImage, mut boxes: Vec<BBox>) -> Vec<BBox> {
         }
         out.push(BBox::new(from, b.y0, b.x1, b.y1));
     }
+    split_between_columns(page, &out, ink, size)
+}
+
+/// Cuts a box that runs over the space between two columns, though the lines right above and right below
+/// it stop there. A stroke or a speck in the space can hide the gap from the search above.
+fn split_between_columns(page: &GrayImage, boxes: &[BBox], ink: u8, size: f32) -> Vec<BBox> {
+    let mut out = Vec::with_capacity(boxes.len());
+    for b in boxes {
+        // The space between the two boxes of the nearest row on one side of the line.
+        let space = |below: bool| {
+            let side = |x: &&BBox| {
+                let far = if below { x.center_y() - b.center_y() } else { b.center_y() - x.center_y() };
+                far > 0.6 * size && far < 4.5 * size
+            };
+            let near: Vec<&BBox> = boxes.iter().filter(side).collect();
+            let pairs = near.iter().flat_map(|l| near.iter().map(move |r| (*l, *r)));
+            pairs
+                .filter(|(l, r)| l.overlap_y(r) > 0.5 * l.height().min(r.height()))
+                .filter(|(l, r)| l.width().min(r.width()) > 5.0 * size && r.x0 - l.x1 > 0.3 * size)
+                // Only a line as wide as both columns together can be made of two.
+                .filter(|(l, r)| b.x0 < l.x0 + 4.0 * size && b.x1 > r.x1 - 4.0 * size)
+                .map(|(l, r)| (l.x1, r.x0))
+                .max_by(|a, b| (a.1 - a.0).total_cmp(&(b.1 - b.0)))
+        };
+        let strip = space(false).zip(space(true)).map(|(a, b)| (a.0.max(b.0), a.1.min(b.1)));
+        let gap = strip.filter(|s| s.1 - s.0 > 0.3 * size).and_then(|s| widest_white(page, b, s, ink));
+        match gap.filter(|g| g.1 - g.0 > 0.35 * size) {
+            Some((from, to)) => {
+                out.push(BBox::new(b.x0, b.y0, from + 0.1 * size, b.y1));
+                out.push(BBox::new(to - 0.1 * size, b.y0, b.x1, b.y1));
+            }
+            None => out.push(*b),
+        }
+    }
     out
+}
+
+/// The widest part of `strip` without ink between the top and the bottom of a line.
+fn widest_white(page: &GrayImage, b: &BBox, strip: Gap, ink: u8) -> Option<Gap> {
+    let (y0, y1) = ((b.y0 + b.height() / 6.0) as u32, ((b.y1 - b.height() / 6.0) as u32).min(page.height()));
+    let (mut best, mut from): (Option<Gap>, f32) = (None, strip.0);
+    for x in strip.0 as u32..=(strip.1 as u32).min(page.width().saturating_sub(1)) {
+        if (y0..y1).any(|y| page.get_pixel(x, y)[0] < ink) {
+            from = x as f32 + 1.0;
+        } else if best.is_none_or(|g| x as f32 + 1.0 - from > g.1 - g.0) {
+            best = Some((from, x as f32 + 1.0));
+        }
+    }
+    best
 }
 
 type Gap = (f32, f32);
@@ -152,6 +200,20 @@ mod tests {
         let out = split_at_gutters(&page, boxes);
         assert_eq!(out.len(), 6);
         assert!(out[0].x1 < out[1].x0 && out[0].x1 > 185. && out[1].x0 < 232., "{out:?}");
+    }
+
+    #[test]
+    fn a_speck_between_the_columns_does_not_join_them() {
+        let (mut page, mut boxes) = page(3, 30);
+        (50..66).for_each(|y| (208..214).for_each(|x| page.put_pixel(x, y, Luma([20]))));
+        for k in [2, 0] {
+            let b = boxes.remove(k);
+            boxes.extend([BBox::new(0., b.y0, 202., b.y1), BBox::new(228., b.y0, 440., b.y1)]);
+        }
+        assert_eq!(split_at_gutters(&page, boxes.clone()).len(), 6);
+        // A line with nothing below it can be a title over both columns.
+        boxes.retain(|b| b.y0 < 80.);
+        assert_eq!(split_at_gutters(&page, boxes).len(), 3);
     }
 
     #[test]

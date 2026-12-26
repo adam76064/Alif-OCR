@@ -68,13 +68,14 @@ nav { overflow: auto; border-inline-end: 1px solid var(--edge); }
 .line mark { color: transparent; background: light-dark(#ffe0a3, #6b4a10); border-radius: 3px; }
 .line :is(textarea, .back) { display: block; width: 100%; resize: none; overflow: hidden; border: 1px solid transparent; border-radius: 4px; background: none; color: inherit; padding: 2px 6px; font: 1.2rem/1.7 "Traditional Arabic", "Amiri", "Noto Naskh Arabic", "Times New Roman", serif; }
 .line .back { color: transparent; white-space: pre-wrap; overflow-wrap: break-word; }
+.line textarea { scroll-margin: 9rem 0 1rem; }
 .line textarea:hover { border-color: var(--edge); }
 .line textarea:focus { border-color: var(--main); }
 .line.heading > * { font-weight: bold; }
 .line:is(.footnote, .header, .page_number) > * { font-size: 1.05rem; }
 .line:is(.header, .page_number) textarea { color: var(--soft); }
-#format { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; flex-basis: 100%; }
-#format button, #format select { padding: 3px 9px; min-height: 32px; }
+:is(#format, #table) { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; flex-basis: 100%; }
+:is(#format, #table) :is(button, select) { padding: 3px 9px; min-height: 32px; }
 #kind { width: 9.5rem; }
 select { font: inherit; color: inherit; background: var(--paper); border: 1px solid var(--edge); border-radius: 6px; }
 [aria-pressed="true"] { background: var(--main); color: var(--on-main); border-color: var(--main); }
@@ -89,6 +90,11 @@ select { font: inherit; color: inherit; background: var(--paper); border: 1px so
 .line .hint:empty { display: none; }
 .verse-row { display: flex; gap: 12px; margin-top: 6px; }
 .verse-row .line { flex: 1 1 0; min-width: 0; margin: 0; }
+.grid { display: grid; margin-top: 12px; overflow-x: auto; border: solid var(--edge); border-width: 1px 0 0 1px; }
+.grid[dir="rtl"] { border-width: 1px 1px 0 0; }
+.cell { min-width: 0; border: solid var(--edge); border-width: 0 1px 1px 0; }
+.grid[dir="rtl"] .cell { border-width: 0 0 1px 1px; }
+.cell .line { margin: 0; }
 .note { color: var(--soft); }
 
 #image-side { display: flex; flex-direction: column; border-inline-start: 1px solid var(--edge); }

@@ -10,10 +10,11 @@ pub mod order;
 pub mod paragraphs;
 pub mod project;
 pub mod quran;
+pub mod table;
 pub mod verse;
 
 pub use geom::BBox;
-pub use model::{Align, Line, Page, Role};
+pub use model::{Align, Cell, Line, Page, Role};
 pub use notes::{link_notes, Note, PageText};
 pub use paragraphs::{paragraphs, Paragraph};
 pub use project::{NewPage, Project};

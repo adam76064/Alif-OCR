@@ -1,6 +1,7 @@
 //! Joins the lines of a page into paragraphs.
 
-use crate::{Align, Page, Role};
+use crate::table::cell_of;
+use crate::{Align, Cell, Page, Role};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Paragraph {
@@ -11,6 +12,8 @@ pub struct Paragraph {
     pub bold: bool,
     /// The line it starts on.
     pub first_line: i64,
+    /// The table cell it is in. A cell without text has one empty paragraph.
+    pub cell: Option<Cell>,
 }
 
 /// The paragraphs of a page. Running headers and page numbers are left out.
@@ -19,19 +22,27 @@ pub fn paragraphs(page: &Page) -> Vec<Paragraph> {
     let mut open = false;
     for line in &page.lines {
         let text = line.text.trim();
-        if text.is_empty() || matches!(line.role, Role::Header | Role::PageNumber) {
+        let cell = cell_of(line);
+        let new_cell = cell.is_some() && out.last().is_none_or(|p| p.cell != cell);
+        if text.is_empty() && !new_cell || matches!(line.role, Role::Header | Role::PageNumber) {
             // A paragraph that started on an emptied line starts on the next one instead.
             open &= !line.starts_paragraph;
             continue;
         }
         match out.last_mut() {
-            Some(p) if open && !line.starts_paragraph && p.role == line.role => join(p, text),
+            // The empty paragraph of a cell gives way to its text.
+            Some(p) if cell.is_some() && p.cell == cell && p.text.is_empty() => {
+                (p.text, p.align, p.bold) = (text.replace('\t', " "), line.align, line.bold);
+                p.first_line = line.id;
+            }
+            Some(p) if open && !line.starts_paragraph && p.role == line.role && p.cell == cell => join(p, text),
             _ => out.push(Paragraph {
                 role: line.role,
                 text: text.replace('\t', " "),
                 align: line.align,
                 bold: line.bold,
                 first_line: line.id,
+                cell,
             }),
         }
         open = true;

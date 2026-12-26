@@ -402,7 +402,7 @@ function showDoubts(line, f) {
 
 function describe(line, n) {
   const parts = [w("line", n)];
-  if (["heading", "footnote", "header", "page_number", "verse"].includes(line.role)) parts.push(w(line.role));
+  if (["heading", "footnote", "header", "page_number", "verse", "table"].includes(line.role)) parts.push(w(line.role));
   if (line.reviewed) parts.push(w("reviewed"));
   else if (needsCheck(line)) {
     const words = doubtPlaces(line, line.text).map(([a, b]) => line.text.slice(a, b));
@@ -445,18 +445,20 @@ function showLines() {
     note.textContent = w("wrongWay");
     texts.append(note);
   }
+  const tables = new Map();
   for (const line of lines) {
     const row = document.createElement("div");
     row.className = `line ${line.role}${line.starts_paragraph ? " first" : ""}`;
     const f = document.createElement("textarea");
     f.rows = 1;
-    f.dir = "auto";
+    // A number in a table stands where the words of its column stand.
+    f.dir = inTable(line) && !/\p{L}/u.test(line.text) ? "" : "auto";
     f.spellcheck = false;
     f.value = line.text;
     f.dataset.id = line.id;
     const back = document.createElement("div");
     back.className = "back";
-    back.dir = "auto";
+    back.dir = f.dir;
     back.setAttribute("aria-hidden", "true");
     const hint = document.createElement("div");
     hint.className = "hint";
@@ -468,7 +470,8 @@ function showLines() {
     if (line.align) row.classList.add(line.align);
     // The halves of a verse stand side by side, as in the book.
     const before = texts.lastElementChild;
-    if (line.role === "verse" && !line.starts_paragraph && before?.classList.contains("verse-row")) before.append(row);
+    if (inTable(line)) cellFor(line, tables, texts).append(row);
+    else if (line.role === "verse" && !line.starts_paragraph && before?.classList.contains("verse-row")) before.append(row);
     else if (line.role === "verse") {
       const pair = document.createElement("div");
       pair.className = "verse-row";
@@ -480,7 +483,9 @@ function showLines() {
     b.dataset.id = line.id;
     const { x0, y0, x1, y1 } = line.bbox;
     b.style.cssText = `left:${(100 * x0) / width}%;top:${(100 * y0) / height}%;width:${(100 * (x1 - x0)) / width}%;height:${(100 * (y1 - y0)) / height}%`;
-    marks.append(b);
+    // The empty line of a new cell has the place of its neighbour, which stays on top.
+    if (line.text) marks.append(b);
+    else marks.prepend(b);
   }
   $("lines").replaceChildren(texts);
   $("boxes").replaceChildren(marks);
@@ -490,6 +495,31 @@ function showLines() {
   growAll();
   guard(showNotes)();
   guard(showVerses)();
+}
+
+const inTable = (line) => line?.role === "table" && Boolean(line.cell);
+
+/** The cell a line belongs in. Makes it, and its table, when it is not there yet. */
+function cellFor({ cell }, tables, texts) {
+  if (!tables.has(cell.table)) {
+    const { rtl, widths } = current.page.tables[cell.table];
+    const el = document.createElement("div");
+    el.className = "grid";
+    el.dir = rtl ? "rtl" : "ltr";
+    el.style.gridTemplateColumns = widths.map((part) => `minmax(6rem, ${part * widths.length}fr)`).join(" ");
+    texts.append(el);
+    tables.set(cell.table, { el, cells: new Map() });
+  }
+  const { el, cells } = tables.get(cell.table);
+  const key = `${cell.row},${cell.col}`;
+  if (!cells.has(key)) {
+    const c = document.createElement("div");
+    c.className = "cell";
+    c.style.gridArea = `${cell.row + 1} / ${cell.col + 1} / span ${cell.rows} / span ${cell.cols}`;
+    el.append(c);
+    cells.set(key, c);
+  }
+  return cells.get(key);
 }
 
 /** Tells which footnotes could not be tied to the text. */
@@ -547,7 +577,9 @@ async function showVerses() {
 function paragraphOf(id) {
   const { lines } = current.page;
   const here = lines.findIndex((l) => l.id === id);
-  const starts = (i) => i === 0 || lines[i].starts_paragraph || lines[i].role !== lines[i - 1].role;
+  const cell = (l) => inTable(l) && [l.cell.table, l.cell.row, l.cell.col].join();
+  const starts = (i) =>
+    i === 0 || lines[i].starts_paragraph || lines[i].role !== lines[i - 1].role || cell(lines[i]) !== cell(lines[i - 1]);
   let from = here;
   let to = here + 1;
   while (from > 0 && !starts(from)) from--;
@@ -566,8 +598,28 @@ function choose(ids) {
   for (const el of $("format").querySelectorAll("button, select")) el.disabled = !line;
   const press = (el, on) => el.setAttribute("aria-pressed", String(Boolean(on)));
   $("kind").value = !line ? "" : line.role === "page_number" ? "header" : line.role;
-  // Kinds the list does not have, such as a table, are shown as text.
+  // Kinds the list does not have are shown as text.
   if (line && $("kind").selectedIndex < 0) $("kind").value = "body";
+  if ($("table").hidden === inTable(line)) {
+    // The text stays where it is when the buttons for tables come or go, unless they would cover the line.
+    const side = $("text-side");
+    const tools = side.querySelector(".tools");
+    const height = tools.offsetHeight;
+    $("table").hidden = !inTable(line);
+    side.scrollTop += tools.offsetHeight - height;
+    const covered = line && tools.getBoundingClientRect().bottom - field(line.id).getBoundingClientRect().top;
+    if (covered > 0) side.scrollTop -= covered;
+  }
+  if (inTable(line)) {
+    const { row, col, rows, cols } = line.cell;
+    const table = current.page.tables[line.cell.table];
+    const able = {
+      merge_next: col + cols < table.widths.length,
+      merge_below: row + rows < table.rows,
+      split: rows * cols > 1,
+    };
+    for (const b of $("table").querySelectorAll("button")) b.disabled = able[b.dataset.change] === false;
+  }
   press($("bold"), first?.bold);
   press($("starts"), line?.starts_paragraph);
   for (const b of $("format").querySelectorAll("[data-align]")) press(b, first?.align === b.dataset.align);
@@ -585,6 +637,40 @@ const format = guard(async (change, ids = chosen) => {
   if (ids === chosenBefore) choose(ids);
   $("text-side").scrollTop = scrollTop;
 });
+
+/** Changes the kind of the chosen lines. A table changes as a whole. */
+const changeKind = guard(async (role) => {
+  const { lines } = current.page;
+  const tables = lines.filter((l) => inTable(l) && chosen.includes(l.id)).map((l) => l.cell.table);
+  const picked = lines.filter((l) => chosen.includes(l.id) || (inTable(l) && tables.includes(l.cell.table)));
+  if (role !== "table") return format({ role }, tables.length ? picked.map((l) => l.id) : chosen);
+  try {
+    await arrange("new_table", { lines: picked.map((l) => lines.indexOf(l)) });
+  } finally {
+    choose(chosen);
+  }
+});
+
+const changeTable = guard(async (change) => {
+  const line = current.page.lines.findIndex((l) => l.id === cursor);
+  const { cell } = current.page.lines[line];
+  await arrange("table", { line, change });
+  if (cursor !== null) return;
+  // The cell is gone, so the work goes on in the one that took its place, or in the last before it.
+  const near = current.page.lines.filter((l) =>
+    inTable(l) && l.cell.table === cell.table && l.cell.row <= cell.row && l.cell.col <= cell.col);
+  if (near.length) field(near.at(-1).id).focus();
+});
+
+async function arrange(command, args) {
+  await saveTyping();
+  const { id } = current;
+  await invoke(command, { id, ...args });
+  const { scrollTop } = $("text-side");
+  book = await invoke("book");
+  await showPage(id, cursor);
+  $("text-side").scrollTop = scrollTop;
+}
 
 const turnPage = guard(async () => {
   await saveTyping();
@@ -741,10 +827,11 @@ $("again").onclick = readAgain;
 $("go-on").onclick = () => resume(false);
 $("go-offline").onclick = () => resume(true);
 $("turn").onclick = turnPage;
-$("kind").onchange = (e) => format({ role: e.target.value });
+$("kind").onchange = (e) => changeKind(e.target.value);
 $("bold").onclick = (e) => format({ bold: e.currentTarget.getAttribute("aria-pressed") !== "true" });
 $("starts").onclick = (e) => format({ starts: e.currentTarget.getAttribute("aria-pressed") !== "true" }, [cursor]);
-for (const b of $("format").querySelectorAll("button")) b.onmousedown = (e) => e.preventDefault();
+for (const b of $("table").querySelectorAll("button")) b.onclick = () => changeTable(b.dataset.change);
+for (const b of document.querySelectorAll("#format button, #table button")) b.onmousedown = (e) => e.preventDefault();
 for (const b of $("format").querySelectorAll("[data-align]")) {
   b.onclick = () => format({ align: b.getAttribute("aria-pressed") === "true" ? null : b.dataset.align });
 }

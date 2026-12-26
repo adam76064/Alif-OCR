@@ -1,6 +1,7 @@
 //! A book for phones and e-readers. The text flows from page to page, and footnotes open where they are.
 
 use crate::docx::{escape, right_to_left};
+use alif_core::table::shape;
 use alif_core::{link_notes, paragraphs, Align, Note, Page, Paragraph, Role};
 use anyhow::Result;
 use std::fmt::Write as _;
@@ -22,6 +23,9 @@ h2 { font-size: 1.3em; line-height: 1.4; }
 .bold { font-weight: bold; }
 .verse { display: table; width: 100%; table-layout: fixed; margin: 0; }
 .verse span { display: table-cell; padding: 0 0.5em; text-align: center; }
+table { width: 100%; border-collapse: collapse; margin: 0 0 0.7em; }
+td { border: 1px solid; padding: 0.2em 0.5em; vertical-align: top; }
+td p { margin: 0; text-align: start; }
 .note, aside { font-size: 0.85em; }
 aside { margin-top: 0.5em; }
 sup { line-height: 0; }
@@ -111,6 +115,33 @@ fn parts(title: &str, pages: &[Page]) -> Vec<Part> {
         for (i, p) in text.paragraphs.iter().enumerate() {
             let notes: Vec<&Note> = text.notes.iter().filter(|n| n.paragraph == i).collect();
             let mut part = parts.last_mut().expect("there is always a part");
+            if let Some(cell) = p.cell {
+                close(part, &mut open);
+                let before = i.checked_sub(1).and_then(|i| text.paragraphs[i].cell).filter(|c| c.table == cell.table);
+                let after = text.paragraphs.get(i + 1).and_then(|p| p.cell).filter(|c| c.table == cell.table);
+                if before.is_none() {
+                    let rtl = shape(&page.lines, cell.table).rtl;
+                    let _ = write!(part.body, r#"<table dir="{}"><tr>"#, if rtl { "rtl" } else { "ltr" });
+                } else if let Some(b) = before.filter(|b| b.row < cell.row) {
+                    // A row can be made of nothing but cells from above.
+                    (b.row..cell.row).for_each(|_| part.body.push_str("</tr><tr>"));
+                }
+                if before != Some(cell) {
+                    let _ = write!(part.body, r#"<td rowspan="{}" colspan="{}">"#, cell.rows, cell.cols);
+                }
+                if !p.text.is_empty() {
+                    part.body.push_str(&opening(p));
+                    pieces(part, p, 0..p.text.len(), &notes, &mut count);
+                    part.body.push_str("</p>");
+                }
+                if after != Some(cell) {
+                    part.body.push_str("</td>");
+                }
+                if after.is_none() {
+                    part.body.push_str("</tr></table>\n");
+                }
+                continue;
+            }
             if p.role == Role::Heading {
                 close(part, &mut open);
                 if part.body.is_empty() {

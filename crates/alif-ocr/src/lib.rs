@@ -15,6 +15,7 @@ mod picture;
 mod reader;
 mod readers;
 mod runtime;
+mod tables;
 
 pub use alif_clean::Steps;
 pub use alif_core::project::Reader;
@@ -23,6 +24,7 @@ pub use book::{
     PagePicture, Plan, Progress, CORRECT_VERSES,
 };
 pub use lens::Unavailable;
+pub use page::make_table;
 pub use pdf::{Detail, PdfFile};
 pub use picture::open_picture;
 pub use readers::Readers;

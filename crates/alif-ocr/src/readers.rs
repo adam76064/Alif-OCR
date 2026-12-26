@@ -23,14 +23,14 @@ impl Readers {
     pub fn read(&mut self, reader: Reader, image: &GrayImage) -> Result<(&'static str, Page)> {
         match reader {
             Reader::Offline => {
-                let found = self.offline.find_lines(image)?;
-                Ok(("waraqa-v1", self.offline.build_page(image, found)?))
+                let (found, grids) = self.offline.find_lines(image)?;
+                Ok(("waraqa-v1", self.offline.build_page(image, found, grids)?))
             }
             Reader::Lens => {
                 // Google goes first: when it cannot be reached, no time is lost.
                 let online = self.lens.get_or_insert_default().read(image)?;
-                let offline = self.offline.find_lines(image)?;
-                Ok(("google-lens", self.offline.build_page(image, combine(online, offline))?))
+                let (offline, grids) = self.offline.find_lines(image)?;
+                Ok(("google-lens", self.offline.build_page(image, combine(online, offline, &grids), grids)?))
             }
         }
     }

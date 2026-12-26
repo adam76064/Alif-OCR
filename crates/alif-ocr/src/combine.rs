@@ -3,10 +3,11 @@
 
 use crate::lens::LensLine;
 use crate::page::Found;
+use crate::tables::Grid;
 use alif_core::bidi::is_rtl;
 use alif_core::BBox;
 
-pub(crate) fn combine(online: Vec<LensLine>, offline: Vec<Found>) -> Vec<Found> {
+pub(crate) fn combine(online: Vec<LensLine>, offline: Vec<Found>, grids: &[Grid]) -> Vec<Found> {
     let mut used = vec![false; offline.len()];
     let mut out = Vec::new();
     for line in online {
@@ -19,7 +20,14 @@ pub(crate) fn combine(online: Vec<LensLine>, offline: Vec<Found>) -> Vec<Found> 
         beside.iter().for_each(|&i| used[i] = true);
         beside.sort_by(|&a, &b| offline[b].bbox.x1.total_cmp(&offline[a].bbox.x1));
         let halves: Vec<&Found> = beside.iter().map(|&i| &offline[i]).collect();
-        for (bbox, text) in part(&line, &halves) {
+        let parts = part(&line, &halves);
+        let cell = |h: &Found| grids.iter().find_map(|g| g.cell_of(&h.bbox));
+        if parts.len() == 1 && halves.windows(2).any(|h| cell(h[0]) != cell(h[1])) {
+            // The words of several cells cannot be told apart, so the built-in reader's stay.
+            out.extend(halves.into_iter().cloned());
+            continue;
+        }
+        for (bbox, text) in parts {
             let other: Vec<&str> = halves
                 .iter()
                 .filter(|h| h.bbox.overlap_x(&bbox) > 0.3 * h.bbox.width().min(bbox.width()))
@@ -38,30 +46,49 @@ pub(crate) fn combine(online: Vec<LensLine>, offline: Vec<Found>) -> Vec<Found> 
     out
 }
 
-/// Lens reads the two halves of a verse, or lines of two columns, as one line. When the built-in reader found a
-/// clear gap between them, the line is parted at the word where the second one begins.
+/// Lens reads the two halves of a verse, lines of two columns, or a row of a table as one line. When the
+/// built-in reader found clear gaps, the line is parted at the words where the next piece begins.
 /// `beside` runs from right to left.
 fn part(line: &LensLine, beside: &[&Found]) -> Vec<(BBox, String)> {
     let whole = || vec![(line.bbox, line.text.clone())];
-    let [right, left] = beside else { return whole() };
-    if right.bbox.x0 - left.bbox.x1 < 0.1 * right.bbox.height() || !is_rtl(&line.text) {
+    let near = |p: &[&Found]| p[0].bbox.x0 - p[1].bbox.x1 < 0.1 * p[0].bbox.height();
+    if beside.len() < 2 || beside.windows(2).any(near) {
         return whole();
     }
+    let mut beside = beside.to_vec();
+    if !is_rtl(&line.text) {
+        beside.reverse();
+    }
     let words: Vec<&str> = line.text.split_whitespace().collect();
-    let first = right.text.split_whitespace().count();
     let a: Vec<String> = words.iter().map(|w| letters(w)).collect();
-    let b: Vec<String> = right.text.split_whitespace().chain(left.text.split_whitespace()).map(letters).collect();
+    let b: Vec<String> = beside.iter().flat_map(|h| h.text.split_whitespace()).map(letters).collect();
     let pairs: Vec<_> = common(&a, &b).into_iter().filter(|p| !a[p.0].is_empty()).collect();
-    let before = pairs.iter().rev().find(|p| p.1 < first);
-    let after = pairs.iter().find(|p| p.1 >= first);
-    let (Some(before), Some(after)) = (before, after) else { return whole() };
-    // Words only one reader saw stand between the last sure word on one side and the first on the other.
-    let at = (after.0.saturating_sub(after.1 - first)).max(before.0 + 1);
-    let b = &line.bbox;
-    vec![
-        (BBox::new(right.bbox.x0, b.y0, b.x1.max(right.bbox.x0), b.y1), words[..at].join(" ")),
-        (BBox::new(b.x0.min(left.bbox.x1), b.y0, left.bbox.x1, b.y1), words[at..].join(" ")),
-    ]
+    let (mut cuts, mut first) = (vec![0], 0);
+    for piece in &beside[..beside.len() - 1] {
+        first += piece.text.split_whitespace().count();
+        let before = pairs.iter().rev().find(|p| p.1 < first);
+        let after = pairs.iter().find(|p| p.1 >= first);
+        let (Some(before), Some(after)) = (before, after) else { return whole() };
+        // Words only one reader saw stand between the last sure word on one side and the first on the other.
+        cuts.push((after.0.saturating_sub(after.1 - first)).max(before.0 + 1));
+    }
+    cuts.push(words.len());
+    if cuts.windows(2).any(|c| c[0] >= c[1]) {
+        return whole();
+    }
+    let piece = |(k, cut): (usize, &[usize])| {
+        let (all, mut b) = (&line.bbox, beside[k].bbox);
+        (b.y0, b.y1) = (all.y0, all.y1);
+        // The outer pieces reach as far as the line.
+        if beside.iter().all(|o| o.bbox.x1 <= b.x1) {
+            b.x1 = all.x1.max(b.x0);
+        }
+        if beside.iter().all(|o| o.bbox.x0 >= b.x0) {
+            b.x0 = all.x0.min(b.x1);
+        }
+        (b, words[cut[0]..cut[1]].join(" "))
+    };
+    cuts.windows(2).enumerate().map(piece).collect()
 }
 
 /// Returns the text of Lens and the words the other reader disagrees with. Lens often drops
@@ -191,7 +218,8 @@ mod tests {
             doubts: vec![],
         };
         let lens = vec![LensLine { bbox: BBox::new(2., 1., 98., 19.), text: "سطر أول".into() }];
-        let out = combine(lens, vec![found(0., "سطر أول", 0.99), found(30., "سطر ثان", 0.95), found(60., "لل", 0.4)]);
+        let out =
+            combine(lens, vec![found(0., "سطر أول", 0.99), found(30., "سطر ثان", 0.95), found(60., "لل", 0.4)], &[]);
         assert_eq!(out.len(), 2);
         assert_eq!((out[0].doubts.len(), out[1].text.as_str(), &out[1].doubts[..]), (0, "سطر ثان", &[0u32, 1][..]));
     }
@@ -207,8 +235,22 @@ mod tests {
         let lens = LensLine {
             bbox: BBox::new(2., 1., 398., 19.), text: "أرى من فرندي قطعة وجودة ضرب الهام".into()
         };
-        let out = combine(vec![lens], vec![found(0., "وحوده ضرب الهام"), found(220., "أرى من فرندي قطعة")]);
+        let out = combine(vec![lens], vec![found(0., "وحوده ضرب الهام"), found(220., "أرى من فرندي قطعة")], &[]);
         let got: Vec<_> = out.iter().map(|f| (f.text.as_str(), f.bbox.x0, f.bbox.x1, f.doubts.len())).collect();
         assert_eq!(got, [("أرى من فرندي قطعة", 220., 398., 0), ("وجودة ضرب الهام", 2., 180., 1)]);
+    }
+
+    #[test]
+    fn a_table_row_read_as_one_line_is_parted() {
+        let found = |x: f32, text: &str| Found {
+            bbox: BBox::new(x, 0., x + 80., 20.),
+            text: text.into(),
+            confidence: 0.99,
+            doubts: vec![],
+        };
+        let cells = vec![found(200., "القاهرة"), found(100., "٦٠٦ كم"), found(0., "أحمد حسن")];
+        let line = |text: &str| vec![LensLine { bbox: BBox::new(0., 0., 280., 20.), text: text.into() }];
+        let out = combine(line("القاهرة 606 كم احمد حسن"), cells, &[]);
+        assert_eq!(out.iter().map(|f| f.text.as_str()).collect::<Vec<_>>(), ["القاهرة", "606 كم", "احمد حسن"]);
     }
 }

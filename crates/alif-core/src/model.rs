@@ -68,6 +68,19 @@ impl Align {
     }
 }
 
+/// A place in a table. Rows and columns are counted from 0 in reading order, so in an Arabic table the
+/// first column is the one on the right.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Cell {
+    /// Tells the tables of a page apart.
+    pub table: u16,
+    pub row: u16,
+    pub col: u16,
+    /// How many rows and columns it takes up.
+    pub rows: u16,
+    pub cols: u16,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Line {
     /// Set by the project file; 0 before the line is saved.
@@ -89,6 +102,9 @@ pub struct Line {
     #[serde(default)]
     pub bold: bool,
     pub reviewed: bool,
+    /// Its cell, when the role is [`Role::Table`]. Every cell has a line, if only an empty one.
+    #[serde(default)]
+    pub cell: Option<Cell>,
 }
 
 impl Line {
@@ -107,6 +123,7 @@ impl Line {
             align: None,
             bold: false,
             reviewed: false,
+            cell: None,
         }
     }
 }

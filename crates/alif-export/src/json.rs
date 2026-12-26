@@ -1,4 +1,5 @@
-use alif_core::{Page, Role};
+use alif_core::table::cell_of;
+use alif_core::{Cell, Page, Role};
 use anyhow::Result;
 use serde::Serialize;
 
@@ -29,6 +30,9 @@ struct BookLine<'a> {
     confidence: f32,
     /// Whether a person has checked the line.
     reviewed: bool,
+    /// The place in a table, counted from 0 in reading order.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    cell: Option<Cell>,
 }
 
 pub fn json(title: &str, pages: &[Page]) -> Result<String> {
@@ -54,6 +58,7 @@ pub fn json(title: &str, pages: &[Page]) -> Result<String> {
                     r#box: [x0, y0, x1, y1],
                     confidence,
                     reviewed: l.reviewed,
+                    cell: cell_of(l),
                 }
             })
             .collect(),

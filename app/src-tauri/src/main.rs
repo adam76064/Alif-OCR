@@ -3,11 +3,12 @@
 
 use alif_core::project::{Format, PageInfo};
 use alif_core::quran::{correct, find_verses, Verse};
+use alif_core::table::{cell_of, change_table, shape, Shape, TableChange};
 use alif_core::{link_notes, paragraphs, Page, Project};
 use alif_export::{save_book, Kind};
 use alif_ocr::{
-    add_planned, clean_files, find_folder, plan_files, read_offline, read_waiting, turn_page, unopened, Reader,
-    Readers, Runtime, Steps, CORRECT_VERSES,
+    add_planned, clean_files, find_folder, make_table, plan_files, read_offline, read_waiting, turn_page, unopened,
+    Reader, Readers, Runtime, Steps, CORRECT_VERSES,
 };
 use anyhow::{bail, Context, Result};
 use serde::Serialize;
@@ -377,8 +378,19 @@ fn book(app: State<App>) -> Answer<BookInfo> {
 }
 
 #[tauri::command]
-fn page(app: State<App>, id: i64) -> Answer<Page> {
-    app.with(|b| b.project.page(id))
+fn page(app: State<App>, id: i64) -> Answer<PageView> {
+    app.with(|b| {
+        let page = b.project.page(id)?;
+        let count = page.lines.iter().filter_map(cell_of).map(|c| c.table + 1).max().unwrap_or(0);
+        Ok(PageView { tables: (0..count).map(|t| shape(&page.lines, t)).collect(), page })
+    })
+}
+
+#[derive(Serialize)]
+struct PageView {
+    #[serde(flatten)]
+    page: Page,
+    tables: Vec<Shape>,
 }
 
 #[tauri::command]
@@ -396,6 +408,25 @@ fn format_lines(app: State<App>, ids: Vec<i64>, change: Format) -> Answer<()> {
 #[tauri::command]
 fn untied_notes(app: State<App>, id: i64) -> Answer<Vec<i64>> {
     app.with(|b| Ok(link_notes(paragraphs(&b.project.page(id)?)).untied()))
+}
+
+/// Changes the table that a line, given by its place on the page, stands in.
+#[tauri::command]
+fn table(app: State<App>, id: i64, line: usize, change: TableChange) -> Answer<()> {
+    app.with(|b| match change_table(&b.project.page(id)?.lines, line, change) {
+        Some(lines) => b.project.arrange_lines(id, &lines),
+        None => Ok(()),
+    })
+}
+
+/// Makes a table of some lines, given by their places on the page.
+#[tauri::command]
+fn new_table(app: State<App>, id: i64, lines: Vec<usize>) -> Answer<()> {
+    app.with(|b| {
+        let lines = make_table(&b.project.page(id)?.lines, &lines)
+            .context("These lines do not stand in rows and columns, so they were left as they are.")?;
+        b.project.arrange_lines(id, &lines)
+    })
 }
 
 /// The verses of the Quran on a page.
@@ -501,6 +532,8 @@ fn main() {
             edit_line,
             format_lines,
             untied_notes,
+            table,
+            new_table,
             verses,
             correct_verses,
             verses_as_read,

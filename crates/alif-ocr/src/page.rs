@@ -5,12 +5,13 @@ use crate::gutters::split_at_gutters;
 use crate::layout::{LayoutFinder, Region};
 use crate::lines::{cut_line, LineFinder};
 use crate::reader::LineReader;
+use crate::tables::{grid_from_text, ruled_grids, split_at_rules, without_rules, Grid, GridCell};
 use crate::Runtime;
 use alif_core::bidi::is_rtl;
 use alif_core::notes::starts_with_number;
 use alif_core::order::{block_order, reading_order, typical_height};
 use alif_core::verse::{find_poems, Verse};
-use alif_core::{Align, BBox, Line, Page, Role};
+use alif_core::{Align, BBox, Cell, Line, Page, Role};
 use anyhow::Result;
 use image::GrayImage;
 use std::collections::BTreeMap;
@@ -45,8 +46,14 @@ pub(crate) struct Found {
 }
 
 impl WaraqaEngine {
-    pub(crate) fn find_lines(&mut self, image: &GrayImage) -> Result<Vec<Found>> {
-        let mut boxes = split_at_gutters(image, self.lines.find(image)?);
+    /// The lines of a page, and the tables that have printed lines.
+    pub(crate) fn find_lines(&mut self, image: &GrayImage) -> Result<(Vec<Found>, Vec<Grid>)> {
+        let boxes = self.lines.find(image)?;
+        let size = typical_height(&boxes).max(1.0);
+        let grids = if boxes.is_empty() { Vec::new() } else { ruled_grids(image, size) };
+        let clean = without_rules(image, &grids);
+        let image = clean.as_ref().unwrap_or(image);
+        let mut boxes = split_at_gutters(image, split_at_rules(boxes, &grids, size));
         let mut cuts = Vec::with_capacity(boxes.len());
         let all = boxes.clone();
         boxes.retain(|b| cut_line(image, b, &all).map(|c| cuts.push(c)).is_some());
@@ -61,19 +68,26 @@ impl WaraqaEngine {
                 }
             }
         }
-        Ok(boxes
+        let found = boxes
             .into_iter()
             .zip(readings)
             .filter(|(_, r)| !r.text.is_empty())
             .map(|(bbox, r)| Found { bbox, confidence: r.confidence, doubts: r.doubts(), text: r.text })
-            .collect())
+            .collect();
+        Ok((found, grids))
     }
 
     /// Finds the parts of the page and puts the lines in their place and order.
-    pub(crate) fn build_page(&mut self, image: &GrayImage, found: Vec<Found>) -> Result<Page> {
+    pub(crate) fn build_page(&mut self, image: &GrayImage, found: Vec<Found>, mut grids: Vec<Grid>) -> Result<Page> {
         let found = join_words(found);
         let mut regions = if found.is_empty() { Vec::new() } else { self.layout.find(image)? };
         drop_lone_commentary(&mut regions);
+        // Two columns in a frame can look like a small table.
+        let is_table = |g: &Grid| {
+            let tables = regions.iter().filter(|r| r.role == Role::Table);
+            g.rows > 2 || tables.map(|r| r.bbox.intersection(&g.bbox)).sum::<f32>() > 0.4 * g.bbox.area()
+        };
+        grids.retain(is_table);
         let lines: Vec<(Option<usize>, Line)> = found
             .into_iter()
             .map(|f| {
@@ -87,8 +101,96 @@ impl WaraqaEngine {
                 (region, line)
             })
             .collect();
-        Ok(Page { index: 0, width: image.width(), height: image.height(), lines: arrange(lines) })
+        let lines = arrange(into_tables(in_likely_tables(lines, &regions), grids));
+        Ok(Page { index: 0, width: image.width(), height: image.height(), lines })
     }
+}
+
+/// Lines in what may be a table count as such when they stand in rows and columns.
+fn in_likely_tables(mut lines: Vec<(Option<usize>, Line)>, regions: &[Region]) -> Vec<(Option<usize>, Line)> {
+    for (k, region) in regions.iter().enumerate().filter(|(_, r)| r.role == Role::Table && r.score < 0.5) {
+        let r = &region.bbox;
+        let inside: Vec<usize> =
+            (0..lines.len()).filter(|&i| lines[i].1.bbox.intersection(r) > 0.5 * lines[i].1.bbox.area()).collect();
+        let boxes: Vec<BBox> = inside.iter().map(|&i| lines[i].1.bbox).collect();
+        if grid_from_text(&boxes).is_some_and(|g| g.rows > 2 && g.cols > 2) {
+            for i in inside {
+                lines[i].0 = Some(k);
+                lines[i].1.role = Role::Table;
+            }
+        }
+    }
+    lines
+}
+
+/// Makes a table of some lines of a page, by where they stand. Returns all lines of the page, or `None` when
+/// the lines do not stand in rows and columns.
+pub fn make_table(lines: &[Line], chosen: &[usize]) -> Option<Vec<Line>> {
+    let (inside, mut out): (Vec<_>, Vec<_>) = lines.iter().cloned().enumerate().partition(|(i, _)| chosen.contains(i));
+    let boxes: Vec<BBox> = inside.iter().map(|(_, l)| l.bbox).collect();
+    let grid = grid_from_text(&boxes)?;
+    let table = lines.iter().filter_map(|l| Some(l.cell?.table + 1)).max().unwrap_or(0);
+    let first = inside.first()?.0;
+    let cells = into_cells(inside.into_iter().map(|(_, l)| l).collect(), &grid, table);
+    let at = out.iter().take_while(|(i, _)| *i < first).count();
+    let after = out.split_off(at);
+    let own = |lines: Vec<(usize, Line)>| lines.into_iter().map(|(_, l)| l);
+    let mut table = Vec::new();
+    put_table(cells, typical_height(&boxes), &mut table);
+    Some(own(out).chain(table).chain(own(after)).collect())
+}
+
+/// Gives the lines in tables their cells, and adds an empty line for every empty cell.
+fn into_tables(lines: Vec<(Option<usize>, Line)>, mut grids: Vec<Grid>) -> Vec<(Option<usize>, Line)> {
+    let mut members: Vec<Vec<Line>> = vec![Vec::new(); grids.len()];
+    let mut others: BTreeMap<usize, Vec<Line>> = BTreeMap::new();
+    let mut out = Vec::with_capacity(lines.len());
+    for (region, line) in lines {
+        match (grids.iter().position(|g| g.cell_of(&line.bbox).is_some()), region) {
+            (Some(k), _) => members[k].push(line),
+            (None, Some(r)) if line.role == Role::Table => others.entry(r).or_default().push(line),
+            _ => out.push((region, line)),
+        }
+    }
+    // Tables without printed lines.
+    for (region, mut lines) in others {
+        lines.iter_mut().for_each(|l| l.role = Role::Body);
+        let boxes: Vec<BBox> = lines.iter().map(|l| l.bbox).collect();
+        match grid_from_text(&boxes).filter(|_| find_poems(&lines).is_empty()) {
+            Some(grid) => {
+                grids.push(grid);
+                members.push(lines);
+            }
+            None => out.extend(lines.into_iter().map(|l| (Some(region), l))),
+        }
+    }
+    for (k, (grid, lines)) in grids.iter().zip(members).enumerate() {
+        // A drawing made of boxes, or a form nobody filled in.
+        if lines.is_empty() {
+            continue;
+        }
+        out.extend(into_cells(lines, grid, k as u16).into_iter().map(|l| (Some(TABLES + k), l)));
+    }
+    out
+}
+
+fn into_cells(lines: Vec<Line>, grid: &Grid, table: u16) -> Vec<Line> {
+    let rtl = lines.iter().filter(|l| is_rtl(&l.text)).count() * 3 >= lines.len();
+    let place = |c: &GridCell| Cell {
+        table,
+        row: c.row as u16,
+        col: if rtl { grid.cols - c.col - c.cols } else { c.col } as u16,
+        rows: c.rows as u16,
+        cols: c.cols as u16,
+    };
+    let empty = |c: &&GridCell| !lines.iter().any(|l| grid.cell_of(&l.bbox) == Some(*c));
+    let blank = |c: &GridCell| Line { role: Role::Table, cell: Some(place(c)), ..Line::new(c.bbox, "") };
+    let empties: Vec<Line> = grid.cells.iter().filter(empty).map(blank).collect();
+    let full = lines.into_iter().map(|l| {
+        let cell = grid.cell_of(&l.bbox).map(place);
+        Line { role: Role::Table, cell, ..l }
+    });
+    full.chain(empties).collect()
 }
 
 /// Joins the words of an English line that is spread so wide that each was taken for a line of its own.
@@ -181,6 +283,7 @@ fn arrange(lines: Vec<(Option<usize>, Line)>) -> Vec<Line> {
         // A line outside every region is a block of its own.
         let key = match (poem_of[n], region) {
             (Some(k), _) => (POEMS + k, 0),
+            (None, Some(r)) if l.cell.is_some() => (r, 0),
             (None, Some(r)) => (r, above(&l)),
             (None, None) => (LOOSE, n),
         };
@@ -204,6 +307,10 @@ fn arrange(lines: Vec<(Option<usize>, Line)>) -> Vec<Line> {
                 out.append(&mut in_rows(block));
                 continue;
             }
+            if block[0].cell.is_some() {
+                put_table(block, height, &mut out);
+                continue;
+            }
             let mut block = in_order(block, height, block_order);
             mark_paragraphs(&mut block);
             out.extend(block);
@@ -212,6 +319,19 @@ fn arrange(lines: Vec<(Option<usize>, Line)>) -> Vec<Line> {
     }
     mark_centered(&mut out);
     out
+}
+
+/// Adds the lines of a table row by row.
+fn put_table(lines: Vec<Line>, height: f32, out: &mut Vec<Line>) {
+    let mut cells: BTreeMap<(u16, u16), Vec<Line>> = BTreeMap::new();
+    for l in lines {
+        cells.entry(l.cell.map_or((0, 0), |c| (c.row, c.col))).or_default().push(l);
+    }
+    for cell in cells.into_values() {
+        let mut cell = in_order(cell, height, block_order);
+        mark_paragraphs(&mut cell);
+        out.extend(cell);
+    }
 }
 
 /// Puts the lines of a block in order. Arabic beside English is a translation, read one column
@@ -235,6 +355,7 @@ fn read_loose(loose: &mut Vec<Line>, height: f32) -> Vec<Line> {
 /// Block numbers that no region of the layout has.
 const LOOSE: usize = usize::MAX;
 const POEMS: usize = usize::MAX / 2;
+const TABLES: usize = usize::MAX / 4;
 
 fn poem_area(poem: &[Verse], lines: &[Line]) -> BBox {
     let boxes = poem.iter().map(|&(a, b)| lines[a].bbox.union(&lines[b].bbox));
@@ -429,5 +550,28 @@ mod tests {
             line(300., 70., 400., Role::Body, "آخر"),
         ]);
         assert_eq!(out.iter().map(|l| l.align).collect::<Vec<_>>(), [Some(Align::Center), None, None]);
+    }
+
+    #[test]
+    fn chosen_lines_become_a_table() {
+        let texts = ["قبل", "ب١", "أ١", "أ٢", "ب٢", "بعد"];
+        let places = [(0., 0.), (0., 30.), (200., 30.), (200., 60.), (0., 60.), (0., 90.)];
+        let lines: Vec<Line> =
+            texts.iter().zip(places).map(|(t, (x, y))| Line::new(BBox::new(x, y, x + 100., y + 20.), *t)).collect();
+        let out = make_table(&lines, &[1, 2, 3, 4]).unwrap();
+        let got: Vec<_> = out.iter().map(|l| (l.text.as_str(), l.cell.map(|c| (c.row, c.col)))).collect();
+        let cell = |r, c| Some((r, c));
+        assert_eq!(
+            got,
+            [
+                ("قبل", None),
+                ("أ١", cell(0, 0)),
+                ("ب١", cell(0, 1)),
+                ("أ٢", cell(1, 0)),
+                ("ب٢", cell(1, 1)),
+                ("بعد", None)
+            ]
+        );
+        assert!(make_table(&lines, &[1]).is_none());
     }
 }

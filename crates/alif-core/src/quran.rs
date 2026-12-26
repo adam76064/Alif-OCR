@@ -57,7 +57,11 @@ pub fn find_verses(lines: &[Line]) -> Vec<Verse> {
             continue;
         }
         if let Some((before, _)) = places.last() {
-            text.push_str(if lines[*before].role == line.role { "\n" } else { APART });
+            text.push_str(if lines[*before].role == line.role && lines[*before].cell == line.cell {
+                "\n"
+            } else {
+                APART
+            });
         }
         let start = text.len();
         text.push_str(&line.text);

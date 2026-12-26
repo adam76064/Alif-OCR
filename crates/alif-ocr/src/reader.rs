@@ -145,6 +145,7 @@ fn decode(scores: &[f32], classes: usize, alphabet: &[String]) -> Reading {
         }
         previous = best;
     }
+    dots_to_zeros(&mut visual, &mut from, &mut sure);
     let confidence = if sure.is_empty() { 0.0 } else { sure.iter().sum::<f32>() / sure.len() as f32 };
     let start = visual.iter().take_while(|c| c.is_whitespace()).count();
     let end = visual.len() - visual[start..].iter().rev().take_while(|c| c.is_whitespace()).count();
@@ -153,6 +154,30 @@ fn decode(scores: &[f32], classes: usize, alphabet: &[String]) -> Reading {
     line.drain(..line.iter().take_while(|p| p.0.is_whitespace()).count());
     let of = |p: &(char, usize)| sure[from[start + p.1]];
     Reading { text: line.iter().map(|p| p.0).collect(), confidence, sure: line.iter().map(of).collect() }
+}
+
+/// An Arabic zero looks like a dot. In a line that is only a number, a few dots after a digit are zeros. They
+/// are marked as unsure, because a mark between thousands can look the same.
+fn dots_to_zeros(visual: &mut Vec<char>, from: &mut Vec<usize>, sure: &mut [f32]) {
+    let is_digit = |c: char| ('٠'..='٩').contains(&c);
+    if !visual.iter().any(|&c| is_digit(c)) || visual.iter().any(|&c| !is_digit(c) && !".,،'\"٬٫ ".contains(c)) {
+        return;
+    }
+    let mut i = 0;
+    while i < visual.len() {
+        let end = i + visual[i..].iter().take_while(|&&c| c == '.' || c == ' ').count();
+        let dots = visual[i..end].iter().filter(|&&c| c == '.').count();
+        // More dots than that lead to a page number.
+        if i > 0 && (2..=6).contains(&dots) {
+            let places: Vec<usize> = (i..end).filter(|&k| visual[k] == '.').map(|k| from[k]).collect();
+            places.iter().for_each(|&p| sure[p] = sure[p].min(0.5));
+            visual.splice(i..end, places.iter().map(|_| '٠'));
+            from.splice(i..end, places);
+            i += dots;
+        } else {
+            i = end.max(i + 1);
+        }
+    }
 }
 
 #[cfg(test)]
@@ -169,6 +194,23 @@ mod tests {
         sure[9] = 0.3;
         sure[16] = 0.8; // a letter of the last word
         assert_eq!(Reading { text: text.into(), confidence: 1.0, sure }.doubts(), [2, 3]);
+    }
+
+    #[test]
+    fn dots_after_digits_are_zeros_only_in_numbers() {
+        let read = |text: &str| {
+            let mut visual: Vec<char> = text.chars().collect();
+            let mut from: Vec<usize> = (0..visual.len()).collect();
+            let mut sure = vec![1.0; visual.len()];
+            dots_to_zeros(&mut visual, &mut from, &mut sure);
+            assert_eq!(visual.len(), from.len());
+            visual.into_iter().collect::<String>()
+        };
+        assert_eq!(read("٥٢٠...."), "٥٢٠٠٠٠٠");
+        assert_eq!(read("٩٥٤٠'. . ."), "٩٥٤٠'٠٠٠");
+        for same in ["٣.٥", "٥٢.", "...٥", "٧ ............ ", "ص ٥...", "5..."] {
+            assert_eq!(read(same), same);
+        }
     }
 
     #[test]

@@ -2,8 +2,10 @@
 //! paragraphs, with every run marked by its direction.
 
 use alif_core::bidi::is_rtl;
-use alif_core::{link_notes, paragraphs, Align, Note, Page, Paragraph, Role};
+use alif_core::table::{shape, Shape};
+use alif_core::{link_notes, paragraphs, Align, Cell, Note, Page, PageText, Paragraph, Role};
 use anyhow::Result;
+use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::io::{Seek, Write};
 use std::ops::Range;
@@ -28,6 +30,9 @@ const SEPARATORS: &str = r#"<w:footnote w:type="separator" w:id="-1"><w:p><w:pPr
 /// A table without lines: first half, a gap, second half.
 const VERSES: &str = r#"<w:tbl><w:tblPr><w:bidiVisual/><w:tblW w:w="5000" w:type="pct"/><w:jc w:val="center"/><w:tblLayout w:type="fixed"/></w:tblPr><w:tblGrid><w:gridCol w:w="4600"/><w:gridCol w:w="438"/><w:gridCol w:w="4600"/></w:tblGrid>"#;
 
+/// The settings of a table from the book, up to its columns.
+const TABLE: &str = r#"<w:tblW w:w="5000" w:type="pct"/><w:tblBorders><w:top w:val="single" w:sz="4" w:space="0" w:color="auto"/><w:left w:val="single" w:sz="4" w:space="0" w:color="auto"/><w:bottom w:val="single" w:sz="4" w:space="0" w:color="auto"/><w:right w:val="single" w:sz="4" w:space="0" w:color="auto"/><w:insideH w:val="single" w:sz="4" w:space="0" w:color="auto"/><w:insideV w:val="single" w:sz="4" w:space="0" w:color="auto"/></w:tblBorders><w:tblLayout w:type="fixed"/></w:tblPr><w:tblGrid>"#;
+
 /// A paragraph too small to see, for where Word needs one.
 const TINY: &str = r#"<w:spacing w:before="0" w:after="0" w:line="20" w:lineRule="exact"/></w:pPr></w:p>"#;
 
@@ -39,6 +44,7 @@ const STYLES: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <w:style w:type="paragraph" w:styleId="FootnoteText"><w:name w:val="footnote text"/><w:basedOn w:val="Normal"/><w:pPr><w:spacing w:after="40"/></w:pPr><w:rPr><w:sz w:val="20"/><w:szCs w:val="24"/></w:rPr></w:style>
 <w:style w:type="character" w:styleId="FootnoteReference"><w:name w:val="footnote reference"/><w:rPr><w:vertAlign w:val="superscript"/></w:rPr></w:style>
 <w:style w:type="paragraph" w:styleId="Verse"><w:name w:val="Verse"/><w:basedOn w:val="Normal"/><w:pPr><w:spacing w:after="60"/></w:pPr></w:style>
+<w:style w:type="paragraph" w:styleId="TableText"><w:name w:val="Table Text"/><w:basedOn w:val="Normal"/><w:pPr><w:spacing w:after="0"/></w:pPr></w:style>
 <w:style w:type="paragraph" w:styleId="Caption"><w:name w:val="caption"/><w:basedOn w:val="Normal"/><w:pPr><w:jc w:val="center"/></w:pPr><w:rPr><w:sz w:val="22"/><w:szCs w:val="26"/></w:rPr></w:style>
 </w:styles>"#;
 
@@ -102,6 +108,19 @@ impl Book {
         }
         let (mut in_notes, mut in_verses) = (false, false);
         for (i, p) in text.paragraphs.iter().enumerate() {
+            if let Some(cell) = p.cell {
+                // The first paragraph of a table writes it whole.
+                if i == 0 || text.paragraphs[i - 1].cell.is_none_or(|c| c.table != cell.table) {
+                    if std::mem::take(&mut in_verses) {
+                        let _ = write!(self.body, "</w:tbl><w:p><w:pPr>{TINY}");
+                    }
+                    if std::mem::take(&mut new_page) {
+                        let _ = write!(self.body, "<w:p><w:pPr><w:pageBreakBefore/>{TINY}");
+                    }
+                    self.table(&text, i, &shape(&page.lines, cell.table));
+                }
+                continue;
+            }
             let notes: Vec<&Note> = text.notes.iter().filter(|n| n.paragraph == i).collect();
             let halves = p.text.split_once('\t').filter(|_| p.role == Role::Verse);
             if in_verses && halves.is_none() {
@@ -132,6 +151,61 @@ impl Book {
         if in_verses {
             let _ = write!(self.body, "</w:tbl><w:p><w:pPr>{TINY}");
         }
+    }
+
+    /// Writes the table that begins with paragraph `from`.
+    fn table(&mut self, text: &PageText, from: usize, shape: &Shape) {
+        const WIDTH: f32 = 9638.0;
+        let table = text.paragraphs[from].cell.map(|c| c.table);
+        let mut cells: BTreeMap<(u16, u16), (Cell, Vec<usize>)> = BTreeMap::new();
+        for (i, p) in text.paragraphs.iter().enumerate().skip(from) {
+            match p.cell.filter(|c| Some(c.table) == table) {
+                Some(c) => cells.entry((c.row, c.col)).or_insert((c, Vec::new())).1.push(i),
+                None => break,
+            }
+        }
+        let widths: Vec<u32> = shape.widths.iter().map(|w| (w * WIDTH) as u32).collect();
+        let _ = write!(self.body, "<w:tbl><w:tblPr>{}{TABLE}", if shape.rtl { "<w:bidiVisual/>" } else { "" });
+        for w in &widths {
+            let _ = write!(self.body, r#"<w:gridCol w:w="{w}"/>"#);
+        }
+        self.body.push_str("</w:tblGrid>");
+        for row in 0..shape.rows {
+            self.body.push_str("<w:tr>");
+            let mut col = 0;
+            while (col as usize) < widths.len() {
+                // A cell that goes on from a row above is written again, empty, in every row.
+                let covers = |c: &Cell| c.col == col && c.row <= row && row < c.row + c.rows;
+                let (cell, inside) =
+                    cells.values().find(|(c, _)| covers(c)).map_or((None, &[][..]), |(c, i)| (Some(*c), i));
+                let cols = cell.map_or(1, |c| c.cols.max(1));
+                let width: u32 = widths.iter().skip(col as usize).take(cols as usize).sum();
+                let _ = write!(self.body, r#"<w:tc><w:tcPr><w:tcW w:w="{width}" w:type="dxa"/>"#);
+                if cols > 1 {
+                    let _ = write!(self.body, r#"<w:gridSpan w:val="{cols}"/>"#);
+                }
+                let first = cell.is_none_or(|c| c.row == row);
+                if cell.is_some_and(|c| c.rows > 1) {
+                    self.body.push_str(if first { r#"<w:vMerge w:val="restart"/>"# } else { "<w:vMerge/>" });
+                }
+                self.body.push_str("</w:tcPr>");
+                if !first || inside.is_empty() {
+                    self.body.push_str(r#"<w:p><w:pPr><w:pStyle w:val="TableText"/></w:pPr></w:p>"#);
+                }
+                for &i in inside.iter().filter(|_| first) {
+                    let p = &text.paragraphs[i];
+                    let notes: Vec<&Note> = text.notes.iter().filter(|n| n.paragraph == i).collect();
+                    self.body.push_str(&opening(p, Some("TableText"), ""));
+                    self.pieces(p, 0..p.text.len(), &notes);
+                    self.body.push_str("</w:p>");
+                }
+                self.body.push_str("</w:tc>");
+                col += cols;
+            }
+            self.body.push_str("</w:tr>");
+        }
+        // Two tables without a paragraph between them would become one.
+        let _ = write!(self.body, "</w:tbl><w:p><w:pPr>{TINY}");
     }
 
     fn verse(&mut self, p: &Paragraph, half: usize, notes: &[&Note]) {
@@ -335,6 +409,35 @@ pub(crate) mod tests {
     fn empty_pages_and_control_characters_are_fine() {
         let (x, _) = document(&[page(&[]), page(&[(Role::Body, true, "a\u{1}b")])]);
         assert!(x.contains("ab") && x.contains("pageBreakBefore"));
+    }
+
+    /// A heading over two columns, a cell two rows high, and an empty cell.
+    pub fn table_page() -> Page {
+        let line = |x: f32, cell: [u16; 4], text: &str| Line {
+            role: Role::Table,
+            starts_paragraph: true,
+            cell: Some(Cell { table: 0, row: cell[0], col: cell[1], rows: cell[2], cols: cell[3] }),
+            ..Line::new(BBox::new(x, 0., x + 50., 10.), text)
+        };
+        let mut lines = page(&[(Role::Body, true, "قبل")]).lines;
+        lines.push(line(0., [0, 0, 1, 2], "العنوان"));
+        lines.push(line(50., [1, 0, 2, 1], "يمين"));
+        lines.push(line(0., [1, 1, 1, 1], "يسار"));
+        lines.push(line(0., [1, 1, 1, 1], "فقرة ثانية"));
+        lines.push(line(0., [2, 1, 1, 1], ""));
+        Page { index: 0, width: 100, height: 100, lines }
+    }
+
+    #[test]
+    fn tables_keep_their_merged_and_empty_cells() {
+        let (x, _) = document(&[table_page()]);
+        assert_eq!(x.matches("<w:tr>").count(), 3, "{x}");
+        assert_eq!(x.matches("<w:tc>").count(), 5);
+        assert!(x.contains(r#"<w:tbl><w:tblPr><w:bidiVisual/><w:tblW"#));
+        assert!(x.contains(r#"<w:gridSpan w:val="2"/></w:tcPr>"#));
+        assert!(x.contains(r#"<w:vMerge w:val="restart"/></w:tcPr>"#) && x.contains("<w:vMerge/></w:tcPr>"));
+        assert!(x.contains(r#"<w:gridCol w:w="4819"/><w:gridCol w:w="4819"/>"#));
+        assert!(!x.contains("</w:tbl><w:sectPr>"));
     }
 
     #[test]

@@ -9,8 +9,9 @@ use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
-/// 2 added `line.doubts`, 3 added `page.wanted`, 4 added `line.align`, `line.bold` and undo for them.
-const FORMAT: i64 = 4;
+/// 2 added `line.doubts`, 3 added `page.wanted`, 4 added `line.align`, `line.bold` and undo for them,
+/// 5 added `line.cell`, `edit.old_page` and lines out of use, whose position is -1.
+const FORMAT: i64 = 5;
 
 const SCHEMA: &str = "
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -37,7 +38,8 @@ CREATE TABLE line (
     starts_paragraph INTEGER NOT NULL,
     reviewed INTEGER NOT NULL DEFAULT 0,
     align TEXT,
-    bold INTEGER NOT NULL DEFAULT 0
+    bold INTEGER NOT NULL DEFAULT 0,
+    cell TEXT
 );
 CREATE INDEX line_page ON line(page_id, position);
 CREATE TABLE edit (
@@ -46,7 +48,8 @@ CREATE TABLE edit (
     old_text TEXT NOT NULL,
     old_reviewed INTEGER NOT NULL,
     old_format TEXT,
-    batch INTEGER
+    batch INTEGER,
+    old_page TEXT
 );
 ";
 
@@ -242,7 +245,7 @@ impl Project {
     pub fn pages(&self) -> Result<Vec<PageInfo>> {
         let mut q = self.db.prepare(
             "SELECT id, position, width, height, engine, error, wanted,
-                    (SELECT COALESCE(SUM(json_array_length(doubts)), 0) FROM line WHERE page_id = page.id AND reviewed = 0)
+                    (SELECT COALESCE(SUM(json_array_length(doubts)), 0) FROM line WHERE page_id = page.id AND reviewed = 0 AND position >= 0)
              FROM page ORDER BY position",
         )?;
         let rows = q.query_map([], |r| {
@@ -269,15 +272,7 @@ impl Project {
         let tx = self.db.transaction()?;
         tx.execute("DELETE FROM line WHERE page_id = ?1", [page_id])?;
         for (k, l) in lines.iter().enumerate() {
-            tx.execute(
-                "INSERT INTO line (page_id, position, x0, y0, x1, y1, ocr_text, text, confidence, role, starts_paragraph, reviewed, doubts, align, bold)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
-                params![
-                    page_id, k as i64, l.bbox.x0, l.bbox.y0, l.bbox.x1, l.bbox.y1, l.ocr_text, l.text,
-                    l.confidence, l.role.as_str(), l.starts_paragraph, l.reviewed,
-                    serde_json::to_string(&l.doubts)?, l.align.map(Align::as_str), l.bold
-                ],
-            )?;
+            insert_line(&tx, page_id, k, l)?;
         }
         let changed = tx.execute(
             "UPDATE page SET engine = ?2, error = NULL, wanted = NULL WHERE id = ?1",
@@ -301,8 +296,8 @@ impl Project {
                 Ok((r.get(0)?, r.get(1)?, r.get(2)?))
             })?;
         let mut q = self.db.prepare(
-            "SELECT id, x0, y0, x1, y1, ocr_text, text, confidence, role, starts_paragraph, reviewed, doubts, align, bold
-             FROM line WHERE page_id = ?1 ORDER BY position",
+            "SELECT id, x0, y0, x1, y1, ocr_text, text, confidence, role, starts_paragraph, reviewed, doubts, align, bold, cell
+             FROM line WHERE page_id = ?1 AND position >= 0 ORDER BY position",
         )?;
         let lines = q
             .query_map([page_id], |r| {
@@ -320,6 +315,7 @@ impl Project {
                     reviewed: r.get(10)?,
                     align: r.get::<_, Option<String>>(12)?.and_then(|a| Align::parse(&a)),
                     bold: r.get(13)?,
+                    cell: r.get::<_, Option<String>>(14)?.and_then(|c| serde_json::from_str(&c).ok()),
                 })
             })?
             .collect::<rusqlite::Result<_>>()?;
@@ -360,6 +356,39 @@ impl Project {
             tx.execute(
                 "UPDATE line SET text = ?2, doubts = ?3, confidence = ?4, reviewed = ?5 WHERE id = ?1",
                 params![l.id, l.text, serde_json::to_string(&l.doubts)?, l.confidence, l.reviewed],
+            )?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Puts the lines of a page in another arrangement, in one step that undo takes back whole. Lines without
+    /// an id are new, and lines that are missing are taken off the page.
+    pub fn arrange_lines(&mut self, page_id: i64, lines: &[Line]) -> Result<()> {
+        let now = self.page(page_id)?.lines;
+        let first = now.iter().zip(lines).position(|(a, b)| a != b).unwrap_or(0).min(now.len().saturating_sub(1));
+        let first = now.get(first).map(|l| l.id);
+        let tx = self.db.transaction()?;
+        let before: Option<String> = tx.query_row(
+            "SELECT json_group_array(json_array(id, position, role, starts_paragraph, cell)) FROM line WHERE page_id = ?1",
+            [page_id],
+            |r| r.get(0),
+        )?;
+        tx.execute(
+            "INSERT INTO edit (line_id, old_text, old_reviewed, old_page)
+             SELECT id, text, reviewed, ?2 FROM line WHERE id = ?1",
+            params![first, before],
+        )?;
+        tx.execute("UPDATE line SET position = -1 WHERE page_id = ?1", [page_id])?;
+        for (k, l) in lines.iter().enumerate() {
+            if l.id == 0 {
+                insert_line(&tx, page_id, k, l)?;
+                continue;
+            }
+            let cell = l.cell.map(|c| serde_json::to_string(&c)).transpose()?;
+            tx.execute(
+                "UPDATE line SET position = ?3, role = ?4, starts_paragraph = ?5, cell = ?6 WHERE id = ?1 AND page_id = ?2",
+                params![l.id, page_id, k as i64, l.role.as_str(), l.starts_paragraph, cell],
             )?;
         }
         tx.commit()?;
@@ -416,10 +445,22 @@ impl Project {
         let first = batch.unwrap_or(edit);
         // Newest first, so a line changed twice ends as it was before both.
         let edits = tx
-            .prepare("SELECT line_id, old_text, old_reviewed, old_format FROM edit WHERE id >= ?1 ORDER BY id DESC")?
-            .query_map([first], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
-            .collect::<rusqlite::Result<Vec<(i64, String, bool, Option<String>)>>>()?;
-        for (line, text, reviewed, format) in &edits {
+            .prepare("SELECT line_id, old_text, old_reviewed, old_format, old_page FROM edit WHERE id >= ?1 ORDER BY id DESC")?
+            .query_map([first], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))?
+            .collect::<rusqlite::Result<Vec<(i64, String, bool, Option<String>, Option<String>)>>>()?;
+        for (line, text, reviewed, format, page) in &edits {
+            if let Some(page) = page {
+                tx.execute(
+                    "UPDATE line SET position = -1 WHERE page_id = (SELECT page_id FROM line WHERE id = ?1)",
+                    [line],
+                )?;
+                tx.execute(
+                    "UPDATE line SET position = old.value ->> 1, role = old.value ->> 2,
+                         starts_paragraph = old.value ->> 3, cell = old.value ->> 4
+                     FROM json_each(?1) AS old WHERE line.id = old.value ->> 0",
+                    [page],
+                )?;
+            }
             tx.execute("UPDATE line SET text = ?2, reviewed = ?3 WHERE id = ?1", params![line, text, reviewed])?;
             if let Some(format) = format {
                 tx.execute(
@@ -457,8 +498,38 @@ fn upgrade(db: &mut Connection) -> Result<()> {
              ALTER TABLE edit ADD COLUMN batch INTEGER;",
         )?;
     }
+    if format < 5 {
+        tx.execute_batch("ALTER TABLE line ADD COLUMN cell TEXT; ALTER TABLE edit ADD COLUMN old_page TEXT;")?;
+    }
     tx.pragma_update(None, "user_version", FORMAT)?;
     Ok(tx.commit()?)
+}
+
+fn insert_line(db: &Connection, page_id: i64, position: usize, l: &Line) -> Result<()> {
+    db.execute(
+        "INSERT INTO line (page_id, position, x0, y0, x1, y1, ocr_text, text, confidence, role, starts_paragraph,
+                           reviewed, doubts, align, bold, cell)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
+        params![
+            page_id,
+            position as i64,
+            l.bbox.x0,
+            l.bbox.y0,
+            l.bbox.x1,
+            l.bbox.y1,
+            l.ocr_text,
+            l.text,
+            l.confidence,
+            l.role.as_str(),
+            l.starts_paragraph,
+            l.reviewed,
+            serde_json::to_string(&l.doubts)?,
+            l.align.map(Align::as_str),
+            l.bold,
+            l.cell.map(|c| serde_json::to_string(&c)).transpose()?
+        ],
+    )?;
+    Ok(())
 }
 
 fn prepare(db: &Connection) -> Result<()> {
@@ -519,6 +590,33 @@ mod tests {
         assert_eq!(p.page(page).unwrap().lines[0], new);
         assert_eq!(p.undo().unwrap(), Some(new.id));
         assert_eq!(p.page(page).unwrap().lines, before);
+    }
+
+    #[test]
+    fn changes_to_a_table_are_undone_one_by_one() {
+        use crate::table::{change_table, TableChange};
+        let dir = tempfile::tempdir().unwrap();
+        let mut p = Project::create(&dir.path().join("a.alif"), "t").unwrap();
+        let page = p.add_page(b"1", 1, 1, Reader::Offline).unwrap();
+        let cell = |row, text| Line {
+            role: Role::Table,
+            cell: Some(crate::Cell { table: 0, row, col: 0, rows: 1, cols: 1 }),
+            ..line(text)
+        };
+        p.set_page_result(page, "test", &[line("قبل"), cell(0, "أ"), cell(1, "ب")]).unwrap();
+        let mut states = vec![p.page(page).unwrap().lines];
+        for (at, change) in [(1, TableChange::AddColumn), (3, TableChange::RemoveRow), (1, TableChange::MergeNext)] {
+            let lines = change_table(states.last().unwrap(), at, change).unwrap();
+            p.arrange_lines(page, &lines).unwrap();
+            states.push(p.page(page).unwrap().lines);
+        }
+        assert_eq!(states[2].iter().map(|l| l.text.as_str()).collect::<Vec<_>>(), ["قبل", "أ", ""]);
+        p.edit_line(states[3][1].id, "أأ").unwrap();
+        assert_eq!(p.undo().unwrap(), Some(states[3][1].id));
+        while let Some(state) = states.pop() {
+            assert_eq!(p.page(page).unwrap().lines, state);
+            assert_eq!(p.undo().unwrap().is_some(), !states.is_empty());
+        }
     }
 
     #[test]
@@ -601,6 +699,7 @@ mod tests {
         p.db.execute_batch(
             "ALTER TABLE line DROP COLUMN doubts; ALTER TABLE page DROP COLUMN wanted;
              ALTER TABLE line DROP COLUMN align; ALTER TABLE line DROP COLUMN bold;
+             ALTER TABLE line DROP COLUMN cell; ALTER TABLE edit DROP COLUMN old_page;
              ALTER TABLE edit DROP COLUMN old_format; ALTER TABLE edit DROP COLUMN batch; PRAGMA user_version = 1;",
         )
         .unwrap();

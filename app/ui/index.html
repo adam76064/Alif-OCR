@@ -65,6 +65,7 @@
           <option value="heading" data-t="heading"></option>
           <option value="verse" data-t="kindVerse"></option>
           <option value="footnote" data-t="footnote"></option>
+          <option value="table" data-t="table"></option>
           <option value="caption" data-t="kindCaption"></option>
           <option value="header" data-t="kindHeader"></option>
         </select>
@@ -73,6 +74,15 @@
         <button data-align="center" aria-pressed="false" data-label="alignCenter"><svg viewBox="0 0 16 12" aria-hidden="true"><path d="M0 1h16M3 6h10M0 11h16"/></svg></button>
         <button data-align="end" aria-pressed="false" data-label="alignEnd"><svg viewBox="0 0 16 12" aria-hidden="true"><path d="M0 1h16M0 6h10M0 11h16"/></svg></button>
         <button id="starts" aria-pressed="false" data-t="starts"></button>
+      </div>
+      <div id="table" role="toolbar" data-label="table" hidden>
+        <button data-change="add_row" data-t="addRow"></button>
+        <button data-change="add_column" data-t="addColumn"></button>
+        <button data-change="remove_row" data-t="removeRow"></button>
+        <button data-change="remove_column" data-t="removeColumn"></button>
+        <button data-change="merge_next" data-t="mergeNext"></button>
+        <button data-change="merge_below" data-t="mergeBelow"></button>
+        <button data-change="split" data-t="splitCells"></button>
       </div>
     </div>
     <div id="lines"></div>

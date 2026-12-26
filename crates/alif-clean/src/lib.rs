@@ -3,11 +3,13 @@
 //! Every step looks at the page first and leaves it alone when there is nothing to fix.
 
 mod borders;
+mod cover;
 mod ink;
 mod paper;
 mod shape;
 mod specks;
 
+pub use cover::is_picture;
 use image::RgbImage;
 
 use serde::{Deserialize, Serialize};
@@ -43,9 +45,13 @@ impl Steps {
     }
 }
 
-/// Cleans one picture. Two facing pages come back as two pages, the right one first.
+/// Cleans one picture. Two facing pages come back as two pages, the right one first. A page that is one big
+/// picture, such as a cover, stays as it is.
 pub fn clean(image: RgbImage, steps: &Steps) -> Vec<RgbImage> {
     if image.width() < 64 || image.height() < 64 {
+        return vec![image];
+    }
+    if is_picture(&image::imageops::grayscale(&image)) {
         return vec![image];
     }
     let halves = if steps.split { shape::split(image) } else { vec![image] };

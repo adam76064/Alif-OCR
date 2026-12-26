@@ -28,6 +28,7 @@ function showLanguage() {
   document.documentElement.lang = language;
   document.documentElement.dir = language === "ar" ? "rtl" : "ltr";
   for (const el of document.querySelectorAll("[data-t]")) el.textContent = w(el.dataset.t);
+  for (const el of document.querySelectorAll("[data-hint]")) el.title = w(el.dataset.hint);
   for (const el of document.querySelectorAll("[data-label]")) el.setAttribute("aria-label", w(el.dataset.label));
   $("language").lang = language === "ar" ? "en" : "ar";
   if (lastWork) showWork(lastWork);
@@ -401,7 +402,7 @@ function showPages() {
   $("go-on").textContent = w({ lens: "goLens", ai: "goAi" }[book.online[0]] ?? "goOn");
   $("go-offline").hidden = !book.online.length;
   $("again").disabled = !current || lastWork?.step === "opening" || Boolean(book.pages.find((p) => p.id === current.id)?.wanted);
-  $("turn").disabled = $("tashkeel").disabled = $("again").disabled;
+  $("turn").disabled = $("mark-picture").disabled = $("tashkeel").disabled = $("again").disabled;
   $("previous").disabled = at <= 0;
   $("next").disabled = at < 0 || at >= book.pages.length - 1;
 }
@@ -949,6 +950,56 @@ async function arrange(command, args) {
   $("text-side").scrollTop = scrollTop;
 }
 
+// ---- marking a picture that was not found
+
+let corner = null; // where the box being drawn begins, in parts of the page
+
+function setMarking(on) {
+  $("sheet").classList.toggle("marking", on);
+  $("mark-picture").setAttribute("aria-pressed", on);
+  $("marked")?.remove();
+  corner = null;
+  if (!working) say(on ? w("markHow") : null);
+}
+
+/** Where the mouse is on the page, from 0 to 1 each way. */
+function placeOf(e) {
+  const sheet = $("sheet").getBoundingClientRect();
+  const part = (at, from, size) => Math.min(1, Math.max(0, (at - from) / size));
+  return [part(e.clientX, sheet.left, sheet.width), part(e.clientY, sheet.top, sheet.height)];
+}
+
+function markedBox(e) {
+  const [x, y] = placeOf(e);
+  return [Math.min(x, corner[0]), Math.min(y, corner[1]), Math.max(x, corner[0]), Math.max(y, corner[1])];
+}
+
+$("mark-picture").onclick = () => setMarking(!$("sheet").classList.contains("marking"));
+$("sheet").addEventListener("pointerdown", (e) => {
+  if (!$("sheet").classList.contains("marking") || e.button) return;
+  e.preventDefault();
+  $("sheet").setPointerCapture(e.pointerId);
+  corner = placeOf(e);
+  const box = document.createElement("div");
+  box.id = "marked";
+  $("sheet").append(box);
+});
+$("sheet").addEventListener("pointermove", (e) => {
+  if (!corner) return;
+  const [x0, y0, x1, y1] = markedBox(e);
+  $("marked").style.cssText = `left:${100 * x0}%;top:${100 * y0}%;width:${100 * (x1 - x0)}%;height:${100 * (y1 - y0)}%`;
+});
+$("sheet").addEventListener("pointerup", guard(async (e) => {
+  if (!corner) return;
+  const [x0, y0, x1, y1] = markedBox(e);
+  const { width, height } = current.page;
+  setMarking(false);
+  // A mere click marks nothing.
+  if ((x1 - x0) * width < 8 || (y1 - y0) * height < 8) return;
+  await arrange("new_picture", { corners: [x0 * width, y0 * height, x1 * width, y1 * height] });
+  goTo(Math.max(...current.page.lines.map((l) => l.id)));
+}));
+
 const turnPage = guard(async () => {
   await saveTyping();
   if (current.page.lines.some((l) => l.reviewed) && !(await ask($("turning")))) return;
@@ -1112,7 +1163,14 @@ $("lines").addEventListener("keydown", (e) => {
   }
 });
 
-$("boxes").addEventListener("click", (e) => field(e.target.dataset.id)?.focus());
+/** Goes to a line in the text. A picture cannot take typing, so it is only shown. */
+function goTo(id) {
+  const f = field(id);
+  if (f?.hidden) f.parentElement.scrollIntoView({ block: "center" });
+  else f?.focus();
+}
+
+$("boxes").addEventListener("click", (e) => goTo(e.target.dataset.id));
 
 /** Goes to the next unsure word after the cursor, on this page or a later one, and selects it. */
 const nextDoubt = guard(async () => {
@@ -1239,6 +1297,7 @@ document.addEventListener("keydown", (e) => {
     }
     return;
   }
+  if (e.key === "Escape" && $("sheet").classList.contains("marking")) return setMarking(false);
   if (e.key === "F8") {
     e.preventDefault();
     if (current && !$("next-doubt").disabled) nextDoubt();

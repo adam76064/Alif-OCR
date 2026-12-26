@@ -122,11 +122,16 @@ dialog h3 { margin: 0 0 6px; font-size: 1rem; }
 
 #image-side { display: flex; flex-direction: column; border-inline-start: 1px solid var(--edge); }
 .tools { display: flex; align-items: center; gap: 6px; padding: 6px 10px; flex-wrap: wrap; }
+#image-side .tools { gap: 5px; }
+#image-side .tools button { padding-inline: 8px; }
 #scroll { flex: 1; overflow: auto; padding: 10px; }
 #sheet { position: relative; margin: 0 auto; }
 #image { display: block; width: 100%; background: #fff; }
 #boxes { position: absolute; inset: 0; direction: ltr; }
 #boxes div { position: absolute; cursor: pointer; border-radius: 2px; }
+#sheet.marking { cursor: crosshair; touch-action: none; user-select: none; }
+#sheet.marking #boxes { pointer-events: none; }
+#marked { position: absolute; border: 2px solid #c77700; background: rgb(255 190 60 / 0.3); pointer-events: none; }
 #boxes div:hover { background: rgb(18 84 92 / 0.14); }
 #boxes [data-kind="check"] { box-shadow: 0 2px 0 #c77700; }
 #boxes .now { background: rgb(255 190 60 / 0.3); outline: 2px solid #c77700; }

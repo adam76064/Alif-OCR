@@ -5,12 +5,12 @@ use alif_core::hadith::{Found, Hadiths};
 use alif_core::project::{Format, PageInfo};
 use alif_core::quran::{correct, find_verses, Verse};
 use alif_core::table::{cell_of, change_table, shape, Shape, TableChange};
-use alif_core::{link_notes, paragraphs, NewPage, Page, Project};
+use alif_core::{link_notes, paragraphs, BBox, NewPage, Page, Project};
 use alif_export::{save_book, Kind};
 use alif_ocr::{
-    add_planned, clean_files, count_pages, fetch_hadiths, find_folder, make_table, plan_files, read_offline,
-    read_waiting, turn_page, unopened, AiSettings, Reader, Readers, Runtime, Service, Steps, Vowels, CORRECT_VERSES,
-    PRICES,
+    add_planned, clean_files, count_pages, fetch_hadiths, find_folder, make_picture, make_table, plan_files,
+    read_offline, read_waiting, turn_page, unopened, AiSettings, Reader, Readers, Runtime, Service, Steps, Vowels,
+    CORRECT_VERSES, PRICES,
 };
 use anyhow::{anyhow, bail, ensure, Context, Result};
 use serde::Serialize;
@@ -531,6 +531,19 @@ fn new_table(app: State<App>, id: i64, lines: Vec<usize>) -> Answer<()> {
     })
 }
 
+/// Adds a picture that the person marked on the page, given by its corners.
+#[tauri::command]
+fn new_picture(app: State<App>, id: i64, corners: [f32; 4]) -> Answer<()> {
+    app.with(|b| {
+        let page = b.project.page(id)?;
+        let [x0, y0, x1, y1] = corners;
+        let (w, h) = (page.width as f32, page.height as f32);
+        let place = BBox::new(x0.clamp(0.0, w), y0.clamp(0.0, h), x1.clamp(0.0, w), y1.clamp(0.0, h));
+        ensure!(place.width() >= 1.0 && place.height() >= 1.0, "the marked place is empty");
+        b.project.arrange_lines(id, &make_picture(&page.lines, place))
+    })
+}
+
 /// The verses of the Quran on a page.
 #[tauri::command(async)]
 fn verses(app: State<App>, id: i64) -> Answer<Vec<Verse>> {
@@ -780,6 +793,7 @@ fn main() {
             untied_notes,
             table,
             new_table,
+            new_picture,
             verses,
             has_hadiths,
             get_hadiths,

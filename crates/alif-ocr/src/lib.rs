@@ -35,7 +35,7 @@ pub use book::{
 };
 pub use hadith_books::fetch_hadiths;
 pub use lens::Unavailable;
-pub use page::make_table;
+pub use page::{make_picture, make_table};
 pub use pdf::{Detail, PdfFile};
 pub use picture::open_picture;
 pub use readers::Readers;

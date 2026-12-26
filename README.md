@@ -45,7 +45,7 @@ The app can add tashkeel, only when you ask: to a paragraph or a page in the win
 ## Pictures
 
 Pictures on a page are cut out and kept, in colour, in Word files and e-books. In the window each has a button to
-leave it out. Words inside a picture stay part of it and are not saved as text.
+leave it out, and a picture that was missed can be marked by drawing a box on the page. Words inside a picture stay part of it and are not saved as text.
 
 A picture can be exchanged for a clearer copy, from a file or copied from anywhere. "Find a clearer copy" sends that
 one picture to Google Lens, after asking, and opens Google's results in a window of their own, where you pick. That is

@@ -8,10 +8,11 @@ use crate::reader::LineReader;
 use crate::tables::{grid_from_text, ruled_grids, split_at_rules, without_rules, Grid, GridCell};
 use crate::yeh::settle_final_yeh;
 use crate::Runtime;
+use alif_clean::is_picture;
 use alif_core::bidi::is_rtl;
 use alif_core::notes::starts_with_number;
 use alif_core::order::{block_order, reading_order, typical_height};
-use alif_core::spelling::{Guess, Speller};
+use alif_core::spelling::{is_letter, Guess, Speller};
 use alif_core::verse::{find_poems, Verse};
 use alif_core::{Align, BBox, Cell, Line, Page, Role};
 use anyhow::Result;
@@ -120,8 +121,20 @@ impl WaraqaEngine {
             })
             .collect();
         let mut lines = into_tables(in_plain_columns(in_likely_tables(lines, &regions), &grids), grids);
-        add_pictures(&mut lines, &regions, image);
+        let cover = is_picture(image);
+        if cover {
+            // Its words are read, too: they are often the title.
+            lines.iter_mut().filter(|(_, l)| l.role == Role::Figure).for_each(|(_, l)| l.role = Role::Body);
+        } else {
+            add_pictures(&mut lines, &regions, image);
+        }
         let mut lines = arrange(lines);
+        if cover {
+            let whole = BBox::new(0.0, 0.0, image.width() as f32, image.height() as f32);
+            lines.insert(0, Line { role: Role::Figure, starts_paragraph: true, ..Line::new(whole, "") });
+        }
+        let mut lines = after_paragraphs(lines);
+        doubt_blessings(&mut lines);
         settle_final_yeh(&mut lines);
         Ok(Page { index: 0, width: image.width(), height: image.height(), lines })
     }
@@ -151,6 +164,71 @@ fn add_pictures(lines: &mut Vec<(Option<usize>, Line)>, regions: &[Region], imag
     }
     let line = |(k, p): (usize, BBox)| (Some(PICTURES + k), Line { role: Role::Figure, ..Line::new(p, "") });
     lines.extend(pictures.into_iter().enumerate().map(line));
+}
+
+/// Puts a picture that stands beside a paragraph after its end, with its caption, and not between its lines.
+fn after_paragraphs(lines: Vec<Line>) -> Vec<Line> {
+    let mut out: Vec<Line> = Vec::with_capacity(lines.len());
+    // Pictures that wait for the end of the paragraph.
+    let mut waiting: Vec<Line> = Vec::new();
+    let mut lines = lines.into_iter().peekable();
+    while let Some(line) = lines.next() {
+        if !line.is_picture() {
+            if line.starts_paragraph || line.role != Role::Body {
+                out.append(&mut waiting);
+            }
+            out.push(line);
+            continue;
+        }
+        let mut pictures = vec![line];
+        while let Some(l) = lines.next_if(|l| l.is_picture() || l.role == Role::Caption) {
+            pictures.push(l);
+        }
+        let goes_on = waiting.is_empty() && lines.peek().is_some_and(|next| is_cut_off(&out, next));
+        if goes_on {
+            lines.peek_mut().expect("just seen").starts_paragraph = false;
+            waiting = pictures;
+        } else {
+            out.append(&mut waiting);
+            out.append(&mut pictures);
+        }
+    }
+    out.append(&mut waiting);
+    out
+}
+
+/// Whether the text stops in the middle of a sentence, at the end of a full line, and `next` can go on with it.
+fn is_cut_off(text: &[Line], next: &Line) -> bool {
+    let Some(last) = text.last().filter(|l| l.role == Role::Body && next.role == Role::Body) else { return false };
+    let size = last.bbox.height();
+    let full = text.iter().rev().take(4).filter(|l| l.role == Role::Body).all(|l| {
+        if is_rtl(&last.text) {
+            last.bbox.x0 < l.bbox.x0 + 1.5 * size
+        } else {
+            last.bbox.x1 > l.bbox.x1 - 1.5 * size
+        }
+    });
+    let ended = last.text.trim_end().ends_with(['.', '!', '؟', '?', ':', '؛', '…', '»', '"', '*']);
+    full && !ended && last.cell.is_none() && next.cell.is_none() && is_rtl(&last.text) == is_rtl(&next.text)
+}
+
+/// Marks «ﷺ» as doubtful after a word it does not follow: small pictures in a line are often read as it.
+fn doubt_blessings(lines: &mut [Line]) {
+    const BEFORE: [&str; 17] = [
+        "نبي", "رسول", "محمد", "الله", "لله", "مصطف", "أحمد", "قال", "قول", "حديث", "هدي", "سنته", "عنه", "إليه",
+        "عليه", "خاتم", "حبيب",
+    ];
+    let mut before = String::new();
+    for line in lines.iter_mut().filter(|l| !l.is_picture()) {
+        for (k, word) in line.text.split_whitespace().enumerate() {
+            let k = k as u32;
+            if word.contains('ﷺ') && !line.doubts.contains(&k) && !BEFORE.iter().any(|b| before.contains(b)) {
+                line.doubts.push(k);
+                line.doubts.sort_unstable();
+            }
+            before = word.chars().filter(|&c| is_letter(c)).collect();
+        }
+    }
 }
 
 /// Lines in what may be a table count as such when they stand in rows and columns.
@@ -216,6 +294,32 @@ pub fn make_table(lines: &[Line], chosen: &[usize]) -> Option<Vec<Line>> {
     let mut table = Vec::new();
     put_table(cells, typical_height(&boxes), &mut table);
     Some(own(out).chain(table).chain(own(after)).collect())
+}
+
+/// Adds a picture that a person marked on a page. It stands after the text above it, and the words in it become
+/// part of it.
+pub fn make_picture(lines: &[Line], place: BBox) -> Vec<Line> {
+    let mut out = lines.to_vec();
+    let words = |l: &Line| l.cell.is_none() && !l.text.is_empty();
+    for l in out.iter_mut().filter(|l| words(l) && l.bbox.intersection(&place) > 0.5 * l.bbox.area()) {
+        l.role = Role::Figure;
+    }
+    let last = |l: &Line| matches!(l.role, Role::Footnote | Role::PageNumber);
+    let above = |l: &Line| l.role == Role::Header || !last(l) && l.bbox.center_y() < place.center_y();
+    let beside = |l: &Line| l.role == Role::Header || l.bbox.overlap_x(&place) > 0.0;
+    let before = |l: &Line| above(l) && beside(l);
+    let mut at = out.iter().rposition(before).or_else(|| out.iter().rposition(above)).map_or(0, |i| i + 1);
+    // Not inside a paragraph or a table.
+    while at > 0 && at < out.len() {
+        let (a, b) = (&out[at - 1], &out[at]);
+        let one_table = a.cell.zip(b.cell).is_some_and(|(a, b)| a.table == b.table);
+        if !one_table && (b.starts_paragraph || a.role != b.role) {
+            break;
+        }
+        at += 1;
+    }
+    out.insert(at, Line { role: Role::Figure, starts_paragraph: true, ..Line::new(place, "") });
+    out
 }
 
 /// Gives the lines in tables their cells, and adds an empty line for every empty cell.
@@ -645,6 +749,64 @@ mod tests {
             line(300., 70., 400., Role::Body, "آخر"),
         ]);
         assert_eq!(out.iter().map(|l| l.align).collect::<Vec<_>>(), [Some(Align::Center), None, None]);
+    }
+
+    #[test]
+    fn a_picture_beside_a_paragraph_stands_after_it() {
+        let text = |y: f32, starts: bool, text: &str| Line {
+            starts_paragraph: starts,
+            ..Line::new(BBox::new(0., y, 400., y + 20.), text)
+        };
+        let figure = || Line { role: Role::Figure, ..Line::new(BBox::new(0., 60., 100., 160.), "") };
+        let caption = || Line { role: Role::Caption, ..text(160., true, "شكل ١") };
+        let order = |last: &str| {
+            let first = text(0., true, last);
+            let lines = vec![
+                first,
+                figure(),
+                caption(),
+                text(180., true, "تتمة"),
+                text(210., false, "آخر"),
+                text(240., true, "جديدة"),
+            ];
+            after_paragraphs(lines).into_iter().map(|l| (l.text, l.starts_paragraph)).collect::<Vec<_>>()
+        };
+        let got = order("جملة لم");
+        let texts: Vec<_> = got.iter().map(|(t, _)| t.as_str()).collect();
+        assert_eq!(texts, ["جملة لم", "تتمة", "آخر", "", "شكل ١", "جديدة"]);
+        assert!(!got[1].1);
+        assert_eq!(order("جملة تمت.")[1].0, "");
+    }
+
+    #[test]
+    fn a_marked_picture_stands_after_the_paragraph_above_it() {
+        let text = |y: f32, starts: bool, role: Role, text: &str| Line {
+            starts_paragraph: starts,
+            role,
+            ..Line::new(BBox::new(0., y, 400., y + 20.), text)
+        };
+        let lines = [
+            text(0., true, Role::Body, "أول"),
+            text(30., false, Role::Body, "تتمة"),
+            text(60., true, Role::Body, "كلمة في الصورة"),
+            text(200., true, Role::Footnote, "(١) حاشية"),
+        ];
+        let texts = |lines: &[Line]| lines.iter().map(|l| (l.text.clone(), l.role)).collect::<Vec<_>>();
+        let got = texts(&make_picture(&lines, BBox::new(0., 55., 400., 150.)));
+        let new = (String::new(), Role::Figure);
+        assert_eq!((got.len(), &got[2]), (5, &("كلمة في الصورة".to_owned(), Role::Figure)));
+        assert!(got[1].0 == "تتمة" && got[3] == new && got[4].1 == Role::Footnote);
+        // Beside the first line: not inside its paragraph.
+        assert_eq!(texts(&make_picture(&lines, BBox::new(0., 0., 60., 22.)))[2], new);
+        assert_eq!(make_picture(&[], BBox::new(0., 0., 9., 9.)).len(), 1);
+    }
+
+    #[test]
+    fn a_blessing_after_another_word_is_doubtful() {
+        let line = |text: &str| Line::new(BBox::new(0., 0., 1., 1.), text);
+        let mut lines = [line("ينظر ﷺ إلى الماء"), line("قال رَسُولَ اللَّهِ"), line("ﷺ إن النبيّ ﷺ")];
+        doubt_blessings(&mut lines);
+        assert_eq!(lines.map(|l| l.doubts), [vec![1], vec![], vec![]]);
     }
 
     #[test]

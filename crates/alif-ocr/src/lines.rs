@@ -42,8 +42,28 @@ impl LineFinder {
         let outputs = self.session.run(ort::inputs![input])?;
         let (shape, map) = outputs[0].try_extract_tensor::<f32>()?;
         let (mh, mw) = (shape[2] as usize, shape[3] as usize);
-        Ok(boxes_from_map(map, mw, mh, w as f32, h as f32))
+        Ok(without_marks(boxes_from_map(map, mw, mh, w as f32, h as f32)))
     }
+}
+
+/// Joins rows of tashkeel, which can be found as lines of their own, with the line they belong to.
+fn without_marks(boxes: Vec<BBox>) -> Vec<BBox> {
+    let line_of = |b: &BBox| {
+        boxes.iter().position(|line| {
+            b.height() < 0.5 * line.height()
+                && b.width() < 0.5 * line.width()
+                && b.overlap_x(line) > 0.9 * b.width()
+                && b.overlap_y(line) > 0.5 * b.height()
+        })
+    };
+    let lines: Vec<Option<usize>> = boxes.iter().map(line_of).collect();
+    let mut out = boxes.clone();
+    for (b, line) in boxes.iter().zip(&lines) {
+        if let Some(k) = *line {
+            (out[k].y0, out[k].y1) = (out[k].y0.min(b.y0), out[k].y1.max(b.y1));
+        }
+    }
+    out.into_iter().zip(lines).filter(|(_, line)| line.is_none()).map(|(b, _)| b).collect()
 }
 
 fn boxes_from_map(map: &[f32], w: usize, h: usize, page_w: f32, page_h: f32) -> Vec<BBox> {
@@ -228,6 +248,15 @@ pub fn cut_line(page: &GrayImage, b: &BBox, all: &[BBox]) -> Option<GrayImage> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tashkeel_belongs_to_the_line_below_it() {
+        let line = BBox::new(134., 141., 1454., 235.);
+        let next = BBox::new(131., 235., 1450., 332.);
+        let small = BBox::new(600., 340., 900., 370.);
+        let out = without_marks(vec![BBox::new(1129., 128., 1265., 171.), line, next, small]);
+        assert_eq!(out, [BBox::new(134., 128., 1454., 235.), next, small]);
+    }
 
     #[test]
     fn a_band_of_ink_becomes_one_grown_box() {

@@ -536,7 +536,8 @@ function mark(line, n) {
 
 /**
  * Whether the built-in reader could hardly read this page, as happens with handwriting. On printed sample pages it
- * was sure of its letters by 0.95 or more on average, on handwritten ones by 0.85 or less.
+ * was sure of its letters by 0.95 or more on average, on handwritten ones by 0.85 or less. Tashkeel is harder to be
+ * sure of: a poor but well-read scan full of it gave 0.84, and handwriting taken for such text 0.53.
  */
 function hardToRead(info, lines) {
   if (info.engine !== "waraqa-v1" || info.wanted) return false;
@@ -544,7 +545,9 @@ function hardToRead(info, lines) {
   const letters = read.reduce((sum, l) => sum + l.ocr_text.length, 0);
   // Once most of it was checked, there is nothing to offer.
   const checked = read.filter((l) => l.reviewed).length * 2 > read.length;
-  return letters > 100 && !checked && read.reduce((sum, l) => sum + l.confidence * l.ocr_text.length, 0) < 0.9 * letters;
+  const marks = read.reduce((sum, l) => sum + (l.ocr_text.match(/\p{M}/gu)?.length ?? 0), 0);
+  const least = marks > 0.15 * letters ? 0.7 : 0.9;
+  return letters > 100 && !checked && read.reduce((sum, l) => sum + l.confidence * l.ocr_text.length, 0) < least * letters;
 }
 
 function showLines() {

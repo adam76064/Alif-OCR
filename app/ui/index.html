@@ -10,6 +10,7 @@
 </head>
 <body>
 <header>
+  <button id="home" data-t="home" hidden></button>
   <button id="open" data-t="openFiles"></button>
   <button id="open-book" data-t="openBook"></button>
   <span class="gap"></span>
@@ -23,6 +24,7 @@
 <div id="status" hidden>
   <span id="status-text" role="status"></span>
   <progress id="progress" hidden></progress>
+  <button id="stop" data-t="stop" hidden></button>
 </div>
 <div id="problem" role="alert" hidden><span id="problem-text"></span> <button id="problem-close" data-t="close"></button></div>
 
@@ -33,7 +35,9 @@
     <button id="start-review" class="choice"><strong data-t="startReview"></strong><span data-t="startReviewMore"></span></button>
     <button id="start-auto" class="choice"><strong data-t="startAuto"></strong><span data-t="startAutoMore"></span></button>
     <button id="start-book" class="choice"><strong data-t="openBook"></strong><span data-t="openBookMore"></span></button>
+    <button id="start-clean" class="choice"><strong data-t="startClean"></strong><span data-t="startCleanMore"></span></button>
   </div>
+  <label class="check"><input type="checkbox" id="fix" checked><span data-t="fix"></span></label>
 </main>
 
 <main id="review" hidden>
@@ -54,5 +58,28 @@
     <div id="scroll" tabindex="0" data-label="image"><div id="sheet"><img id="image" alt=""><div id="boxes" aria-hidden="true"></div></div></div>
   </section>
 </main>
+<dialog id="cleaning" aria-labelledby="cleaning-title">
+  <form method="dialog">
+    <h2 id="cleaning-title" data-t="startClean"></h2>
+    <fieldset id="steps">
+      <legend data-t="steps"></legend>
+      <label class="check"><input type="checkbox" name="split" checked><span data-t="split"></span></label>
+      <label class="check"><input type="checkbox" name="straighten" checked><span data-t="straighten"></span></label>
+      <label class="check"><input type="checkbox" name="trim" checked><span data-t="trim"></span></label>
+      <label class="check"><input type="checkbox" name="whiten" checked><span data-t="whiten"></span></label>
+      <label class="check"><input type="checkbox" name="specks" checked><span data-t="specks"></span></label>
+      <label class="check"><input type="checkbox" name="black_white"><span data-t="blackWhite"></span></label>
+    </fieldset>
+    <fieldset>
+      <legend data-t="saveAs"></legend>
+      <label class="check"><input type="radio" name="kind" value="pdf" checked><span data-t="onePdf"></span></label>
+      <label class="check"><input type="radio" name="kind" value="folder"><span data-t="pictures"></span></label>
+    </fieldset>
+    <div class="buttons">
+      <button value="ok" class="main" data-t="chooseFiles"></button>
+      <button value="" data-t="cancel"></button>
+    </div>
+  </form>
+</dialog>
 </body>
 </html>

@@ -67,7 +67,7 @@ async function pickFiles() {
 
 async function start(files, saveTo) {
   await saveTyping();
-  await invoke("new_book", { files, saveTo });
+  await invoke("new_book", { files, saveTo, fix: $("fix").checked });
   await showBook();
 }
 
@@ -89,6 +89,44 @@ const openBook = guard(async () => {
   await saveTyping();
   await invoke("open_book", { path });
   await showBook();
+});
+
+const cleanOnly = guard(async () => {
+  const panel = $("cleaning");
+  panel.returnValue = "";
+  panel.showModal();
+  await new Promise((done) => panel.addEventListener("close", done, { once: true }));
+  if (panel.returnValue !== "ok") return;
+  const steps = Object.fromEntries([...$("steps").querySelectorAll("input")].map((i) => [i.name, i.checked]));
+  const files = await pickFiles();
+  if (!files) return;
+  const name = `${files[0].replace(/\.[^.\\/]*$/, "")} - ${w("cleanName")}`;
+  const kind = panel.querySelector("[name=kind]:checked").value;
+  const filters = [{ name: w("pdf"), extensions: ["pdf"] }];
+  // The folder is made by the app, so its name is asked for the same way as a file's.
+  let to = await dialog.save(kind === "pdf" ? { defaultPath: `${name}.pdf`, filters } : { defaultPath: name });
+  if (!to) return;
+  if (kind === "pdf" && !/\.pdf$/i.test(to)) to += ".pdf";
+  if (kind === "folder") to = to.replace(/\.pdf$/i, "");
+  await invoke("clean", { files, steps, to });
+});
+
+const stopCleaning = guard(async () => {
+  await invoke("stop_cleaning");
+  lastWork = null;
+  $("stop").hidden = true;
+  say(w("stopped"));
+});
+
+const goHome = guard(async () => {
+  await saveTyping();
+  await invoke("close_book");
+  book = current = lastWork = null;
+  say(null);
+  $("title").textContent = "";
+  $("start").hidden = false;
+  $("review").hidden = $("home").hidden = true;
+  $("save").disabled = $("undo").disabled = true;
 });
 
 async function pickTarget(name) {
@@ -113,7 +151,7 @@ async function showBook() {
   book = await invoke("book");
   current = null;
   $("start").hidden = true;
-  $("review").hidden = false;
+  $("review").hidden = $("home").hidden = false;
   $("save").disabled = $("undo").disabled = false;
   $("title").textContent = book.title;
   $("lines").replaceChildren();
@@ -127,6 +165,8 @@ const state = (p) => (p.error ? "failed" : p.engine ? "ready" : "waiting");
 
 function showWork(work) {
   lastWork = work;
+  $("stop").hidden = work.step !== "cleaning";
+  if (work.step === "cleaning") say(w("cleaning", work.done, work.total), work.done, work.total);
   if (work.step === "opening") say(w("opening", work.done, work.total), work.done, work.total);
   if (work.step === "preparing") say(w("preparing"));
   if (work.step === "reading") say(w("reading", work.done, work.total), work.done, work.total);
@@ -136,6 +176,7 @@ function showWork(work) {
 listen("work", guard(async ({ payload }) => {
   if (payload.step === "failed") {
     lastWork = null;
+    $("stop").hidden = true;
     say(null);
     problem(payload.message);
     return;
@@ -339,6 +380,9 @@ function changeZoom(by) {
 
 $("open").onclick = $("start-review").onclick = openFiles;
 $("start-auto").onclick = straightToWord;
+$("start-clean").onclick = cleanOnly;
+$("stop").onclick = stopCleaning;
+$("home").onclick = goHome;
 $("open-book").onclick = $("start-book").onclick = openBook;
 $("save").onclick = save;
 $("undo").onclick = undo;

@@ -32,6 +32,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "alif-clean"
+version = "0.1.0"
+dependencies = [
+ "image",
+ "serde",
+]
+
+[[package]]
 name = "alif-cli"
 version = "0.1.0"
 dependencies = [
@@ -61,6 +69,9 @@ version = "0.1.0"
 dependencies = [
  "alif-core",
  "anyhow",
+ "flate2",
+ "image",
+ "tempfile",
  "zip",
 ]
 
@@ -68,7 +79,9 @@ dependencies = [
 name = "alif-ocr"
 version = "0.1.0"
 dependencies = [
+ "alif-clean",
  "alif-core",
+ "alif-export",
  "anyhow",
  "image",
  "ort",

@@ -33,3 +33,7 @@ jobs:
       # Reads a picture of a line of Arabic with the real models and checks the words.
       - run: cargo run --release -p alif-cli -- read tests/line.png -o "كتاب.txt"
       - run: grep -q "بسم الله الرحمن الرحيم" "كتاب.txt"
+      # Cleaning alone needs no models, and the result must still be readable.
+      - run: cargo run --release -p alif-cli -- clean tests/line.png -o "نظيف.pdf"
+      - run: cargo run --release -p alif-cli -- read "نظيف.pdf" -o "ثان.txt"
+      - run: grep -q "بسم الله الرحمن الرحيم" "ثان.txt"

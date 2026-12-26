@@ -14,6 +14,7 @@ You need [Rust](https://rustup.rs). The models and libraries are not stored here
     tools/get-files.sh
     cargo test
     cargo run --release -p alif-cli -- read book.pdf -o book.docx
+    cargo run --release -p alif-cli -- clean book.pdf -o clean.pdf
 
 The window needs [Tauri's system libraries](https://tauri.app/start/prerequisites/):
 
@@ -25,7 +26,8 @@ The window needs [Tauri's system libraries](https://tauri.app/start/prerequisite
 | --- | --- |
 | `crates/alif-core` | Pages, right-to-left text order, the project file |
 | `crates/alif-ocr` | Opens PDFs and pictures and reads them |
-| `crates/alif-export` | Writes Word files |
+| `crates/alif-clean` | Splits, straightens, trims and whitens page pictures |
+| `crates/alif-export` | Writes Word files and picture PDFs |
 | `crates/alif-cli` | The `alif` command |
 | `app` | The window: `ui` is what you see, `src-tauri` connects it to the crates |
 

@@ -3,7 +3,7 @@
 
 use alif_core::project::PageInfo;
 use alif_core::{Page, Project};
-use alif_ocr::{add_files, find_folder, read_waiting, Runtime, WaraqaEngine};
+use alif_ocr::{add_files, clean_files, find_folder, read_waiting, Runtime, Steps, WaraqaEngine};
 use anyhow::{bail, Context, Result};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
@@ -14,6 +14,8 @@ use tauri::{AppHandle, Emitter, Manager, State};
 #[derive(Default)]
 struct App {
     book: Mutex<Option<Book>>,
+    /// Set to stop the cleaning job going on, if any.
+    cleaning: Mutex<Option<Arc<AtomicBool>>>,
 }
 
 struct Book {
@@ -32,6 +34,14 @@ impl Drop for Book {
 impl App {
     fn lock(&self) -> MutexGuard<'_, Option<Book>> {
         self.book.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Stops any cleaning job and remembers the new one, if there is one.
+    fn set_cleaning(&self, new: Option<Arc<AtomicBool>>) {
+        let mut cleaning = self.cleaning.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(old) = std::mem::replace(&mut *cleaning, new) {
+            old.store(true, Ordering::Relaxed);
+        }
     }
 
     fn with<T>(&self, work: impl FnOnce(&mut Book) -> Result<T>) -> Answer<T> {
@@ -56,6 +66,7 @@ struct BookInfo {
 #[serde(tag = "step", rename_all = "snake_case")]
 enum Work {
     Opening { done: usize, total: usize },
+    Cleaning { done: usize, total: usize },
     Preparing,
     Reading { done: usize, total: usize },
     Finished { saved: Option<PathBuf> },
@@ -63,16 +74,16 @@ enum Work {
 }
 
 /// Starts a new book from PDFs and pictures. With `save_to`, the Word file is written by itself
-/// once every page is read.
+/// once every page is read. `fix` corrects the shape of the pages first.
 #[tauri::command]
-fn new_book(app: AppHandle, files: Vec<PathBuf>, save_to: Option<PathBuf>) -> Answer<()> {
+fn new_book(app: AppHandle, files: Vec<PathBuf>, save_to: Option<PathBuf>, fix: bool) -> Answer<()> {
     let start = || -> Result<()> {
         let title = files.first().context("no files were chosen")?.file_stem().unwrap_or_default().to_string_lossy();
         let folder = app.path().document_dir().or_else(|_| app.path().home_dir())?.join("Alif-OCR");
         std::fs::create_dir_all(&folder)?;
         let path = free_name(&folder, &title);
         let project = Project::create(&path, &title)?;
-        begin(&app, Book { project, path, stop: Default::default() }, files.clone(), save_to.clone());
+        begin(&app, Book { project, path, stop: Default::default() }, files.clone(), fix, save_to.clone());
         Ok(())
     };
     start().map_err(text)
@@ -82,8 +93,48 @@ fn new_book(app: AppHandle, files: Vec<PathBuf>, save_to: Option<PathBuf>) -> An
 #[tauri::command]
 fn open_book(app: AppHandle, path: PathBuf) -> Answer<()> {
     let project = Project::open(&path).map_err(text)?;
-    begin(&app, Book { project, path, stop: Default::default() }, Vec::new(), None);
+    begin(&app, Book { project, path, stop: Default::default() }, Vec::new(), false, None);
     Ok(())
+}
+
+/// Cleans files and saves them without reading them. Any open book is closed first.
+#[tauri::command]
+fn clean(app: AppHandle, files: Vec<PathBuf>, steps: Steps, to: PathBuf) {
+    let stop = Arc::new(AtomicBool::new(false));
+    let state = app.state::<App>();
+    *state.lock() = None;
+    state.set_cleaning(Some(stop.clone()));
+    let app = app.clone();
+    std::thread::spawn(move || {
+        let tell = |work: Work| {
+            if !stop.load(Ordering::Relaxed) {
+                let _ = app.emit("work", work);
+            }
+        };
+        let done = find_folder("runtime", "ALIF_RUNTIME").and_then(|runtime| {
+            clean_files(&files, &to, &runtime, &steps, &mut |done, total| {
+                tell(Work::Cleaning { done, total });
+                !stop.load(Ordering::Relaxed)
+            })
+        });
+        match done {
+            Ok(true) => tell(Work::Finished { saved: Some(to) }),
+            Ok(false) => {}
+            Err(e) => tell(Work::Failed { message: text(e) }),
+        }
+    });
+}
+
+/// Stops cleaning. Nothing is saved when the target was a PDF.
+#[tauri::command]
+fn stop_cleaning(app: State<App>) {
+    app.set_cleaning(None);
+}
+
+/// Closes the book. Pages still waiting are read when it is opened again.
+#[tauri::command]
+fn close_book(app: State<App>) {
+    *app.lock() = None;
 }
 
 fn free_name(folder: &Path, title: &str) -> PathBuf {
@@ -92,7 +143,8 @@ fn free_name(folder: &Path, title: &str) -> PathBuf {
     std::iter::once(first).chain(numbered).find(|p| !p.exists()).expect("some name is free")
 }
 
-fn begin(app: &AppHandle, book: Book, files: Vec<PathBuf>, save_to: Option<PathBuf>) {
+fn begin(app: &AppHandle, book: Book, files: Vec<PathBuf>, fix: bool, save_to: Option<PathBuf>) {
+    app.state::<App>().set_cleaning(None);
     let (path, stop) = (book.path.clone(), book.stop.clone());
     *app.state::<App>().lock() = Some(book);
     let app = app.clone();
@@ -102,7 +154,7 @@ fn begin(app: &AppHandle, book: Book, files: Vec<PathBuf>, save_to: Option<PathB
                 let _ = app.emit("work", work);
             }
         };
-        match work(&path, &files, save_to.as_deref(), &stop, &tell) {
+        match work(&path, &files, fix, save_to.as_deref(), &stop, &tell) {
             Ok(true) => tell(Work::Finished { saved: save_to }),
             Ok(false) => {}
             Err(e) => tell(Work::Failed { message: text(e) }),
@@ -114,6 +166,7 @@ fn begin(app: &AppHandle, book: Book, files: Vec<PathBuf>, save_to: Option<PathB
 fn work(
     path: &Path,
     files: &[PathBuf],
+    fix: bool,
     save_to: Option<&Path>,
     stop: &AtomicBool,
     tell: &dyn Fn(Work),
@@ -121,7 +174,8 @@ fn work(
     let mut project = Project::open(path)?;
     let runtime = find_folder("runtime", "ALIF_RUNTIME")?;
     let going = || !stop.load(Ordering::Relaxed);
-    let added = add_files(&mut project, files, &runtime, &mut |done, total| {
+    let steps = fix.then(Steps::for_reading);
+    let added = add_files(&mut project, files, &runtime, steps.as_ref(), &mut |done, total| {
         tell(Work::Opening { done, total });
         going()
     })?;
@@ -203,7 +257,7 @@ fn main() {
             let app = app.handle().clone();
             let opened = match files.first() {
                 Some(f) if f.extension().is_some_and(|e| e == "alif") => open_book(app, f.clone()),
-                Some(_) => new_book(app, files, None),
+                Some(_) => new_book(app, files, None, true),
                 None => Ok(()),
             };
             if let Err(e) = opened {
@@ -211,7 +265,18 @@ fn main() {
             }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![new_book, open_book, book, page, edit_line, undo, export])
+        .invoke_handler(tauri::generate_handler![
+            new_book,
+            open_book,
+            clean,
+            stop_cleaning,
+            close_book,
+            book,
+            page,
+            edit_line,
+            undo,
+            export
+        ])
         .run(tauri::generate_context!())
         .expect("the window could not be opened");
 }

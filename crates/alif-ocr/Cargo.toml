@@ -5,7 +5,9 @@ edition.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+alif-clean = { path = "../alif-clean" }
 alif-core = { path = "../alif-core" }
+alif-export = { path = "../alif-export" }
 anyhow.workspace = true
 image.workspace = true
 ort.workspace = true

@@ -1,14 +1,25 @@
-pub fn add(left: u64, right: u64) -> u64 {
-    left + right
-}
+//! Turns page images into [`alif_core::Page`]s.
 
-#[cfg(test)]
-mod tests {
-    use super::*;
+mod english;
+mod image_ops;
+mod layout;
+mod lines;
+mod page;
+mod pdf;
+mod reader;
+mod runtime;
 
-    #[test]
-    fn it_works() {
-        let result = add(2, 2);
-        assert_eq!(result, 4);
-    }
+pub use page::WaraqaEngine;
+pub use pdf::{open_image, PdfFile};
+pub use runtime::{find_folder, Runtime};
+
+use alif_core::Page;
+use anyhow::Result;
+use image::GrayImage;
+
+/// Anything that can read a page: the built-in models, ScreenAI, Google Lens...
+pub trait Engine: Send {
+    /// Short name stored with every page it reads.
+    fn name(&self) -> &str;
+    fn read_page(&mut self, image: &GrayImage) -> Result<Page>;
 }

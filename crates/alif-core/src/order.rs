@@ -1,25 +1,41 @@
 //! Right-to-left reading order.
 //!
-//! The page is cut again and again along empty strips: first into rows of blocks, and, where a
-//! clear gap runs from top to bottom, into columns that are read from the right.
+//! The page is cut again and again: where a clear gap runs down between boxes, into columns that
+//! are read from the right; where a box lies across the columns, into the parts above and below it.
 
 use crate::BBox;
 
-/// Positions of `boxes` in the order an Arabic reader would read them.
-pub fn reading_order(boxes: &[BBox]) -> Vec<usize> {
-    if boxes.is_empty() {
-        return Vec::new();
-    }
-    let line = typical_height(boxes);
+/// Positions of `boxes` in the order an Arabic reader would read them. A box can be a line or a
+/// whole block of lines; `line` is the usual height of one line.
+pub fn reading_order(boxes: &[BBox], line: f32) -> Vec<usize> {
     let mut out = Vec::with_capacity(boxes.len());
-    cut((0..boxes.len()).collect(), boxes, line, &mut out);
+    cut((0..boxes.len()).collect(), boxes, line.max(1.0), &mut out);
     out
 }
 
-fn typical_height(boxes: &[BBox]) -> f32 {
-    let mut h: Vec<f32> = boxes.iter().map(BBox::height).collect();
+/// The order inside one block of lines: row by row from the top, each row from the right, so two
+/// halves of a verse stay together. A narrow box of text set into the block is read on its own.
+pub fn block_order(boxes: &[BBox], line: f32) -> Vec<usize> {
+    let line = line.max(1.0);
+    let ids: Vec<usize> = (0..boxes.len()).collect();
+    if ids.len() > 1 {
+        let full = extent(&ids, boxes).width();
+        let short: Vec<usize> = ids.iter().copied().filter(|&i| boxes[i].width() < 0.75 * full).collect();
+        if let Some((right, left)) = split_columns(&short, boxes, line) {
+            let (a, b) = (extent(&right, boxes).width(), extent(&left, boxes).width());
+            if a.min(b) < 0.7 * a.max(b) {
+                return reading_order(boxes, line);
+            }
+        }
+    }
+    rows(&ids, boxes)
+}
+
+/// The middle height of the boxes.
+pub fn typical_height<'a>(boxes: impl IntoIterator<Item = &'a BBox>) -> f32 {
+    let mut h: Vec<f32> = boxes.into_iter().map(BBox::height).collect();
     h.sort_by(f32::total_cmp);
-    h[h.len() / 2].max(1.0)
+    h.get(h.len() / 2).copied().unwrap_or(0.0)
 }
 
 fn cut(ids: Vec<usize>, boxes: &[BBox], line: f32, out: &mut Vec<usize>) {
@@ -38,18 +54,20 @@ fn cut(ids: Vec<usize>, boxes: &[BBox], line: f32, out: &mut Vec<usize>) {
         cut(left, boxes, line, out);
         return;
     }
-    // A wide box above, between or below columns separates them.
-    if let Some((above, middle, below)) = split_at_wide_box(&ids, boxes, line) {
+    if let Some((above, across, below)) = split_at_wide_box(&ids, boxes, line) {
         cut(above, boxes, line, out);
-        out.extend(rows(&middle, boxes));
+        out.extend(across);
         cut(below, boxes, line, out);
         return;
     }
     out.extend(rows(&ids, boxes));
 }
 
-/// Splits at the widest empty vertical strip that has at least two lines stacked on each side.
+/// Splits at the widest empty vertical strip with more than one line on each side.
 fn split_columns(ids: &[usize], boxes: &[BBox], line: f32) -> Option<(Vec<usize>, Vec<usize>)> {
+    if ids.len() < 2 {
+        return None;
+    }
     let mut by_x = ids.to_vec();
     by_x.sort_by(|&a, &b| boxes[a].x0.total_cmp(&boxes[b].x0));
     let mut reach = boxes[by_x[0]].x1;
@@ -57,8 +75,8 @@ fn split_columns(ids: &[usize], boxes: &[BBox], line: f32) -> Option<(Vec<usize>
     for (k, &i) in by_x.iter().enumerate().skip(1) {
         let gap = boxes[i].x0 - reach;
         if gap > 0.3 * line
-            && stacked(&by_x[..k], boxes) >= 2
-            && stacked(&by_x[k..], boxes) >= 2
+            && extent(&by_x[..k], boxes).height() > 1.6 * line
+            && extent(&by_x[k..], boxes).height() > 1.6 * line
             && side_by_side(&by_x[..k], &by_x[k..], boxes)
             && best.is_none_or(|(g, _)| gap > g)
         {
@@ -75,7 +93,7 @@ fn split_at_centered_box(ids: &[usize], boxes: &[BBox], line: f32) -> Option<Ban
     let in_gap = |row: &Vec<usize>| {
         let [i] = row[..] else { return false };
         let others: Vec<usize> = ids.iter().copied().filter(|&j| j != i).collect();
-        if others.len() < 4 {
+        if others.len() < 2 {
             return false;
         }
         let Some((right, left)) = split_columns(&others, boxes, line) else { return false };
@@ -90,11 +108,6 @@ fn split_at_centered_box(ids: &[usize], boxes: &[BBox], line: f32) -> Option<Ban
     in_gap(last).then(|| (Vec::new(), without(last[0]), last.clone()))
 }
 
-/// How many rows of text the boxes make.
-fn stacked(ids: &[usize], boxes: &[BBox]) -> usize {
-    group_rows(ids, boxes).len()
-}
-
 fn extent(ids: &[usize], boxes: &[BBox]) -> BBox {
     ids.iter().skip(1).fold(boxes[ids[0]], |a, &i| a.union(&boxes[i]))
 }
@@ -106,31 +119,32 @@ fn side_by_side(a: &[usize], b: &[usize], boxes: &[BBox]) -> bool {
 
 type Bands = (Vec<usize>, Vec<usize>, Vec<usize>);
 
-/// Finds a box that bridges what would otherwise be two columns, and splits the page around it.
+/// Finds the topmost box that lies across two columns, and splits the page around it.
 fn split_at_wide_box(ids: &[usize], boxes: &[BBox], line: f32) -> Option<Bands> {
-    let rows = group_rows(ids, boxes);
-    let is_bridge = |row: &Vec<usize>| {
-        row.iter().any(|&i| {
-            let others: Vec<usize> = ids.iter().copied().filter(|&j| !row.contains(&j)).collect();
-            others.iter().any(|&a| {
-                others.iter().any(|&b| {
-                    let (p, q) = (&boxes[a], &boxes[b]);
-                    p.overlap_y(q) > 0.5 * p.height().min(q.height())
-                        && q.x0 - p.x1 > 0.3 * line
-                        && boxes[i].x0 < p.x1 - line
-                        && boxes[i].x1 > q.x0 + line
-                })
+    let across = |i: usize| {
+        let wide = &boxes[i];
+        let others = || ids.iter().filter(|&&j| j != i && boxes[j].overlap_y(wide) < 0.3 * line).map(|&j| &boxes[j]);
+        others().any(|p| {
+            others().any(|q| {
+                p.overlap_y(q) > 0.5 * p.height().min(q.height())
+                    && q.x0 - p.x1 > 0.3 * line
+                    && p.width().min(q.width()) > 3.0 * line
+                    && wide.x0 < p.x1 - line
+                    && wide.x1 > q.x0 + line
             })
         })
     };
-    let first = rows.iter().position(is_bridge)?;
-    let mut last = first;
-    while last + 1 < rows.len() && is_bridge(&rows[last + 1]) {
-        last += 1;
+    let i = ids
+        .iter()
+        .copied()
+        .filter(|&i| across(i))
+        .min_by(|&a, &b| boxes[a].center_y().total_cmp(&boxes[b].center_y()))?;
+    let middle = boxes[i].center_y();
+    let (mut above, mut below) = (Vec::new(), Vec::new());
+    for &j in ids.iter().filter(|&&j| j != i) {
+        if boxes[j].center_y() < middle { &mut above } else { &mut below }.push(j);
     }
-    let flat = |r: &[Vec<usize>]| r.iter().flatten().copied().collect::<Vec<_>>();
-    let (above, middle, below) = (flat(&rows[..first]), flat(&rows[first..=last]), flat(&rows[last + 1..]));
-    (!above.is_empty() || !below.is_empty()).then_some((above, middle, below))
+    Some((above, vec![i], below))
 }
 
 /// Boxes grouped into rows from top to bottom; each row runs from right to left.
@@ -169,9 +183,33 @@ mod tests {
         BBox::new(x0, y0, x1, y0 + 20.0)
     }
 
+    fn reading_order(boxes: &[BBox]) -> Vec<usize> {
+        super::reading_order(boxes, typical_height(boxes))
+    }
+
     #[test]
     fn empty_page() {
         assert!(reading_order(&[]).is_empty());
+    }
+
+    #[test]
+    fn verse_halves_stay_on_their_row() {
+        let boxes = [b(0., 0., 180.), b(220., 0., 400.), b(0., 30., 180.), b(220., 30., 400.)];
+        assert_eq!(block_order(&boxes, 20.0), [1, 0, 3, 2]);
+    }
+
+    #[test]
+    fn a_narrow_inset_is_read_on_its_own() {
+        let boxes = [
+            b(0., 0., 400.), b(0., 30., 280.), b(320., 32., 400.), b(0., 60., 280.), b(320., 62., 400.), b(0., 90., 400.),
+        ];
+        assert_eq!(block_order(&boxes, 20.0), [0, 2, 4, 1, 3, 5]);
+    }
+
+    #[test]
+    fn tall_blocks_count_as_columns() {
+        let boxes = [BBox::new(0., 0., 180., 300.), BBox::new(220., 0., 400., 140.), BBox::new(220., 160., 400., 300.)];
+        assert_eq!(super::reading_order(&boxes, 20.0), [1, 2, 0]);
     }
 
     #[test]

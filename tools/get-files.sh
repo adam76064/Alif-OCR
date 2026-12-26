@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+# Fetches the reading models and libraries into models/ and runtime/.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+mkdir -p models runtime
+ORT=1.32.0
+PDFIUM=8230
+MODELS=https://huggingface.co/ieasybooks-org/waraqa/resolve/main
+
+get() { [ -s "$2" ] || { echo "Fetching $2"; curl -fL --retry 3 -sS -o "$2.part" "$1"; mv "$2.part" "$2"; }; }
+
+get "$MODELS/models/v1-int8.onnx" models/reader.onnx
+for name in lines english layout; do get "$MODELS/book/$name.onnx" "models/$name.onnx"; done
+
+case "$(uname -s)-$(uname -m)" in
+  Linux-x86_64) ort=linux-x64 pdf=linux-x64 lib=libonnxruntime.so pdflib=lib/libpdfium.so ;;
+  Linux-aarch64) ort=linux-aarch64 pdf=linux-arm64 lib=libonnxruntime.so pdflib=lib/libpdfium.so ;;
+  Darwin-arm64) ort=osx-arm64 pdf=mac-arm64 lib=libonnxruntime.dylib pdflib=lib/libpdfium.dylib ;;
+  MINGW*|MSYS*) ort=win-x64 pdf=win-x64 lib=onnxruntime.dll pdflib=bin/pdfium.dll ;;
+  *) echo "This computer type is not supported yet: $(uname -s) $(uname -m)" >&2; exit 1 ;;
+esac
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+if [ ! -s "runtime/$lib" ]; then
+  base=https://github.com/microsoft/onnxruntime/releases/download/v$ORT/onnxruntime-$ort-$ORT
+  if [ "$lib" = onnxruntime.dll ]; then
+    get "$base.zip" "$tmp/ort.zip"; unzip -q "$tmp/ort.zip" -d "$tmp"
+  else
+    get "$base.tgz" "$tmp/ort.tgz"; tar -xzf "$tmp/ort.tgz" -C "$tmp"
+  fi
+  cp -L "$tmp/onnxruntime-$ort-$ORT/lib/$lib" runtime/
+fi
+if [ ! -s "runtime/$(basename "$pdflib")" ]; then
+  get "https://github.com/bblanchon/pdfium-binaries/releases/download/chromium%2F$PDFIUM/pdfium-$pdf.tgz" "$tmp/pdfium.tgz"
+  tar -xzf "$tmp/pdfium.tgz" -C "$tmp"
+  cp "$tmp/$pdflib" runtime/
+fi
+echo "Ready."

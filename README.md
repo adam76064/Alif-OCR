@@ -13,6 +13,20 @@ computer. Nothing is sent anywhere unless you choose one of these readers:
 [Actions](https://github.com/adam76064/Alif-OCR/actions/workflows/app.yml): open the newest one with a green tick and take
 the file at the bottom (you must be signed in to GitHub). The apps are not signed, so Windows and Mac warn once.
 
+## Starting it
+
+The download is a .zip file. Unpack it first, then:
+
+- **Windows:** open the folder and start `Alif-OCR.exe`. At the warning, choose "More info", then "Run anyway".
+- **Linux:** unpack the `Alif-OCR.tar.gz` inside too (`tar -xzf Alif-OCR.tar.gz`) and start `Alif-OCR/Alif-OCR`. It needs
+  WebKitGTK 4.1, which many desktops already have. If it does not start, install it: `libwebkit2gtk-4.1-0` on Ubuntu and
+  Debian, `webkit2gtk4.1` on Fedora, `webkit2gtk-4.1` on Arch.
+- **Mac:** unpack the `Alif-OCR.zip` inside too and open Alif-OCR. After the warning, open System Settings, Privacy &
+  Security, and choose "Open Anyway".
+
+Keep the files in the folder together. Your books are saved in `Alif-OCR` in your Documents folder, or in your home folder
+if there is no Documents folder.
+
 ## Building
 
 You need [Rust](https://rustup.rs). The models and libraries are not stored here; fetch them once

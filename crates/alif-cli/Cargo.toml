@@ -1,0 +1,6 @@
+[package]
+name = "alif-cli"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]

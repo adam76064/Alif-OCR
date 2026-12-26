@@ -250,6 +250,10 @@ pub fn read_waiting(
     let total = pages.len();
     let waiting: Vec<(i64, Reader)> = pages.iter().filter_map(|p| Some((p.id, p.wanted?))).collect();
     let mut done = total - waiting.len();
+    // Told before the first page too, which can take long with an online service.
+    if !waiting.is_empty() && !progress(done, total) {
+        return Ok(false);
+    }
     for (id, reader) in waiting {
         let image = image::load_from_memory(&project.image(id)?).context("a saved page image is damaged");
         match image.and_then(|i| read(reader, &i.into_luma8())) {
@@ -313,7 +317,12 @@ mod tests {
         let mut project = Project::create(&dir.path().join("a.alif"), "x").unwrap();
         let page = encode(&GrayImage::from_pixel(30, 20, Luma([255]))).unwrap();
         project.add_page(&page.image, page.width, page.height, Reader::Offline).unwrap();
-        assert!(!read_waiting(&mut project, &mut fake, &mut |_, _| false).unwrap());
+        let mut told = 0;
+        let mut closing = |_, _| {
+            told += 1;
+            told == 1
+        };
+        assert!(!read_waiting(&mut project, &mut fake, &mut closing).unwrap());
         let page = project.pages().unwrap().remove(0);
         assert_eq!((page.wanted, page.error), (Some(Reader::Offline), None));
         assert!(read_waiting(&mut project, &mut fake, &mut |_, _| true).unwrap());
@@ -372,7 +381,7 @@ mod tests {
         let path = dir.path().join("كتاب.alif");
         let mut project = Project::create(&path, "x").unwrap();
         assert!(add_files(&mut project, &files, dir.path(), None, Reader::Offline, &mut |_, _| true).unwrap());
-        assert!(!read_waiting(&mut project, &mut fake, &mut |_, _| false).unwrap());
+        assert!(!read_waiting(&mut project, &mut fake, &mut |done, _| done == 0).unwrap());
         drop(project);
 
         let mut project = Project::open(&path).unwrap();
@@ -382,7 +391,7 @@ mod tests {
             true
         })
         .unwrap());
-        assert_eq!(seen, [(1, 3), (2, 3), (3, 3)]);
+        assert_eq!(seen, [(1, 3), (1, 3), (2, 3), (3, 3)]);
         let pages = project.pages().unwrap();
         assert!(pages[0].engine.is_some() && pages[2].engine.is_some());
         assert_eq!(pages[1].error.as_deref(), Some("reading failed: cannot read this"));

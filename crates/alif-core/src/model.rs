@@ -106,6 +106,9 @@ pub struct Line {
     #[serde(default)]
     pub bold: bool,
     pub reviewed: bool,
+    /// The app added tashkeel that is not on the page.
+    #[serde(default)]
+    pub vowelled: bool,
     /// Its cell, when the role is [`Role::Table`]. Every cell has a line, if only an empty one.
     #[serde(default)]
     pub cell: Option<Cell>,
@@ -128,6 +131,7 @@ impl Line {
             align: None,
             bold: false,
             reviewed: false,
+            vowelled: false,
             cell: None,
         }
     }

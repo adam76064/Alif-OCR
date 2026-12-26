@@ -47,8 +47,8 @@ fn detector() -> &'static Detector {
     DETECTOR.get_or_init(|| Detector::new(Config::preset(Preset::Balanced)))
 }
 
-/// The verses among the lines of a page, in reading order.
-pub fn find_verses(lines: &[Line]) -> Vec<Verse> {
+/// The text of a page, where its lines stand in it, and what is quoted from the Quran.
+fn quotes_in(lines: &[Line]) -> (String, Vec<(usize, Range<usize>)>, Vec<Quote>) {
     // One text, so that a verse is found over the ends of lines. An empty line keeps two kinds of text apart.
     let mut text = String::new();
     let mut places: Vec<(usize, Range<usize>)> = Vec::new();
@@ -68,6 +68,50 @@ pub fn find_verses(lines: &[Line]) -> Vec<Verse> {
         places.push((i, start..text.len()));
     }
     let quotes = whole_quotes(&text, detector().identify(&text).iter().map(Quote::new).collect());
+    (text, places, quotes)
+}
+
+/// A word of the Quran on a page.
+#[derive(Debug, Clone, PartialEq)]
+pub struct QuranWord {
+    pub line: usize,
+    /// Which word of the line, counted from 0.
+    pub word: usize,
+    /// The word with all its tashkeel, when it has the letters of the Quran.
+    pub vowelled: Option<String>,
+}
+
+/// The words of the verses on a page that are long enough to be sure of.
+pub fn quran_words(lines: &[Line]) -> Vec<QuranWord> {
+    let (text, places, quotes) = quotes_in(lines);
+    let sure = grow(&quotes, |q| q.words.len() >= SURE_WORDS || in_verse_brackets(&text, q));
+    let letters = |s: &str| bare(s).chars().filter(|c| c.is_alphabetic()).map(plain).collect::<String>();
+    let mut out = Vec::new();
+    for (quote, _) in quotes.iter().zip(sure).filter(|(_, sure)| *sure) {
+        let inside: Vec<(usize, usize, &str)> = places
+            .iter()
+            .flat_map(|(line, place)| {
+                let all = words(&text[place.clone()]).enumerate();
+                all.map(move |(k, w)| (*line, k, place.start + w.start..place.start + w.end))
+            })
+            .filter(|(_, _, w)| w.start < quote.range.end && quote.range.start < w.end)
+            .map(|(line, k, w)| (line, k, &text[w]))
+            .filter(|(_, _, w)| w.contains(char::is_alphabetic))
+            .collect();
+        let right = &quran()[quote.words.clone()];
+        let paired = inside.len() == right.len();
+        out.extend(inside.iter().enumerate().map(|(n, (line, word, read))| QuranWord {
+            line: *line,
+            word: *word,
+            vowelled: right.get(n).filter(|r| paired && letters(&r.text) == letters(read)).map(|r| r.text.clone()),
+        }));
+    }
+    out
+}
+
+/// The verses among the lines of a page, in reading order.
+pub fn find_verses(lines: &[Line]) -> Vec<Verse> {
+    let (text, places, quotes) = quotes_in(lines);
     let shown = grow(&quotes, |q| q.words.len() >= SHOWN_WORDS || in_verse_brackets(&text, q));
     let sure = grow(&quotes, |q| q.words.len() >= SURE_WORDS || in_verse_brackets(&text, q));
     let verse = |(k, quote): (usize, &Quote)| {
@@ -588,6 +632,15 @@ mod tests {
         assert_eq!(corrected(&[&right.replace("الْكَافِرُونَ", "الْكَفِرُونَ")]), [right]);
         let about = ["وقرأ نافع", &read.replace("نَعْبُدُ", "يُعْبَدُ")];
         assert_eq!(corrected(&about), about);
+    }
+
+    #[test]
+    fn the_words_of_a_verse_come_with_their_tashkeel() {
+        let l = lines(&["قال تعالى: ﴿قل يا أيها الكافرون", "لا أعبد ما تعبدون﴾ صدق الله"]);
+        let found = quran_words(&l);
+        assert_eq!(found.len(), 8);
+        assert_eq!((found[3].line, found[3].word, found[3].vowelled.as_deref()), (0, 5, Some("الْكَافِرُونَ")));
+        assert_eq!((found[7].line, found[7].word, found[7].vowelled.as_deref()), (1, 3, Some("تَعْبُدُونَ")));
     }
 
     #[test]

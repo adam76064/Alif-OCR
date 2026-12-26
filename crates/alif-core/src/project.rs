@@ -12,8 +12,8 @@ use std::path::Path;
 
 /// 2 added `line.doubts`, 3 added `page.wanted`, 4 added `line.align`, `line.bold` and undo for them,
 /// 5 added `line.cell`, `edit.old_page` and lines out of use, whose position is -1,
-/// 6 added `page.printed`, 7 added `line.guesses`.
-const FORMAT: i64 = 7;
+/// 6 added `page.printed`, 7 added `line.guesses`, 8 added `line.vowelled`.
+const FORMAT: i64 = 8;
 
 const SCHEMA: &str = "
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -43,7 +43,8 @@ CREATE TABLE line (
     align TEXT,
     bold INTEGER NOT NULL DEFAULT 0,
     cell TEXT,
-    guesses TEXT NOT NULL DEFAULT '[]'
+    guesses TEXT NOT NULL DEFAULT '[]',
+    vowelled INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX line_page ON line(page_id, position);
 CREATE TABLE edit (
@@ -345,7 +346,7 @@ impl Project {
             })?;
         let mut q = self.db.prepare(
             "SELECT id, x0, y0, x1, y1, ocr_text, text, confidence, role, starts_paragraph, reviewed, doubts, align, bold, cell,
-                    guesses
+                    guesses, vowelled
              FROM line WHERE page_id = ?1 AND position >= 0 ORDER BY position",
         )?;
         let lines = q
@@ -364,6 +365,7 @@ impl Project {
                     role: Role::parse(&role).unwrap_or(Role::Body),
                     starts_paragraph: r.get(9)?,
                     reviewed: r.get(10)?,
+                    vowelled: r.get(16)?,
                     align: r.get::<_, Option<String>>(12)?.and_then(|a| Align::parse(&a)),
                     bold: r.get(13)?,
                     cell: r.get::<_, Option<String>>(14)?.and_then(|c| serde_json::from_str(&c).ok()),
@@ -411,13 +413,13 @@ impl Project {
         for l in lines {
             tx.execute(
                 "INSERT INTO edit (line_id, old_text, old_reviewed, batch, old_format)
-                 SELECT id, text, reviewed, ?2, json_array(role, starts_paragraph, align, bold, doubts, confidence)
+                 SELECT id, text, reviewed, ?2, json_array(role, starts_paragraph, align, bold, doubts, confidence, vowelled)
                  FROM line WHERE id = ?1",
                 params![l.id, batch],
             )?;
             tx.execute(
-                "UPDATE line SET text = ?2, doubts = ?3, confidence = ?4, reviewed = ?5 WHERE id = ?1",
-                params![l.id, l.text, serde_json::to_string(&l.doubts)?, l.confidence, l.reviewed],
+                "UPDATE line SET text = ?2, doubts = ?3, confidence = ?4, reviewed = ?5, vowelled = ?6 WHERE id = ?1",
+                params![l.id, l.text, serde_json::to_string(&l.doubts)?, l.confidence, l.reviewed, l.vowelled],
             )?;
         }
         tx.commit()?;
@@ -520,7 +522,8 @@ impl Project {
             if let Some(format) = format {
                 tx.execute(
                     "UPDATE line SET role = ?2 ->> 0, starts_paragraph = ?2 ->> 1, align = ?2 ->> 2, bold = ?2 ->> 3,
-                     doubts = COALESCE(?2 ->> 4, doubts), confidence = COALESCE(?2 ->> 5, confidence)
+                     doubts = COALESCE(?2 ->> 4, doubts), confidence = COALESCE(?2 ->> 5, confidence),
+                     vowelled = COALESCE(?2 ->> 6, vowelled)
                      WHERE id = ?1",
                     params![line, format],
                 )?;
@@ -562,6 +565,9 @@ fn upgrade(db: &mut Connection) -> Result<()> {
     if format < 7 {
         tx.execute_batch("ALTER TABLE line ADD COLUMN guesses TEXT NOT NULL DEFAULT '[]'")?;
     }
+    if format < 8 {
+        tx.execute_batch("ALTER TABLE line ADD COLUMN vowelled INTEGER NOT NULL DEFAULT 0")?;
+    }
     tx.pragma_update(None, "user_version", FORMAT)?;
     Ok(tx.commit()?)
 }
@@ -585,8 +591,8 @@ fn replace_lines(db: &Connection, page_id: i64, first: Option<i64>) -> Result<()
 fn insert_line(db: &Connection, page_id: i64, position: usize, l: &Line) -> Result<()> {
     db.execute(
         "INSERT INTO line (page_id, position, x0, y0, x1, y1, ocr_text, text, confidence, role, starts_paragraph,
-                           reviewed, doubts, align, bold, cell, guesses)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)",
+                           reviewed, doubts, align, bold, cell, guesses, vowelled)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)",
         params![
             page_id,
             position as i64,
@@ -605,6 +611,7 @@ fn insert_line(db: &Connection, page_id: i64, position: usize, l: &Line) -> Resu
             l.bold,
             l.cell.map(|c| serde_json::to_string(&c)).transpose()?,
             serde_json::to_string(&l.guesses)?,
+            l.vowelled,
         ],
     )?;
     Ok(())
@@ -814,7 +821,7 @@ mod tests {
         p.set_page_result(page, "test", &[line("أ")]).unwrap();
         p.add_page(b"2", 1, 1, Reader::Lens).unwrap();
         p.db.execute_batch(
-            "ALTER TABLE line DROP COLUMN doubts; ALTER TABLE line DROP COLUMN guesses; ALTER TABLE page DROP COLUMN wanted;
+            "ALTER TABLE line DROP COLUMN doubts; ALTER TABLE line DROP COLUMN guesses; ALTER TABLE line DROP COLUMN vowelled; ALTER TABLE page DROP COLUMN wanted;
              ALTER TABLE page DROP COLUMN printed;
              ALTER TABLE line DROP COLUMN align; ALTER TABLE line DROP COLUMN bold;
              ALTER TABLE line DROP COLUMN cell; ALTER TABLE edit DROP COLUMN old_page;

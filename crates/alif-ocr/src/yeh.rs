@@ -1,7 +1,7 @@
 //! Some books print the final yeh without its dots, so that «في» looks like «فى». The two are easily taken
 //! for each other, and what the rest of the page does settles which one it is.
 
-use alif_core::spelling::arabic_word;
+use alif_core::spelling::{arabic_word, is_mark};
 use alif_core::Line;
 
 /// Words that never end in alef maqsura, so their last letter tells how the book prints a yeh.
@@ -42,8 +42,12 @@ pub(crate) fn settle_final_yeh(lines: &mut [Line]) {
     }
 }
 
-fn always_yeh(word: &str) -> bool {
-    word.ends_with(['ي', 'ى']) && ALWAYS_YEH.contains(&word.replace('ى', "ي").as_str())
+pub(crate) fn always_yeh(word: &str) -> bool {
+    word.ends_with(['ي', 'ى']) && ALWAYS_YEH.contains(&bare(word).replace('ى', "ي").as_str())
+}
+
+fn bare(word: &str) -> String {
+    word.chars().filter(|&c| !is_mark(c)).collect()
 }
 
 /// The word with a dotted last yeh for a dotless one, or the other way round.

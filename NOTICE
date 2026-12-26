@@ -11,6 +11,9 @@ Docling Heron (https://huggingface.co/docling-project), Apache License 2.0
   The layout model Waraqa trained further.
 Ayaspell (http://ayaspell.sourceforge.net), GPL 2.0 or later, LGPL 2.1 or later, or MPL 1.1 or later
   The Arabic spelling dictionary, as packed for LibreOffice.
+CATT (https://github.com/abjadai/catt), Apache License 2.0
+  Copyright Abjad AI. The model that adds tashkeel, as packed at
+  https://huggingface.co/TigreGotico/catt-diacritizer.
 ONNX Runtime (https://github.com/microsoft/onnxruntime), MIT License
 PDFium (https://pdfium.googlesource.com/pdfium), Apache License 2.0 and BSD 3-Clause
 chrome-lens-py (https://github.com/bropines/chrome-lens-py), MIT License

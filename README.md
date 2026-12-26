@@ -36,4 +36,10 @@ The window needs [Tauri's system libraries](https://tauri.app/start/prerequisite
 | `crates/alif-cli` | The `alif` command |
 | `app` | The window: `ui` is what you see, `src-tauri` connects it to the crates |
 
+## Tashkeel
+
+The app can add tashkeel, only when you ask: to a paragraph or a page in the window, or to a whole book with
+`--tashkeel`. Printed marks stay, and clear Quran verses take theirs from the Quran text. The rest is a guess: about
+6 words in 100 came out wrong on old books. The window says where the app added it, and Undo takes it away.
+
 `NOTICE` lists the projects Alif-OCR is built on.

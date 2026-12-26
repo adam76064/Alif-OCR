@@ -8,7 +8,7 @@ use alif_core::{link_notes, paragraphs, Page, Project};
 use alif_export::{save_book, Kind};
 use alif_ocr::{
     add_planned, clean_files, count_pages, find_folder, make_table, plan_files, read_offline, read_waiting, turn_page,
-    unopened, AiSettings, Reader, Readers, Runtime, Service, Steps, CORRECT_VERSES, PRICES,
+    unopened, AiSettings, Reader, Readers, Runtime, Service, Steps, Vowels, CORRECT_VERSES, PRICES,
 };
 use anyhow::{bail, Context, Result};
 use serde::Serialize;
@@ -553,9 +553,33 @@ fn verses_as_read(app: State<App>, id: i64, lines: Vec<usize>) -> Answer<()> {
         for &i in &lines {
             let line = page.lines.get_mut(i).context("the page has changed")?;
             line.text = line.ocr_text.clone();
+            line.vowelled = false;
             line.reviewed = true;
         }
         b.project.correct_lines(&lines.iter().map(|&i| &page.lines[i]).collect::<Vec<_>>())
+    })
+}
+
+/// Adds tashkeel to some lines of a page, or to all its lines when none are given. Tells if anything changed.
+#[tauri::command(async)]
+fn add_tashkeel(app: State<App>, id: i64, lines: Vec<i64>) -> Answer<bool> {
+    // Not while holding the book: this can take a second.
+    let mut page = app.with(|b| b.project.page(id))?;
+    let before = page.lines.clone();
+    let mut work = || {
+        let runtime = Runtime::load(&find_folder("runtime", "ALIF_RUNTIME")?, 0)?;
+        let mut vowels = Vowels::load(&runtime, &find_folder("models", "ALIF_MODELS")?)?;
+        vowels.add(&mut page.lines, |l| lines.is_empty() || lines.contains(&l.id))
+    };
+    let changed = work().map_err(text)?;
+    app.with(|b| {
+        if b.project.page(id)?.lines != before {
+            bail!("the page has changed");
+        }
+        if !changed.is_empty() {
+            b.project.correct_lines(&changed.iter().map(|&i| &page.lines[i]).collect::<Vec<_>>())?;
+        }
+        Ok(!changed.is_empty())
     })
 }
 
@@ -639,6 +663,7 @@ fn main() {
             verses,
             correct_verses,
             verses_as_read,
+            add_tashkeel,
             undo,
             export
         ])

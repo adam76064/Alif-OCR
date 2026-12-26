@@ -401,7 +401,7 @@ function showPages() {
   $("go-on").textContent = w({ lens: "goLens", ai: "goAi" }[book.online[0]] ?? "goOn");
   $("go-offline").hidden = !book.online.length;
   $("again").disabled = !current || lastWork?.step === "opening" || Boolean(book.pages.find((p) => p.id === current.id)?.wanted);
-  $("turn").disabled = $("again").disabled;
+  $("turn").disabled = $("tashkeel").disabled = $("again").disabled;
   $("previous").disabled = at <= 0;
   $("next").disabled = at < 0 || at >= book.pages.length - 1;
 }
@@ -449,6 +449,9 @@ function looksTurned({ lines }) {
   return tall * 2 > lines.length || sure < 0.78 * letters;
 }
 
+/** A word without its tashkeel, when the app added some: that does not settle a doubt about the letters. */
+const asRead = (line, word) => (line.vowelled ? word.replace(/[\u064B-\u0652\u0670]/g, "") : word);
+
 /** Where the unsure words are in `text`: start, end, and which word of the line as read. Words already
     changed while typing are skipped. */
 function doubtPlaces(line, text) {
@@ -458,10 +461,10 @@ function doubtPlaces(line, text) {
   const places = [];
   let from = 0;
   words.forEach((word, i) => {
-    const at = now.findIndex((m, k) => k >= from && m[0] === word);
+    const at = now.findIndex((m, k) => k >= from && asRead(line, m[0]) === asRead(line, word));
     if (at < 0) return;
     from = at + 1;
-    if (line.doubts.includes(i)) places.push([now[at].index, now[at].index + word.length, i]);
+    if (line.doubts.includes(i)) places.push([now[at].index, now[at].index + now[at][0].length, i]);
   });
   return places;
 }
@@ -545,7 +548,12 @@ function showLines() {
     hint.textContent = ["header", "page_number"].includes(line.role) ? w("leftOut") : "";
     const quran = document.createElement("div");
     quran.className = "hint quran";
-    row.append(back, f, hint, quran);
+    // Told once for every paragraph.
+    const added = document.createElement("div");
+    added.className = "hint added";
+    const above = lines[lines.indexOf(line) - 1];
+    if (line.vowelled && (line.starts_paragraph || !above?.vowelled)) added.textContent = w("tashkeelAdded");
+    row.append(back, f, hint, quran, added);
     if (line.bold) row.classList.add("bold");
     if (line.align) row.classList.add(line.align);
     // The halves of a verse stand side by side, as in the book.
@@ -649,6 +657,25 @@ async function showVerses() {
       button("verseBack", "verses_as_read");
     }
   }
+}
+
+/** Adds tashkeel to some lines, or to the whole page when none are given. */
+async function addTashkeel(lines) {
+  if (!current) return;
+  await saveTyping();
+  const { id } = current;
+  const line = cursor;
+  const { scrollTop } = $("text-side");
+  $("tashkeel").disabled = true;
+  try {
+    if (!(await invoke("add_tashkeel", { id, lines }))) return say(w("tashkeelNone"));
+  } finally {
+    $("tashkeel").disabled = false;
+  }
+  book = await invoke("book");
+  if (current?.id !== id) return;
+  await showPage(id, line);
+  $("text-side").scrollTop = scrollTop;
 }
 
 // ---- formatting
@@ -789,7 +816,8 @@ function showChoices() {
   if (offered?.id === line.id && offered.start === start && offered.end === end && $("choices")) return;
   offered = { id: line.id, start, end, word };
   const read = f.value.slice(start, end);
-  const guess = line.guesses.find((g) => read.includes(g.word));
+  const letters = asRead(line, read);
+  const guess = line.guesses.find((g) => letters.includes(asRead(line, g.word)));
   const el = document.createElement("div");
   el.id = "choices";
   el.setAttribute("role", "toolbar");
@@ -805,7 +833,7 @@ function showChoices() {
     el.append(button);
     return button;
   };
-  (guess?.instead ?? []).forEach((other, i) => (add(read.replace(guess.word, () => other), other, i + 1).className = "word"));
+  (guess?.instead ?? []).forEach((other, i) => (add(letters.replace(asRead(line, guess.word), () => other), other, i + 1).className = "word"));
   add(read, w("asRead"), 0);
   $("choices")?.remove();
   f.parentElement.append(el);
@@ -973,6 +1001,13 @@ $("again").onchange = guard(async (e) => {
   // It works like a button that opens a list.
   e.target.value = "";
   await readAgain(reader);
+});
+$("tashkeel").onchange = guard(async (e) => {
+  const where = e.target.value;
+  e.target.value = "";
+  // An empty list would mean the whole page.
+  if (where === "paragraph" && !chosen.length) return say(w("tashkeelChoose"));
+  await addTashkeel(where === "page" ? [] : chosen);
 });
 $("ai-service").onchange = () => showService();
 $("ai-model").oninput = showCost;

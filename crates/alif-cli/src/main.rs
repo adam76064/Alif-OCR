@@ -1,7 +1,7 @@
 use alif_core::Project;
 use alif_export::{save_book, Kind};
 use alif_ocr::{
-    add_files, clean_files, find_folder, read_waiting, AiSettings, Reader, Readers, Runtime, Service, Steps,
+    add_files, clean_files, find_folder, read_waiting, AiSettings, Reader, Readers, Runtime, Service, Steps, Vowels,
     CORRECT_VERSES, PRICES,
 };
 use anyhow::{Context, Result};
@@ -53,6 +53,9 @@ enum Command {
         /// Leave verses of the Quran as they were read. Otherwise clear ones are corrected (Hafs).
         #[arg(long)]
         keep_verses: bool,
+        /// Add tashkeel to all Arabic words. The app guesses it: about 6 words in 100 come out wrong.
+        #[arg(long)]
+        tashkeel: bool,
     },
     /// Clean PDFs or pictures and save them, without reading any text.
     Clean {
@@ -123,6 +126,7 @@ fn main() -> Result<()> {
             ai_model,
             ai_address,
             keep_verses,
+            tashkeel,
         } => {
             let ai = ai.map(|service| ai_settings(service, ai_model, ai_address)).transpose()?;
             let reader = match (&ai, google_lens) {
@@ -130,7 +134,7 @@ fn main() -> Result<()> {
                 (None, true) => Reader::Lens,
                 (None, false) => Reader::Offline,
             };
-            read(files, output, project, threads, as_is, reader, ai, keep_verses)
+            read(files, output, project, threads, as_is, reader, ai, keep_verses, tashkeel)
         }
         Command::Clean { files, output, no_split, no_straighten, no_trim, no_whiten, no_specks, black_white } => {
             let steps = Steps {
@@ -158,6 +162,7 @@ fn read(
     reader: Reader,
     ai: Option<AiSettings>,
     keep_verses: bool,
+    tashkeel: bool,
 ) -> Result<()> {
     // Known before hours of reading, not after.
     Kind::of(&output)?;
@@ -171,11 +176,20 @@ fn read(
     project.set_note(CORRECT_VERSES, (!keep_verses).then_some("yes"))?;
     let steps = (!as_is).then(Steps::for_reading);
     add_files(&mut project, &files, &runtime, steps, reader, &mut show("Opening"))?;
-    let mut readers = Readers::load(&Runtime::load(&runtime, threads)?, &models)?;
+    let runtime = Runtime::load(&runtime, threads)?;
+    let mut vowels = tashkeel.then(|| Vowels::load(&runtime, &models)).transpose()?;
+    let mut readers = Readers::load(&runtime, &models)?;
     if let Some(ai) = ai {
         readers.use_ai(ai)?;
     }
     read_waiting(&mut project, &mut |reader, image| readers.read(reader, image), &mut show("Reading"))?;
+    if let Some(vowels) = &mut vowels {
+        for info in project.pages()? {
+            let mut page = project.page(info.id)?;
+            let changed = vowels.add(&mut page.lines, |_| true)?;
+            project.correct_lines(&changed.iter().map(|&i| &page.lines[i]).collect::<Vec<_>>())?;
+        }
+    }
 
     save_book(&project, &output)?;
     let list = project.pages()?;

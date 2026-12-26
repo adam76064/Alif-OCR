@@ -95,6 +95,8 @@ select { font: inherit; color: inherit; background: var(--paper); border: 1px so
 .line.end > * { text-align: end; }
 .line .hint { grid-area: 2 / 1; font: 0.8rem/1.4 system-ui, "Noto Sans Arabic", sans-serif; color: var(--soft); padding: 0 6px 4px; text-align: start; }
 .line .quran { grid-area: 3 / 1; }
+#again, #tashkeel { max-width: 7.8rem; padding-inline: 4px 0; }
+.line .added { grid-area: 4 / 1; }
 .line .quran button { font-size: inherit; padding: 1px 8px; min-height: 26px; margin-inline-start: 6px; }
 .line .hint:empty { display: none; }
 #choices { position: absolute; top: 100%; inset-inline-start: 6px; z-index: 1; display: flex; flex-wrap: wrap; gap: 4px; width: max-content; max-width: 100%; padding: 4px; background: var(--paper); border: 1px solid var(--edge); border-radius: 8px; box-shadow: 0 4px 14px rgb(0 0 0 / 0.2); }

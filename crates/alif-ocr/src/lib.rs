@@ -20,6 +20,8 @@ mod reader;
 mod readers;
 mod runtime;
 mod tables;
+mod tashkeel;
+
 mod yeh;
 
 pub use ai::{AiSettings, Price, Service, PRICES};
@@ -35,3 +37,4 @@ pub use pdf::{Detail, PdfFile};
 pub use picture::open_picture;
 pub use readers::Readers;
 pub use runtime::{find_folder, Runtime};
+pub use tashkeel::Vowels;

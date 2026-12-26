@@ -87,6 +87,7 @@ dependencies = [
  "ort",
  "pdfium-render",
  "prost",
+ "serde",
  "serde_json",
  "tempfile",
  "ureq",

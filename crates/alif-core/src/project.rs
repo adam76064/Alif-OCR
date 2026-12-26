@@ -1,6 +1,7 @@
 //! A book is one SQLite file. Every edit is saved at once, the original OCR text is kept, and
 //! undo survives closing the app.
 
+use crate::headers::titles_among_headers;
 use crate::verse::verse_starts;
 use crate::{Align, BBox, Line, Page, Role};
 use anyhow::{bail, Context, Result};
@@ -76,6 +77,16 @@ pub enum Reader {
     Offline,
     /// Google Lens. The page picture is sent to Google.
     Lens,
+}
+
+/// A page on its way into a book.
+pub struct NewPage {
+    /// An encoded PNG or JPEG.
+    pub image: Vec<u8>,
+    pub width: u32,
+    pub height: u32,
+    /// Why the page could not be opened. It is kept empty, so the page numbers stay right.
+    pub error: Option<String>,
 }
 
 /// A change to how lines look or what they are.
@@ -154,6 +165,63 @@ impl Project {
             params![width, height, image, reader.as_str()],
         )?;
         Ok(self.db.last_insert_rowid())
+    }
+
+    /// Adds pages at the end and remembers `value` under `key`, all or nothing.
+    pub fn add_pages(&mut self, pages: &[NewPage], reader: Reader, key: &str, value: &str) -> Result<()> {
+        let tx = self.db.transaction()?;
+        for p in pages {
+            tx.execute(
+                "INSERT INTO page (position, width, height, image, wanted, error)
+                 VALUES ((SELECT COALESCE(MAX(position) + 1, 0) FROM page), ?1, ?2, ?3, ?4, ?5)",
+                params![p.width, p.height, p.image, p.error.is_none().then(|| reader.as_str()), p.error],
+            )?;
+        }
+        tx.execute("INSERT OR REPLACE INTO meta VALUES (?1, ?2)", [key, value])?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Something the app wants to remember with the book.
+    pub fn note(&self, key: &str) -> Result<Option<String>> {
+        Ok(self.db.query_row("SELECT value FROM meta WHERE key = ?1", [key], |r| r.get(0)).optional()?)
+    }
+
+    pub fn set_note(&mut self, key: &str, value: Option<&str>) -> Result<()> {
+        match value {
+            Some(value) => self.db.execute("INSERT OR REPLACE INTO meta VALUES (?1, ?2)", [key, value])?,
+            None => self.db.execute("DELETE FROM meta WHERE key = ?1", [key])?,
+        };
+        Ok(())
+    }
+
+    /// Replaces a page's picture, such as one turned the right way up, and asks for it to be read.
+    pub fn replace_picture(&mut self, page_id: i64, new: &NewPage, reader: Reader) -> Result<()> {
+        let tx = self.db.transaction()?;
+        // The old lines no longer lie over their words.
+        tx.execute("DELETE FROM line WHERE page_id = ?1", [page_id])?;
+        tx.execute(
+            "UPDATE page SET image = ?2, width = ?3, height = ?4, wanted = ?5, engine = NULL, error = NULL WHERE id = ?1",
+            params![page_id, new.image, new.width, new.height, reader.as_str()],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Once every page is read, takes titles that were mistaken for a running header into the
+    /// text. Lines whose kind a person chose are left alone.
+    pub fn settle_headers(&mut self) -> Result<()> {
+        let pages = self.pages()?.iter().map(|p| self.page(p.id)).collect::<Result<Vec<_>>>()?;
+        let tx = self.db.transaction()?;
+        for (id, role) in titles_among_headers(&pages) {
+            tx.execute(
+                "UPDATE line SET role = ?2, starts_paragraph = 1 WHERE id = ?1
+                 AND NOT EXISTS (SELECT 1 FROM edit WHERE line_id = ?1 AND old_format IS NOT NULL)",
+                params![id, role.as_str()],
+            )?;
+        }
+        tx.commit()?;
+        Ok(())
     }
 
     /// Asks for a page to be read, again if it was read before. Its text stays until then.

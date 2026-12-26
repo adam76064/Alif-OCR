@@ -10,14 +10,19 @@ mod lens;
 mod lines;
 mod page;
 mod pdf;
+mod picture;
 mod reader;
 mod readers;
 mod runtime;
 
 pub use alif_clean::Steps;
 pub use alif_core::project::Reader;
-pub use book::{add_files, clean_files, draw_pages, read_waiting, PagePicture, Progress};
+pub use book::{
+    add_files, add_planned, clean_files, draw_pages, plan_files, read_offline, read_waiting, turn_page, unopened,
+    PagePicture, Plan, Progress,
+};
 pub use lens::Unavailable;
-pub use pdf::{open_image, Detail, PdfFile};
+pub use pdf::{Detail, PdfFile};
+pub use picture::open_picture;
 pub use readers::Readers;
 pub use runtime::{find_folder, Runtime};

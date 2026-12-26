@@ -1,9 +1,12 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 //! The Alif-OCR window. Screens are in `app/ui`; the work is done by the crates.
 
-use alif_core::project::PageInfo;
-use alif_core::{Page, Project};
-use alif_ocr::{add_files, clean_files, find_folder, read_waiting, Reader, Readers, Runtime, Steps};
+use alif_core::project::{Format, PageInfo};
+use alif_core::{link_notes, paragraphs, Page, Project};
+use alif_ocr::{
+    add_planned, clean_files, find_folder, plan_files, read_offline, read_waiting, turn_page, unopened, Reader,
+    Readers, Runtime, Steps,
+};
 use anyhow::{bail, Context, Result};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
@@ -22,27 +25,37 @@ struct App {
 struct Book {
     project: Project,
     path: PathBuf,
-    /// Where the Word file goes by itself once every page is read.
-    save_to: Option<PathBuf>,
     /// Set to stop the work going on for this book.
     stop: Arc<AtomicBool>,
     /// True while pages are still being taken from the chosen files.
     adding: Arc<AtomicBool>,
     worker: Option<JoinHandle<()>>,
+    /// Why the last work failed, for a window that was not there yet to be told.
+    trouble: Arc<Mutex<Option<String>>>,
 }
 
 impl Book {
-    fn new(project: Project, path: PathBuf, save_to: Option<PathBuf>) -> Self {
-        Self { project, path, save_to, stop: Default::default(), adding: Default::default(), worker: None }
+    fn new(project: Project, path: PathBuf) -> Self {
+        Self {
+            project,
+            path,
+            stop: Default::default(),
+            adding: Default::default(),
+            worker: None,
+            trouble: Default::default(),
+        }
+    }
+
+    fn wait_for_pages(&self) -> Result<()> {
+        if self.adding.load(Ordering::Relaxed) {
+            bail!("wait until all pages are opened");
+        }
+        Ok(())
     }
 }
 
-/// What a new book is made from.
-struct Source {
-    files: Vec<PathBuf>,
-    fix: bool,
-    reader: Reader,
-}
+/// The note in a book that says where the Word file goes by itself once every page is read.
+const SAVE_TO: &str = "save_to";
 
 impl Drop for Book {
     fn drop(&mut self) {
@@ -79,6 +92,11 @@ struct BookInfo {
     title: String,
     path: PathBuf,
     pages: Vec<PageInfo>,
+    /// Pages of the chosen files that are not in the book yet.
+    unopened: usize,
+    /// Whether any of the pages not read yet is to be sent to Google.
+    lens: bool,
+    trouble: Option<String>,
 }
 
 #[derive(Clone, Serialize)]
@@ -98,15 +116,20 @@ enum Work {
 #[tauri::command]
 fn new_book(app: AppHandle, files: Vec<PathBuf>, save_to: Option<PathBuf>, fix: bool, lens: bool) -> Answer<()> {
     let start = || -> Result<()> {
+        if let Some(to) = &save_to {
+            check_name(to)?;
+        }
         let title = files.first().context("no files were chosen")?.file_stem().unwrap_or_default().to_string_lossy();
         let folder = app.path().document_dir().or_else(|_| app.path().home_dir())?.join("Alif-OCR");
         std::fs::create_dir_all(&folder)?;
         let path = free_name(&folder, &title);
-        let project = Project::create(&path, &title)?;
-        let source = Source { files: files.clone(), fix, reader: if lens { Reader::Lens } else { Reader::Offline } };
+        let mut project = Project::create(&path, &title)?;
+        let reader = if lens { Reader::Lens } else { Reader::Offline };
+        plan_files(&mut project, &files, fix.then(Steps::for_reading), reader)?;
+        project.set_note(SAVE_TO, save_to.as_deref().and_then(Path::to_str))?;
         app.state::<App>().set_cleaning(None);
-        *app.state::<App>().lock() = Some(Book::new(project, path, save_to.clone()));
-        begin(&app, Some(source));
+        *app.state::<App>().lock() = Some(Book::new(project, path));
+        begin(&app);
         Ok(())
     };
     start().map_err(text)
@@ -117,22 +140,27 @@ fn new_book(app: AppHandle, files: Vec<PathBuf>, save_to: Option<PathBuf>, fix: 
 #[tauri::command]
 fn open_book(app: AppHandle, path: PathBuf) -> Answer<()> {
     let project = Project::open(&path).map_err(text)?;
-    let ask = project.pages().map_err(text)?.iter().any(|p| p.wanted == Some(Reader::Lens));
+    let ask = waits_for_lens(&project).map_err(text)?;
     app.state::<App>().set_cleaning(None);
-    *app.state::<App>().lock() = Some(Book::new(project, path, None));
+    *app.state::<App>().lock() = Some(Book::new(project, path));
     if !ask {
-        begin(&app, None);
+        begin(&app);
     }
     Ok(())
+}
+
+fn waits_for_lens(project: &Project) -> Result<bool> {
+    Ok(project.pages()?.iter().any(|p| p.wanted == Some(Reader::Lens))
+        || unopened(project)?.is_some_and(|p| p.reader == Reader::Lens))
 }
 
 /// Goes on with the waiting pages, as planned or all on this computer.
 #[tauri::command]
 fn resume(app: AppHandle, offline: bool) -> Answer<()> {
     if offline {
-        app.state::<App>().with(|b| b.project.want_offline_only())?;
+        app.state::<App>().with(|b| read_offline(&mut b.project))?;
     }
-    begin(&app, None);
+    begin(&app);
     Ok(())
 }
 
@@ -140,12 +168,21 @@ fn resume(app: AppHandle, offline: bool) -> Answer<()> {
 #[tauri::command]
 fn read_again(app: AppHandle, id: i64, lens: bool) -> Answer<()> {
     app.state::<App>().with(|b| {
-        if b.adding.load(Ordering::Relaxed) {
-            bail!("wait until all pages are opened");
-        }
+        b.wait_for_pages()?;
         b.project.want(id, if lens { Reader::Lens } else { Reader::Offline })
     })?;
-    begin(&app, None);
+    begin(&app);
+    Ok(())
+}
+
+/// Turns a page a quarter to the right and reads it again on this computer.
+#[tauri::command]
+fn turn(app: AppHandle, id: i64) -> Answer<()> {
+    app.state::<App>().with(|b| {
+        b.wait_for_pages()?;
+        turn_page(&mut b.project, id)
+    })?;
+    begin(&app);
     Ok(())
 }
 
@@ -183,10 +220,22 @@ fn stop_cleaning(app: State<App>) {
     app.set_cleaning(None);
 }
 
-/// Closes the book. Pages still waiting are read when it is opened again.
+/// Closes the book. Pages still waiting are read when it is opened again. A book that never got a
+/// page, because its files could not be opened, is not kept.
 #[tauri::command]
 fn close_book(app: State<App>) {
-    *app.lock() = None;
+    let Some(book) = app.lock().take() else { return };
+    if book.project.pages().is_ok_and(|p| p.is_empty()) && !book.adding.load(Ordering::Relaxed) {
+        let path = book.path.clone();
+        drop(book);
+        let _ = std::fs::remove_file(path);
+    }
+}
+
+/// Closes the window. It asks for this once the last typing is saved.
+#[tauri::command]
+fn quit(app: AppHandle) {
+    app.exit(0);
 }
 
 fn free_name(folder: &Path, title: &str) -> PathBuf {
@@ -196,33 +245,33 @@ fn free_name(folder: &Path, title: &str) -> PathBuf {
 }
 
 /// Starts working on the open book. Work already going on for it is stopped first.
-fn begin(app: &AppHandle, source: Option<Source>) {
+fn begin(app: &AppHandle) {
     let state = app.state::<App>();
     let mut open = state.lock();
     let Some(book) = open.as_mut() else { return };
     book.stop.store(true, Ordering::Relaxed);
     book.stop = Default::default();
-    book.adding.store(source.is_some(), Ordering::Relaxed);
+    book.adding.store(unopened(&book.project).is_ok_and(|p| p.is_some()), Ordering::Relaxed);
     let before = book.worker.take();
-    let job = Job {
-        path: book.path.clone(),
-        save_to: book.save_to.clone(),
-        source,
-        stop: book.stop.clone(),
-        adding: book.adding.clone(),
-        app: app.clone(),
-    };
+    book.trouble = Default::default();
+    let trouble = book.trouble.clone();
+    let job = Job { path: book.path.clone(), stop: book.stop.clone(), adding: book.adding.clone(), app: app.clone() };
     book.worker = Some(std::thread::spawn(move || {
         // Never two sets of models in memory at once.
         if let Some(before) = before {
             let _ = before.join();
         }
-        match job.run() {
-            Ok(true) => job.tell(Work::Finished { saved: job.save_to.clone() }),
-            Ok(false) => {}
-            Err(e) => job.tell(Work::Failed { message: text(e) }),
-        }
+        let done = job.run();
         job.adding.store(false, Ordering::Relaxed);
+        match done {
+            Ok(Some(saved)) => job.tell(Work::Finished { saved }),
+            Ok(None) => {}
+            Err(e) => {
+                let message = text(e);
+                *trouble.lock().unwrap_or_else(|e| e.into_inner()) = Some(message.clone());
+                job.tell(Work::Failed { message });
+            }
+        }
     }));
 }
 
@@ -230,8 +279,6 @@ fn begin(app: &AppHandle, source: Option<Source>) {
 struct Job {
     app: AppHandle,
     path: PathBuf,
-    save_to: Option<PathBuf>,
-    source: Option<Source>,
     stop: Arc<AtomicBool>,
     adding: Arc<AtomicBool>,
 }
@@ -247,19 +294,20 @@ impl Job {
         }
     }
 
-    fn run(&self) -> Result<bool> {
+    /// Returns `None` if it was stopped, or else where the Word file was saved, if it was asked for.
+    fn run(&self) -> Result<Option<Option<PathBuf>>> {
         let mut project = Project::open(&self.path)?;
         let runtime = find_folder("runtime", "ALIF_RUNTIME")?;
-        if let Some(Source { files, fix, reader }) = &self.source {
-            let steps = fix.then(Steps::for_reading);
-            let added = add_files(&mut project, files, &runtime, steps.as_ref(), *reader, &mut |done, total| {
-                self.tell(Work::Opening { done, total });
-                self.going()
-            })?;
-            if !added {
-                return Ok(false);
-            }
-        }
+        let added = add_planned(&mut project, &runtime, &mut |done, total| {
+            self.tell(Work::Opening { done, total });
+            self.going()
+        });
+        // When the files are gone, the pages already in the book can still be read.
+        let trouble = match added {
+            Ok(true) => None,
+            Ok(false) => return Ok(None),
+            Err(e) => Some(e),
+        };
         self.adding.store(false, Ordering::Relaxed);
         if project.pages()?.iter().any(|p| p.wanted.is_some()) {
             self.tell(Work::Preparing);
@@ -271,28 +319,54 @@ impl Job {
                 self.going()
             })?;
             if !all {
-                return Ok(false);
+                return Ok(None);
             }
         }
-        if let Some(to) = &self.save_to {
-            save(&project, to)?;
+        if let Some(e) = trouble {
+            return Err(e);
         }
-        Ok(true)
+        let to = project.note(SAVE_TO)?.map(PathBuf::from);
+        if let Some(to) = &to {
+            save(&project, to)?;
+            // Only once: later changes are saved when the person asks.
+            project.set_note(SAVE_TO, None)?;
+        }
+        Ok(Some(to))
+    }
+}
+
+/// Whether the file is a Word file. The other kind is plain text.
+fn check_name(to: &Path) -> Result<bool> {
+    match to.extension().and_then(|e| e.to_str()).map(str::to_lowercase).as_deref() {
+        Some("docx") => Ok(true),
+        Some("txt") => Ok(false),
+        _ => bail!("the file name must end in .docx or .txt"),
     }
 }
 
 fn save(project: &Project, to: &Path) -> Result<()> {
+    let word = check_name(to)?;
     let pages = project.pages()?.iter().map(|p| project.page(p.id)).collect::<Result<Vec<_>>>()?;
-    match to.extension().and_then(|e| e.to_str()).map(str::to_lowercase).as_deref() {
-        Some("docx") => alif_export::write_docx(&pages, to),
-        Some("txt") => alif_export::write_text(&pages, to),
-        _ => bail!("the file name must end in .docx or .txt"),
+    if word {
+        alif_export::write_docx(&pages, to)
+    } else {
+        alif_export::write_text(&pages, to)
     }
 }
 
 #[tauri::command]
 fn book(app: State<App>) -> Answer<BookInfo> {
-    app.with(|b| Ok(BookInfo { title: b.project.title()?, path: b.path.clone(), pages: b.project.pages()? }))
+    app.with(|b| {
+        let (plan, pages) = (unopened(&b.project)?, b.project.pages()?);
+        Ok(BookInfo {
+            title: b.project.title()?,
+            path: b.path.clone(),
+            lens: waits_for_lens(&b.project)?,
+            pages,
+            trouble: b.trouble.lock().unwrap_or_else(|e| e.into_inner()).clone(),
+            unopened: plan.map_or(0, |p| p.total.saturating_sub(p.done).max(1)),
+        })
+    })
 }
 
 #[tauri::command]
@@ -303,6 +377,18 @@ fn page(app: State<App>, id: i64) -> Answer<Page> {
 #[tauri::command]
 fn edit_line(app: State<App>, id: i64, text: String) -> Answer<()> {
     app.with(|b| b.project.edit_line(id, &text))
+}
+
+/// Changes the kind or the look of lines.
+#[tauri::command]
+fn format_lines(app: State<App>, ids: Vec<i64>, change: Format) -> Answer<()> {
+    app.with(|b| b.project.format_lines(&ids, change))
+}
+
+/// The first lines of the footnotes on a page whose numbers are not found in its text.
+#[tauri::command]
+fn untied_notes(app: State<App>, id: i64) -> Answer<Vec<i64>> {
+    app.with(|b| Ok(link_notes(paragraphs(&b.project.page(id)?)).untied()))
 }
 
 /// Takes back the last edit and returns the page and line it was on.
@@ -348,17 +434,33 @@ fn main() {
             }
             Ok(())
         })
+        .on_window_event(|window, event| {
+            // The window saves the last typing before it closes. If it does not answer, it closes anyway.
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                api.prevent_close();
+                let app = window.app_handle().clone();
+                let _ = app.emit("closing", ());
+                std::thread::spawn(move || {
+                    std::thread::sleep(std::time::Duration::from_secs(2));
+                    app.exit(0);
+                });
+            }
+        })
         .invoke_handler(tauri::generate_handler![
             new_book,
             open_book,
             resume,
             read_again,
+            turn,
             clean,
             stop_cleaning,
             close_book,
+            quit,
             book,
             page,
             edit_line,
+            format_lines,
+            untied_notes,
             undo,
             export
         ])

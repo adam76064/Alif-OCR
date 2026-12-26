@@ -58,6 +58,21 @@
       <span id="doubts" role="status"></span>
       <span class="gap"></span>
       <button id="again" data-t="again"></button>
+      <div id="format" role="toolbar" data-label="format">
+        <select id="kind" data-label="kind">
+          <option value="body" data-t="kindBody"></option>
+          <option value="heading" data-t="heading"></option>
+          <option value="verse" data-t="kindVerse"></option>
+          <option value="footnote" data-t="footnote"></option>
+          <option value="caption" data-t="kindCaption"></option>
+          <option value="header" data-t="kindHeader"></option>
+        </select>
+        <button id="bold" aria-pressed="false" data-label="bold"><b data-t="boldSign"></b></button>
+        <button data-align="start" aria-pressed="false" data-label="alignStart"><svg viewBox="0 0 16 12" aria-hidden="true"><path d="M0 1h16M6 6h10M0 11h16"/></svg></button>
+        <button data-align="center" aria-pressed="false" data-label="alignCenter"><svg viewBox="0 0 16 12" aria-hidden="true"><path d="M0 1h16M3 6h10M0 11h16"/></svg></button>
+        <button data-align="end" aria-pressed="false" data-label="alignEnd"><svg viewBox="0 0 16 12" aria-hidden="true"><path d="M0 1h16M0 6h10M0 11h16"/></svg></button>
+        <button id="starts" aria-pressed="false" data-t="starts"></button>
+      </div>
     </div>
     <div id="lines"></div>
   </section>
@@ -67,6 +82,7 @@
       <span id="place"></span>
       <button id="next" data-t="next"></button>
       <span class="gap"></span>
+      <button id="turn" data-t="turn"></button>
       <button id="smaller" data-label="smaller">−</button>
       <button id="larger" data-label="larger">+</button>
       <button id="fit" data-t="fit"></button>
@@ -86,6 +102,16 @@
     <div class="buttons">
       <button value="" class="main" data-t="lensNo" autofocus></button>
       <button value="ok" data-t="lensYes"></button>
+    </div>
+  </form>
+</dialog>
+<dialog id="turning" aria-labelledby="turning-title">
+  <form method="dialog">
+    <h2 id="turning-title" data-t="turnTitle"></h2>
+    <p data-t="turnReplaces"></p>
+    <div class="buttons">
+      <button value="ok" class="main" data-t="turn"></button>
+      <button value="" data-t="cancel"></button>
     </div>
   </form>
 </dialog>

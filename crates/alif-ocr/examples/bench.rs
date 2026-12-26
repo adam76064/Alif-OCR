@@ -11,10 +11,20 @@ fn main() -> anyhow::Result<()> {
     let steps = args.iter().any(|a| a == "clean").then(|| Steps::for_reading());
     let mut pages = Vec::new();
     let started = Instant::now();
-    draw_pages(&[args[0].clone().into()], &runtime, Detail::READING, steps.as_ref(), &mut |_, _| true, &mut |page| {
-        pages.push(page?.image);
-        Ok(())
-    })?;
+    draw_pages(
+        &[args[0].clone().into()],
+        &runtime,
+        Detail::READING,
+        steps.as_ref(),
+        0,
+        &mut |_, _| true,
+        &mut |new| {
+            new.into_iter().try_for_each(|page| {
+                pages.push(page?.image);
+                Ok(())
+            })
+        },
+    )?;
     eprintln!("drawing {:.1?}", started.elapsed());
     for (i, image) in pages.iter().enumerate() {
         let (_, mut page) = readers.read(reader, &image::imageops::grayscale(image))?;

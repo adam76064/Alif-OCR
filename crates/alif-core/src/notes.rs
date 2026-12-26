@@ -69,6 +69,14 @@ pub fn link_notes(paragraphs: Vec<Paragraph>) -> PageText {
     PageText { paragraphs: rest, notes: tied }
 }
 
+impl PageText {
+    /// The first lines of numbered notes that have no place in the text.
+    pub fn untied(&self) -> Vec<i64> {
+        let untied = |p: &&Paragraph| p.role == Role::Footnote && starts_with_number(&p.text);
+        self.paragraphs.iter().filter(untied).map(|p| p.first_line).collect()
+    }
+}
+
 struct Numbered {
     key: String,
     bracketed: bool,

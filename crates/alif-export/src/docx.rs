@@ -2,7 +2,6 @@
 //! paragraphs, with every run marked by its direction.
 
 use alif_core::bidi::is_rtl;
-use alif_core::notes::starts_with_number;
 use alif_core::{link_notes, paragraphs, Align, Note, Page, Paragraph, Role};
 use anyhow::{Context, Result};
 use std::fmt::Write as _;
@@ -106,8 +105,7 @@ impl Book {
         let text = link_notes(paragraphs(page));
         // Word's own numbers are used unless they could clash with a note that is still plain
         // text, or the book marks its notes with stars. Then the book's marks are kept.
-        self.numbered = text.notes.iter().all(|n| !n.mark.contains('*'))
-            && !text.paragraphs.iter().any(|p| p.role == Role::Footnote && starts_with_number(&p.text));
+        self.numbered = text.notes.iter().all(|n| !n.mark.contains('*')) && text.untied().is_empty();
         if text.paragraphs.is_empty() {
             let _ =
                 write!(self.body, "<w:p>{}</w:p>", if new_page { "<w:pPr><w:pageBreakBefore/></w:pPr>" } else { "" });

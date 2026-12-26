@@ -3,6 +3,7 @@
 
 pub mod bidi;
 pub mod geom;
+pub mod headers;
 pub mod model;
 pub mod notes;
 pub mod order;
@@ -14,4 +15,4 @@ pub use geom::BBox;
 pub use model::{Align, Line, Page, Role};
 pub use notes::{link_notes, Note, PageText};
 pub use paragraphs::{paragraphs, Paragraph};
-pub use project::Project;
+pub use project::{NewPage, Project};

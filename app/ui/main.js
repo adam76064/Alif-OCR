@@ -13,6 +13,7 @@ let book = null; // { title, path, pages }
 let current = null; // { id, page }
 let zoom = null; // null fits the width
 let lastWork = null;
+let turned = 0; // counts turned pages, whose pictures must be loaded again
 let working = false; // pages are being opened or read
 
 const w = (key, ...values) => {
@@ -48,7 +49,16 @@ function say(text, done, total) {
 
 function problem(error) {
   $("problem").hidden = !error;
-  $("problem-text").textContent = error ? String(error) : "";
+  $("problem-text").textContent = error ? inWords(String(error)) : "";
+}
+
+/** Errors come in English; the interface may not be. */
+function inWords(error) {
+  for (const [form, say] of w("errors")) {
+    const found = error.match(form);
+    if (found) return say(found[1], error);
+  }
+  return error[0].toUpperCase() + error.slice(1);
 }
 
 const guard = (work) => async (...values) => {
@@ -164,13 +174,14 @@ const goHome = guard(async () => {
 });
 
 async function pickTarget(name) {
-  return dialog.save({
+  const path = await dialog.save({
     defaultPath: `${name}.docx`,
     filters: [
       { name: w("word"), extensions: ["docx"] },
       { name: w("plain"), extensions: ["txt"] },
     ],
   });
+  return path && !/\.(docx|txt)$/i.test(path) ? `${path}.docx` : path;
 }
 
 const save = guard(async () => {
@@ -178,12 +189,14 @@ const save = guard(async () => {
   const path = await pickTarget(book.path.replace(/\.alif$/, ""));
   if (!path) return;
   await invoke("export", { path });
-  say(w("savedTo", path));
+  book = await invoke("book");
+  const missing = unread();
+  say(missing ? w("savedPart", path, missing) : w("savedTo", path));
 });
 
 async function showBook(fromFile = false) {
   book = await invoke("book");
-  working = book.pages.some((p) => p.wanted) ? !waitsForLens() || !fromFile : true;
+  working = unread() > 0 && !(fromFile && waitsForLens());
   current = null;
   $("start").hidden = true;
   $("review").hidden = $("home").hidden = false;
@@ -199,7 +212,9 @@ async function showBook(fromFile = false) {
 // ---- progress
 
 const state = (p) => (p.error ? "failed" : p.wanted ? "waiting" : "ready");
-const waitsForLens = () => book.pages.some((p) => p.wanted === "lens");
+const waitsForLens = () => book.lens;
+/** Pages still to be read, also those not taken from their files yet. */
+const unread = () => book.pages.filter((p) => p.wanted).length + book.unopened;
 
 function showWork(work) {
   lastWork = work;
@@ -220,7 +235,7 @@ listen("work", guard(async ({ payload }) => {
     problem(payload.message);
     if (!book) return;
     book = await invoke("book");
-    showPages();
+    await showTrouble();
     return;
   }
   showWork(payload);
@@ -230,7 +245,23 @@ listen("work", guard(async ({ payload }) => {
   showPages();
   if (!current && book.pages.length) await showPage(book.pages[0].id);
   else if (current && before !== state(book.pages.find((p) => p.id === current.id))) await showPage(current.id);
+  else if (current && payload.step === "finished") await refreshKinds();
 }));
+
+async function showTrouble() {
+  const { trouble } = book;
+  if (book.pages.length) showPages();
+  // Nothing could be opened, so there is no book to show.
+  else await goHome();
+  problem(trouble);
+}
+
+/** Reading the whole book can show that a page header is really a title. */
+async function refreshKinds() {
+  const { lines } = await invoke("page", { id: current.id });
+  if (lines.every((l, i) => l.role === current.page.lines[i]?.role)) return;
+  await showPage(current.id, cursor);
+}
 
 // ---- pages
 
@@ -258,12 +289,13 @@ function showPages() {
   const left = book.pages.reduce((sum, p) => sum + p.doubts, 0);
   $("doubts").textContent = book.pages.some((p) => p.engine) ? w("doubts", left) : "";
   $("next-doubt").disabled = !left;
-  const waiting = book.pages.filter((p) => p.wanted).length;
+  const waiting = unread();
   $("paused").hidden = working || !waiting;
   $("paused-text").textContent = w(waitsForLens() ? "pausedLens" : "paused", waiting);
   $("go-on").textContent = w(waitsForLens() ? "goLens" : "goOn");
   $("go-offline").hidden = !waitsForLens();
   $("again").disabled = !current || lastWork?.step === "opening" || Boolean(book.pages.find((p) => p.id === current.id)?.wanted);
+  $("turn").disabled = $("again").disabled;
   $("previous").disabled = at <= 0;
   $("next").disabled = at < 0 || at >= book.pages.length - 1;
 }
@@ -275,7 +307,7 @@ async function showPage(id, line) {
   current = { id, page };
   if (moved) {
     // Every book numbers its pages from 1, so the book is part of the address.
-    $("image").src = `${convertFileSrc(String(id), "page")}?${encodeURIComponent(book.path)}`;
+    $("image").src = `${convertFileSrc(String(id), "page")}?${encodeURIComponent(book.path)}&${turned}`;
     $("scroll").scrollTop = 0;
     $("text-side").scrollTop = 0;
   }
@@ -292,6 +324,9 @@ const turn = (step) => guard(async () => {
 })();
 
 // ---- lines and their boxes
+
+let cursor = null; // the line last typed in or clicked, which the formatting works on
+let chosen = []; // the lines the formatting changes
 
 const field = (id) => $("lines").querySelector(`[data-id="${id}"]`);
 const box = (id) => $("boxes").querySelector(`[data-id="${id}"]`);
@@ -330,7 +365,7 @@ function showDoubts(line, f) {
 
 function describe(line, n) {
   const parts = [w("line", n)];
-  if (["heading", "footnote", "header", "page_number"].includes(line.role)) parts.push(w(line.role));
+  if (["heading", "footnote", "header", "page_number", "verse"].includes(line.role)) parts.push(w(line.role));
   if (line.reviewed) parts.push(w("reviewed"));
   else if (needsCheck(line)) {
     const words = doubtPlaces(line, line.text).map(([a, b]) => line.text.slice(a, b));
@@ -374,8 +409,22 @@ function showLines() {
     back.className = "back";
     back.dir = "auto";
     back.setAttribute("aria-hidden", "true");
-    row.append(back, f);
-    texts.append(row);
+    const hint = document.createElement("div");
+    hint.className = "hint";
+    hint.textContent = ["header", "page_number"].includes(line.role) ? w("leftOut") : "";
+    row.append(back, f, hint);
+    if (line.bold) row.classList.add("bold");
+    if (line.align) row.classList.add(line.align);
+    // The halves of a verse stand side by side, as in the book.
+    const before = texts.lastElementChild;
+    if (line.role === "verse" && !line.starts_paragraph && before?.classList.contains("verse-row")) before.append(row);
+    else if (line.role === "verse") {
+      const pair = document.createElement("div");
+      pair.className = "verse-row";
+      pair.dir = "rtl";
+      pair.append(row);
+      texts.append(pair);
+    } else texts.append(row);
     const b = document.createElement("div");
     b.dataset.id = line.id;
     const { x0, y0, x1, y1 } = line.bbox;
@@ -385,8 +434,78 @@ function showLines() {
   $("lines").replaceChildren(texts);
   $("boxes").replaceChildren(marks);
   lines.forEach((line, i) => mark(line, i + 1));
+  if (!lines.some((l) => l.id === cursor)) cursor = null;
+  choose(cursor === null ? [] : paragraphOf(cursor));
   growAll();
+  guard(showNotes)();
 }
+
+/** Tells which footnotes could not be tied to the text. */
+async function showNotes() {
+  const { id, page } = current;
+  const notes = page.lines.filter((l) => l.role === "footnote");
+  if (!notes.length) return;
+  const untied = await invoke("untied_notes", { id });
+  if (current.id !== id) return;
+  for (const { id: line } of notes) {
+    const hint = field(line)?.parentElement.querySelector(".hint");
+    if (hint) hint.textContent = untied.includes(line) ? w("noPlace") : "";
+  }
+}
+
+// ---- formatting
+
+/** The lines of the paragraph a line is in. */
+function paragraphOf(id) {
+  const { lines } = current.page;
+  const here = lines.findIndex((l) => l.id === id);
+  const starts = (i) => i === 0 || lines[i].starts_paragraph || lines[i].role !== lines[i - 1].role;
+  let from = here;
+  let to = here + 1;
+  while (from > 0 && !starts(from)) from--;
+  while (to < lines.length && !starts(to)) to++;
+  return lines.slice(from, to).map((l) => l.id);
+}
+
+/** Shows which lines the formatting is about to change, and how they look now. */
+function choose(ids) {
+  chosen = ids;
+  for (const row of $("lines").querySelectorAll(".line")) {
+    row.classList.toggle("chosen", ids.includes(Number(row.querySelector("textarea").dataset.id)));
+  }
+  const line = current?.page.lines.find((l) => l.id === (cursor ?? ids[0]));
+  const first = current?.page.lines.find((l) => l.id === ids[0]);
+  for (const el of $("format").querySelectorAll("button, select")) el.disabled = !line;
+  const press = (el, on) => el.setAttribute("aria-pressed", String(Boolean(on)));
+  $("kind").value = !line ? "" : line.role === "page_number" ? "header" : line.role;
+  // Kinds the list does not have, such as a table, are shown as text.
+  if (line && $("kind").selectedIndex < 0) $("kind").value = "body";
+  press($("bold"), first?.bold);
+  press($("starts"), line?.starts_paragraph);
+  for (const b of $("format").querySelectorAll("[data-align]")) press(b, first?.align === b.dataset.align);
+}
+
+const format = guard(async (change, ids = chosen) => {
+  if (!ids.length) return;
+  await saveTyping();
+  await invoke("format_lines", { ids, change });
+  const line = cursor;
+  const { scrollTop } = $("text-side");
+  await showPage(current.id, line);
+  $("text-side").scrollTop = scrollTop;
+});
+
+const turnPage = guard(async () => {
+  await saveTyping();
+  if (current.page.lines.some((l) => l.reviewed) && !(await ask($("turning")))) return;
+  const { id } = current;
+  await invoke("turn", { id });
+  working = true;
+  book = await invoke("book");
+  turned++;
+  current = null;
+  await showPage(id);
+});
 
 /** Makes every field as tall as its text. Reads all sizes first, then writes, to stay fast. */
 function growAll(fields = [...$("lines").querySelectorAll("textarea")]) {
@@ -407,15 +526,16 @@ async function saveTyping() {
 }
 
 async function saveLine(id, text) {
-  const at = current.page.lines.findIndex((l) => l.id === id);
-  const line = current.page.lines[at];
+  const place = current.page.lines.findIndex((l) => l.id === id);
+  const line = current.page.lines[place];
   await invoke("edit_line", { id, text });
   const info = book.pages.find((p) => p.id === current.id);
   if (!line.reviewed) info.doubts -= line.doubts.length;
   line.text = text;
   line.reviewed = true;
   showPages();
-  if (field(id)) mark(line, at + 1);
+  if (field(id)) mark(line, place + 1);
+  await showNotes();
 }
 
 $("lines").addEventListener("input", (e) => {
@@ -428,11 +548,27 @@ $("lines").addEventListener("input", (e) => {
 });
 
 $("lines").addEventListener("focusin", (e) => {
+  const id = Number(e.target.dataset.id);
+  // Shift adds everything from the line before to this one.
+  if (shift && cursor !== null && cursor !== id) {
+    const ids = current.page.lines.map((l) => l.id);
+    const both = [...paragraphOf(cursor), ...paragraphOf(id), ...chosen].map((i) => ids.indexOf(i));
+    cursor = id;
+    choose(ids.slice(Math.min(...both), Math.max(...both) + 1));
+  } else if (cursor !== id || !chosen.includes(id)) {
+    cursor = id;
+    choose(paragraphOf(id));
+  }
   $("boxes").querySelector(".now")?.classList.remove("now");
   const b = box(e.target.dataset.id);
   b?.classList.add("now");
   b?.scrollIntoView({ block: "center", inline: "nearest" });
 });
+
+let shift = false;
+for (const kind of ["mousedown", "keydown", "keyup"]) {
+  document.addEventListener(kind, (e) => (shift = e.shiftKey && (kind === "mousedown" || e.altKey)), true);
+}
 
 $("lines").addEventListener("focusout", guard(saveTyping));
 
@@ -512,6 +648,14 @@ $("undo").onclick = undo;
 $("again").onclick = readAgain;
 $("go-on").onclick = () => resume(false);
 $("go-offline").onclick = () => resume(true);
+$("turn").onclick = turnPage;
+$("kind").onchange = (e) => format({ role: e.target.value });
+$("bold").onclick = (e) => format({ bold: e.currentTarget.getAttribute("aria-pressed") !== "true" });
+$("starts").onclick = (e) => format({ starts: e.currentTarget.getAttribute("aria-pressed") !== "true" }, [cursor]);
+for (const b of $("format").querySelectorAll("button")) b.onmousedown = (e) => e.preventDefault();
+for (const b of $("format").querySelectorAll("[data-align]")) {
+  b.onclick = () => format({ align: b.getAttribute("aria-pressed") === "true" ? null : b.dataset.align });
+}
 $("next-doubt").onclick = nextDoubt;
 // Keeps the cursor in the text, so the search goes on from there.
 $("next-doubt").onmousedown = (e) => e.preventDefault();
@@ -538,7 +682,7 @@ document.addEventListener("keydown", (e) => {
     return;
   }
   if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
-  const keys = { o: openFiles, s: () => book && save(), z: () => book && !typing && undo() };
+  const keys = { b: () => current && !$("bold").disabled && $("bold").click(), o: openFiles, s: () => book && save(), z: () => book && !typing && undo() };
   // The key's place is used too, so shortcuts work with an Arabic keyboard.
   const key = keys[e.key.toLowerCase()] ? e.key.toLowerCase() : e.code.replace("Key", "").toLowerCase();
   if (e.key === "PageDown" || e.key === "PageUp") {
@@ -550,7 +694,18 @@ document.addEventListener("keydown", (e) => {
   }
 });
 
+listen("closing", async () => {
+  await guard(saveTyping)();
+  await invoke("quit");
+});
+
 window.addEventListener("resize", () => growAll());
 showLanguage();
 // The window can be reloaded while a book is open.
-invoke("book").then(() => showBook(true), () => {});
+invoke("book").then(async () => {
+  await showBook(true);
+  if (book.trouble) {
+    working = false;
+    await showTrouble();
+  }
+}, () => {});

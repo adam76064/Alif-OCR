@@ -1,14 +1,16 @@
 //! Puts files into a project and reads its pages, one at a time, saving each as it is done.
 
 use crate::lens::Unavailable;
-use crate::pdf::{open_image, Detail, PdfFile};
+use crate::pdf::{Detail, PdfFile};
+use crate::picture::{open_picture, page_count};
 use alif_clean::Steps;
 use alif_core::project::Reader;
-use alif_core::{Page, Project};
+use alif_core::{NewPage, Page, Project};
 use alif_export::{write_picture, PicturePdf};
 use anyhow::{anyhow, bail, Context, Result};
 use image::codecs::jpeg::JpegEncoder;
 use image::{GrayImage, Luma, RgbImage};
+use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
 /// Told after every page: how many are done, and of how many. Return `false` to stop.
@@ -22,36 +24,39 @@ pub struct PagePicture {
 }
 
 /// Draws every page of the PDFs and pictures, cleans it if asked, and hands it on in book order.
-/// A page that cannot be drawn is handed on as an error. Returns `false` if it was stopped.
+/// A page that cannot be drawn is handed on as an error. One page can become two, which are handed
+/// on together. The first `skip` pages are passed over. Returns `false` if it was stopped.
 pub fn draw_pages(
     files: &[PathBuf],
     runtime: &Path,
     detail: Detail,
     steps: Option<&Steps>,
+    skip: usize,
     progress: Progress,
-    take: &mut dyn FnMut(Result<PagePicture>) -> Result<()>,
+    take: &mut dyn FnMut(Vec<Result<PagePicture>>) -> Result<()>,
 ) -> Result<bool> {
     // Open everything first, so a wrong file is reported before any work is done.
     let mut sources = Vec::new();
     for path in files {
         let pdf = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("pdf"));
-        sources.push((path, if pdf { Some(PdfFile::open(path, runtime)?) } else { None }));
+        let pdf = if pdf { Some(PdfFile::open(path, runtime)?) } else { None };
+        let count = pdf.as_ref().map_or_else(|| page_count(path), |p| Ok(p.page_count()))?;
+        sources.push((path, pdf, count));
     }
-    let pages: Vec<_> =
-        sources.iter().flat_map(|s| (0..s.1.as_ref().map_or(1, PdfFile::page_count)).map(move |i| (s, i))).collect();
+    let pages: Vec<_> = sources.iter().flat_map(|s| (0..s.2).map(move |i| (s, i))).collect();
     // A few at once, so cleaning uses every core without filling the memory of a small computer.
     let at_once = std::thread::available_parallelism().map_or(1, |n| n.get()).min(4);
-    let mut done = 0;
-    for group in pages.chunks(at_once) {
+    let mut done = skip.min(pages.len());
+    for group in pages[done..].chunks(at_once) {
         let mut drawn = Vec::new();
-        for ((path, pdf), i) in group {
+        for ((path, pdf, _), i) in group {
             drawn.push(match pdf {
                 Some(pdf) => pdf.render(*i, detail).and_then(|image| {
                     let points_per_pixel = pdf.size(*i)?.0 / image.width() as f32;
                     Ok(PagePicture { image, points_per_pixel })
                 }),
                 // Pictures rarely know their real size, so their long side becomes that of A4.
-                None => open_image(path).map(|image| {
+                None => open_picture(path, *i).map(|image| {
                     let points_per_pixel = 842.0 / image.width().max(image.height()) as f32;
                     PagePicture { image, points_per_pixel }
                 }),
@@ -62,7 +67,7 @@ pub fn draw_pages(
             work.into_iter().map(|w| w.join().unwrap_or_else(|_| vec![Err(anyhow!("cleaning failed"))])).collect()
         });
         for page in cleaned {
-            page.into_iter().try_for_each(&mut *take)?;
+            take(page)?;
             done += 1;
             if !progress(done, pages.len()) {
                 return Ok(false);
@@ -91,9 +96,11 @@ pub fn clean_files(files: &[PathBuf], to: &Path, runtime: &Path, steps: &Steps, 
     }
     if to.extension().is_some_and(|e| e.eq_ignore_ascii_case("pdf")) {
         let mut pdf = PicturePdf::create(to)?;
-        let done = draw_pages(files, runtime, Detail::KEEPING, Some(steps), progress, &mut |page| {
-            let page = page?;
-            pdf.add(&page.image, page.points_per_pixel)
+        let done = draw_pages(files, runtime, Detail::KEEPING, Some(steps), 0, progress, &mut |pages| {
+            pages.into_iter().try_for_each(|page| {
+                let page = page?;
+                pdf.add(&page.image, page.points_per_pixel)
+            })
         })?;
         if done {
             pdf.finish()?;
@@ -102,38 +109,105 @@ pub fn clean_files(files: &[PathBuf], to: &Path, runtime: &Path, steps: &Steps, 
     }
     std::fs::create_dir_all(to).with_context(|| format!("cannot make the folder {}", to.display()))?;
     let mut number = 0;
-    draw_pages(files, runtime, Detail::KEEPING, Some(steps), progress, &mut |page| {
-        number += 1;
-        write_picture(&page?.image, to, number)
+    draw_pages(files, runtime, Detail::KEEPING, Some(steps), 0, progress, &mut |pages| {
+        pages.into_iter().try_for_each(|page| {
+            number += 1;
+            write_picture(&page?.image, to, number)
+        })
     })
 }
 
-/// Adds every page of the PDFs and pictures to the project. A page that cannot be drawn is added
-/// empty with its error, so the page numbers stay right. Returns `false` if it was stopped.
+/// The files a book is made from, kept in the book until all their pages are in it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Plan {
+    pub files: Vec<PathBuf>,
+    /// What to do to the pages first; `None` takes them as they are.
+    pub steps: Option<Steps>,
+    pub reader: Reader,
+    /// Pages of the files taken in so far, and all of them once they have been counted.
+    pub done: usize,
+    pub total: usize,
+}
+
+const PLAN: &str = "plan";
+
+/// Writes down what a new book is made from. [`add_planned`] does the work.
+pub fn plan_files(project: &mut Project, files: &[PathBuf], steps: Option<Steps>, reader: Reader) -> Result<()> {
+    // Full paths, so the files are still found when the app is started from another folder.
+    let files = files.iter().map(|f| std::path::absolute(f).unwrap_or_else(|_| f.clone())).collect();
+    let plan = Plan { files, steps, reader, done: 0, total: 0 };
+    project.set_note(PLAN, Some(&serde_json::to_string(&plan)?))
+}
+
+/// What is left to take in, or `None` when every page is in the book.
+pub fn unopened(project: &Project) -> Result<Option<Plan>> {
+    Ok(project.note(PLAN)?.and_then(|p| serde_json::from_str(&p).ok()))
+}
+
+/// Gives up on Google for every page not read yet, also those still to be taken in.
+pub fn read_offline(project: &mut Project) -> Result<()> {
+    if let Some(plan) = unopened(project)? {
+        project.set_note(PLAN, Some(&serde_json::to_string(&Plan { reader: Reader::Offline, ..plan })?))?;
+    }
+    project.want_offline_only()
+}
+
+/// Takes the planned files into the book, going on from where it was stopped. A page that cannot be drawn is
+/// added empty with its error, so the page numbers stay right. Returns `false` if it was stopped.
+pub fn add_planned(project: &mut Project, runtime: &Path, progress: Progress) -> Result<bool> {
+    let Some(mut plan) = unopened(project)? else { return Ok(true) };
+    let (files, steps, skip) = (plan.files.clone(), plan.steps, plan.done);
+    let total = std::cell::Cell::new(plan.total);
+    let mut tell = |done, all| {
+        total.set(all);
+        progress(done, all)
+    };
+    let finished = draw_pages(&files, runtime, Detail::READING, steps.as_ref(), skip, &mut tell, &mut |pages| {
+        let pages = pages.into_iter().map(new_page).collect::<Result<Vec<_>>>()?;
+        plan.done += 1;
+        plan.total = total.get();
+        // Saved together, so closing the app at any moment neither loses nor repeats a page.
+        project.add_pages(&pages, plan.reader, PLAN, &serde_json::to_string(&plan)?)
+    })?;
+    if finished {
+        project.set_note(PLAN, None)?;
+    }
+    Ok(finished)
+}
+
+/// Adds every page of the PDFs and pictures to the project, in one go.
 pub fn add_files(
     project: &mut Project,
     files: &[PathBuf],
     runtime: &Path,
-    steps: Option<&Steps>,
+    steps: Option<Steps>,
     reader: Reader,
     progress: Progress,
 ) -> Result<bool> {
-    draw_pages(files, runtime, Detail::READING, steps, progress, &mut |page| {
-        match page {
-            Ok(page) => drop(add_page(project, &image::imageops::grayscale(&page.image), reader)?),
-            Err(e) => {
-                let id = add_page(project, &GrayImage::from_pixel(827, 1169, Luma([255])), reader)?;
-                project.set_page_error(id, &format!("{e:#}"))?;
-            }
-        }
-        Ok(())
-    })
+    plan_files(project, files, steps, reader)?;
+    add_planned(project, runtime, progress)
 }
 
-fn add_page(project: &mut Project, image: &GrayImage, reader: Reader) -> Result<i64> {
+fn new_page(page: Result<PagePicture>) -> Result<NewPage> {
+    match page {
+        Ok(page) => encode(&image::imageops::grayscale(&page.image)),
+        Err(e) => {
+            let empty = encode(&GrayImage::from_pixel(827, 1169, Luma([255])))?;
+            Ok(NewPage { error: Some(format!("{e:#}")), ..empty })
+        }
+    }
+}
+
+fn encode(image: &GrayImage) -> Result<NewPage> {
     let mut jpeg = Vec::new();
     JpegEncoder::new_with_quality(&mut jpeg, 90).encode_image(image)?;
-    project.add_page(&jpeg, image.width(), image.height(), reader)
+    Ok(NewPage { image: jpeg, width: image.width(), height: image.height(), error: None })
+}
+
+/// Turns a page a quarter to the right and asks for it to be read again on this computer.
+pub fn turn_page(project: &mut Project, page_id: i64) -> Result<()> {
+    let image = image::load_from_memory(&project.image(page_id)?).context("a saved page image is damaged")?;
+    project.replace_picture(page_id, &encode(&image::imageops::rotate90(&image.into_luma8()))?, Reader::Offline)
 }
 
 /// Reads every waiting page with `read`, which is usually [`Readers::read`]. A page that fails is
@@ -160,6 +234,7 @@ pub fn read_waiting(
             return Ok(false);
         }
     }
+    project.settle_headers()?;
     Ok(true)
 }
 
@@ -178,7 +253,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mut project = Project::create(&dir.path().join("a.alif"), "x").unwrap();
         for reader in [Reader::Offline, Reader::Lens, Reader::Lens] {
-            add_page(&mut project, &GrayImage::from_pixel(20, 20, Luma([255])), reader).unwrap();
+            let page = encode(&GrayImage::from_pixel(20, 20, Luma([255]))).unwrap();
+            project.add_page(&page.image, page.width, page.height, reader).unwrap();
         }
         let mut read = |reader, image: &GrayImage| match reader {
             Reader::Lens => Err(anyhow!(Unavailable("no network".into()))),
@@ -202,6 +278,31 @@ mod tests {
         assert!(!pdf.exists());
         assert!(clean_files(&files, &pdf, dir.path(), &steps, &mut |_, _| true).unwrap());
         assert!(pdf.exists());
+    }
+
+    #[test]
+    fn a_book_closed_while_opening_goes_on_from_the_next_page() {
+        let dir = tempfile::tempdir().unwrap();
+        let files: Vec<PathBuf> = (1..=9)
+            .map(|k| {
+                let path = dir.path().join(format!("{k}.png"));
+                GrayImage::from_pixel(10 * k, 20, Luma([255])).save(&path).unwrap();
+                path
+            })
+            .collect();
+        let path = dir.path().join("a.alif");
+        let mut project = Project::create(&path, "x").unwrap();
+        assert!(!add_files(&mut project, &files, dir.path(), None, Reader::Offline, &mut |n, _| n < 5).unwrap());
+        drop(project);
+        let mut project = Project::open(&path).unwrap();
+        assert_eq!(unopened(&project).unwrap().map(|p| (p.done, p.total)), Some((5, 9)));
+        assert!(add_planned(&mut project, dir.path(), &mut |_, _| true).unwrap());
+        let widths: Vec<u32> = project.pages().unwrap().iter().map(|p| p.width).collect();
+        assert_eq!(widths, (1..=9).map(|k| 10 * k).collect::<Vec<_>>());
+        assert_eq!(unopened(&project).unwrap(), None);
+        turn_page(&mut project, 1).unwrap();
+        let first = project.pages().unwrap().remove(0);
+        assert_eq!((first.width, first.height, first.wanted), (20, 10, Some(Reader::Offline)));
     }
 
     #[test]

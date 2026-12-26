@@ -41,7 +41,7 @@ impl PdfFile {
     pub fn open(path: &Path, runtime: &Path) -> Result<Self> {
         let document = pdfium(runtime)?
             .load_pdf_from_file(path, None)
-            .map_err(|e| anyhow!("cannot open {}: {e}", path.display()))?;
+            .map_err(|e| anyhow!("{}: {}", reason(&e), path.display()))?;
         Ok(Self { document })
     }
 
@@ -68,19 +68,10 @@ impl PdfFile {
     }
 }
 
-/// Opens a picture of a page. Clear parts become white paper.
-pub fn open_image(path: &Path) -> Result<RgbImage> {
-    let image = image::ImageReader::open(path)
-        .with_context(|| format!("cannot open {}", path.display()))?
-        .with_guessed_format()?
-        .decode()
-        .with_context(|| format!("cannot read the picture {}", path.display()))?;
-    if !image.color().has_alpha() {
-        return Ok(image.into_rgb8());
+fn reason(e: &PdfiumError) -> &'static str {
+    match e {
+        PdfiumError::PdfiumLibraryInternalError(PdfiumInternalError::PasswordError) => "this PDF needs a password",
+        PdfiumError::PdfiumLibraryInternalError(PdfiumInternalError::FileError) => "this file cannot be opened",
+        _ => "this PDF is damaged",
     }
-    let pixels = image.into_rgba8();
-    Ok(RgbImage::from_fn(pixels.width(), pixels.height(), |x, y| {
-        let [r, g, b, a] = pixels.get_pixel(x, y).0;
-        image::Rgb([r, g, b].map(|v| ((v as u32 * a as u32 + 255 * (255 - a as u32)) / 255) as u8))
-    }))
 }

@@ -109,7 +109,7 @@ fn read(
 
     let mut project = Project::create(&path, &title)?;
     let steps = (!as_is).then(Steps::for_reading);
-    add_files(&mut project, &files, &runtime, steps.as_ref(), reader, &mut show("Opening"))?;
+    add_files(&mut project, &files, &runtime, steps, reader, &mut show("Opening"))?;
     let mut readers = Readers::load(&Runtime::load(&runtime, threads)?, &models)?;
     read_waiting(&mut project, &mut |reader, image| readers.read(reader, image), &mut show("Reading"))?;
 

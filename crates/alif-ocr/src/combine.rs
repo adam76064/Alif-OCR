@@ -1,13 +1,13 @@
-//! Puts what Google Lens and the built-in reader found together. Lens gives the text; where the built-in reader
+//! Puts what a service (Google Lens or an AI) and the built-in reader found together. The service gives the text; where the built-in reader
 //! saw something else, the word is marked for checking.
 
-use crate::lens::LensLine;
+use crate::lens::OnlineLine;
 use crate::page::Found;
 use crate::tables::Grid;
 use alif_core::bidi::is_rtl;
 use alif_core::BBox;
 
-pub(crate) fn combine(online: Vec<LensLine>, offline: Vec<Found>, grids: &[Grid]) -> Vec<Found> {
+pub(crate) fn combine(online: Vec<OnlineLine>, offline: Vec<Found>, grids: &[Grid]) -> Vec<Found> {
     let mut used = vec![false; offline.len()];
     let mut out = Vec::new();
     for line in online {
@@ -34,7 +34,7 @@ pub(crate) fn combine(online: Vec<LensLine>, offline: Vec<Found>, grids: &[Grid]
                 .flat_map(|h| h.text.split_whitespace())
                 .collect();
             let (text, doubts) = compare(&text, &other);
-            out.push(Found { bbox, text, confidence: 1.0, doubts });
+            out.push(Found { bbox, text, confidence: 1.0, doubts, role: line.role });
         }
     }
     // Lens sometimes leaves out a line. Only clear ones are taken, as the rest are often stains.
@@ -49,7 +49,7 @@ pub(crate) fn combine(online: Vec<LensLine>, offline: Vec<Found>, grids: &[Grid]
 /// Lens reads the two halves of a verse, lines of two columns, or a row of a table as one line. When the
 /// built-in reader found clear gaps, the line is parted at the words where the next piece begins.
 /// `beside` runs from right to left.
-fn part(line: &LensLine, beside: &[&Found]) -> Vec<(BBox, String)> {
+fn part(line: &OnlineLine, beside: &[&Found]) -> Vec<(BBox, String)> {
     let whole = || vec![(line.bbox, line.text.clone())];
     let near = |p: &[&Found]| p[0].bbox.x0 - p[1].bbox.x1 < 0.1 * p[0].bbox.height();
     if beside.len() < 2 || beside.windows(2).any(near) {
@@ -91,7 +91,7 @@ fn part(line: &LensLine, beside: &[&Found]) -> Vec<(BBox, String)> {
     cuts.windows(2).enumerate().map(piece).collect()
 }
 
-/// Returns the text of Lens and the words the other reader disagrees with. Lens often drops
+/// Returns the text of the service and the words the other reader disagrees with. Lens often drops
 /// tashkeel, so a word with the same letters is taken from whichever reader saw more of it.
 fn compare(text: &str, other: &[&str]) -> (String, Vec<u32>) {
     let words: Vec<&str> = text.split_whitespace().collect();
@@ -129,6 +129,7 @@ pub(crate) fn letters(word: &str) -> String {
         .filter(|c| c.is_alphanumeric() && *c != 'ـ' && !is_mark(*c))
         .map(|c| match c {
             '٠'..='٩' => char::from(b'0' + (c as u32 - '٠' as u32) as u8),
+            '۰'..='۹' => char::from(b'0' + (c as u32 - '۰' as u32) as u8),
             c => c,
         })
         .collect();
@@ -216,8 +217,9 @@ mod tests {
             text: text.into(),
             confidence,
             doubts: vec![],
+            role: None,
         };
-        let lens = vec![LensLine { bbox: BBox::new(2., 1., 98., 19.), text: "سطر أول".into() }];
+        let lens = vec![OnlineLine { bbox: BBox::new(2., 1., 98., 19.), text: "سطر أول".into(), role: None }];
         let out =
             combine(lens, vec![found(0., "سطر أول", 0.99), found(30., "سطر ثان", 0.95), found(60., "لل", 0.4)], &[]);
         assert_eq!(out.len(), 2);
@@ -231,9 +233,12 @@ mod tests {
             text: text.into(),
             confidence: 0.99,
             doubts: vec![],
+            role: None,
         };
-        let lens = LensLine {
-            bbox: BBox::new(2., 1., 398., 19.), text: "أرى من فرندي قطعة وجودة ضرب الهام".into()
+        let lens = OnlineLine {
+            bbox: BBox::new(2., 1., 398., 19.),
+            text: "أرى من فرندي قطعة وجودة ضرب الهام".into(),
+            role: None,
         };
         let out = combine(vec![lens], vec![found(0., "وحوده ضرب الهام"), found(220., "أرى من فرندي قطعة")], &[]);
         let got: Vec<_> = out.iter().map(|f| (f.text.as_str(), f.bbox.x0, f.bbox.x1, f.doubts.len())).collect();
@@ -247,9 +252,10 @@ mod tests {
             text: text.into(),
             confidence: 0.99,
             doubts: vec![],
+            role: None,
         };
         let cells = vec![found(200., "القاهرة"), found(100., "٦٠٦ كم"), found(0., "أحمد حسن")];
-        let line = |text: &str| vec![LensLine { bbox: BBox::new(0., 0., 280., 20.), text: text.into() }];
+        let line = |text: &str| vec![OnlineLine { bbox: BBox::new(0., 0., 280., 20.), text: text.into(), role: None }];
         let out = combine(line("القاهرة 606 كم احمد حسن"), cells, &[]);
         assert_eq!(out.iter().map(|f| f.text.as_str()).collect::<Vec<_>>(), ["القاهرة", "606 كم", "احمد حسن"]);
     }

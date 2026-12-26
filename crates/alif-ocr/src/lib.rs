@@ -1,5 +1,6 @@
 //! Turns page images into [`alif_core::Page`]s.
 
+mod ai;
 mod book;
 mod combine;
 mod english;
@@ -12,17 +13,19 @@ mod lines;
 mod page;
 mod pdf;
 mod picture;
+mod place;
 mod printed;
 mod reader;
 mod readers;
 mod runtime;
 mod tables;
 
+pub use ai::{AiSettings, Price, Service, PRICES};
 pub use alif_clean::Steps;
 pub use alif_core::project::Reader;
 pub use book::{
-    add_files, add_planned, clean_files, draw_pages, plan_files, read_offline, read_waiting, turn_page, unopened,
-    PagePicture, Plan, Progress, CORRECT_VERSES,
+    add_files, add_planned, clean_files, count_pages, draw_pages, plan_files, read_offline, read_waiting, turn_page,
+    unopened, PagePicture, Plan, Progress, CORRECT_VERSES,
 };
 pub use lens::Unavailable;
 pub use page::make_table;

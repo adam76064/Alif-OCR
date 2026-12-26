@@ -1,8 +1,11 @@
 use alif_core::Project;
 use alif_export::{save_book, Kind};
-use alif_ocr::{add_files, clean_files, find_folder, read_waiting, Reader, Readers, Runtime, Steps, CORRECT_VERSES};
-use anyhow::Result;
-use clap::{Parser, Subcommand};
+use alif_ocr::{
+    add_files, clean_files, find_folder, read_waiting, AiSettings, Reader, Readers, Runtime, Service, Steps,
+    CORRECT_VERSES, PRICES,
+};
+use anyhow::{Context, Result};
+use clap::{Parser, Subcommand, ValueEnum};
 use std::io::Write;
 use std::path::PathBuf;
 
@@ -37,6 +40,16 @@ enum Command {
         /// leaves your computer. It is not an official Google service and can stop working.
         #[arg(long)]
         google_lens: bool,
+        /// Read with an AI service and your own key, which is taken from the variable ALIF_AI_KEY. EVERY PAGE
+        /// PICTURE IS SENT TO THAT SERVICE, WHICH MAY BILL YOU FOR IT.
+        #[arg(long, value_name = "SERVICE", conflicts_with = "google_lens")]
+        ai: Option<AiService>,
+        /// The AI model to use, if not the usual one of that service.
+        #[arg(long, requires = "ai")]
+        ai_model: Option<String>,
+        /// Where the `other` service is, such as https://openrouter.ai/api/v1 or http://localhost:11434/v1.
+        #[arg(long, requires = "ai")]
+        ai_address: Option<String>,
         /// Leave verses of the Quran as they were read. Otherwise clear ones are corrected (Hafs).
         #[arg(long)]
         keep_verses: bool,
@@ -70,11 +83,54 @@ enum Command {
     },
 }
 
+#[derive(Clone, Copy, ValueEnum)]
+enum AiService {
+    Gemini,
+    Claude,
+    Openai,
+    /// Any service, or program on this computer, that understands OpenAI's chat requests.
+    Other,
+}
+
+fn ai_settings(service: AiService, model: Option<String>, address: Option<String>) -> Result<AiSettings> {
+    let service = match service {
+        AiService::Gemini => Service::Gemini,
+        AiService::Claude => Service::Claude,
+        AiService::Openai => Service::OpenAi,
+        AiService::Other => Service::Other,
+    };
+    let usual = PRICES.iter().find(|p| p.service == service).map(|p| p.model.to_owned());
+    let settings = AiSettings {
+        service,
+        model: model.or(usual).context("say which model to use with --ai-model")?,
+        address: address.unwrap_or_default(),
+        key: std::env::var("ALIF_AI_KEY").unwrap_or_default(),
+    };
+    settings.check()?;
+    Ok(settings)
+}
+
 fn main() -> Result<()> {
     match Args::parse().command {
-        Command::Read { files, output, project, threads, as_is, google_lens, keep_verses } => {
-            let reader = if google_lens { Reader::Lens } else { Reader::Offline };
-            read(files, output, project, threads, as_is, reader, keep_verses)
+        Command::Read {
+            files,
+            output,
+            project,
+            threads,
+            as_is,
+            google_lens,
+            ai,
+            ai_model,
+            ai_address,
+            keep_verses,
+        } => {
+            let ai = ai.map(|service| ai_settings(service, ai_model, ai_address)).transpose()?;
+            let reader = match (&ai, google_lens) {
+                (Some(_), _) => Reader::Ai,
+                (None, true) => Reader::Lens,
+                (None, false) => Reader::Offline,
+            };
+            read(files, output, project, threads, as_is, reader, ai, keep_verses)
         }
         Command::Clean { files, output, no_split, no_straighten, no_trim, no_whiten, no_specks, black_white } => {
             let steps = Steps {
@@ -92,6 +148,7 @@ fn main() -> Result<()> {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn read(
     files: Vec<PathBuf>,
     output: PathBuf,
@@ -99,6 +156,7 @@ fn read(
     threads: usize,
     as_is: bool,
     reader: Reader,
+    ai: Option<AiSettings>,
     keep_verses: bool,
 ) -> Result<()> {
     // Known before hours of reading, not after.
@@ -114,6 +172,9 @@ fn read(
     let steps = (!as_is).then(Steps::for_reading);
     add_files(&mut project, &files, &runtime, steps, reader, &mut show("Opening"))?;
     let mut readers = Readers::load(&Runtime::load(&runtime, threads)?, &models)?;
+    if let Some(ai) = ai {
+        readers.use_ai(ai)?;
+    }
     read_waiting(&mut project, &mut |reader, image| readers.read(reader, image), &mut show("Reading"))?;
 
     save_book(&project, &output)?;

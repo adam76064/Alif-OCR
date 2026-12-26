@@ -82,6 +82,8 @@ pub enum Reader {
     Offline,
     /// Google Lens. The page picture is sent to Google.
     Lens,
+    /// An AI service, with the person's own key. The page picture is sent to it.
+    Ai,
 }
 
 /// A page on its way into a book.
@@ -119,15 +121,16 @@ impl Reader {
         match self {
             Reader::Offline => "offline",
             Reader::Lens => "lens",
+            Reader::Ai => "ai",
         }
     }
 
     /// A reader this version does not know falls back to the one that sends nothing anywhere.
     fn parse(s: &str) -> Reader {
-        if s == "lens" {
-            Reader::Lens
-        } else {
-            Reader::Offline
+        match s {
+            "lens" => Reader::Lens,
+            "ai" => Reader::Ai,
+            _ => Reader::Offline,
         }
     }
 }
@@ -252,7 +255,7 @@ impl Project {
         Ok(())
     }
 
-    /// Gives up on Google for the waiting pages: unread ones are read offline, others stay as they are.
+    /// Gives up on every service for the waiting pages: unread ones are read offline, others stay as they are.
     pub fn want_offline_only(&mut self) -> Result<()> {
         self.db.execute(
             "UPDATE page SET wanted = CASE WHEN engine IS NULL THEN 'offline' END WHERE wanted IS NOT NULL",

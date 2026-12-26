@@ -27,6 +27,19 @@ pub struct PagePicture {
     pub printed: Vec<PrintedWord>,
 }
 
+/// How many pages the PDFs and pictures have, before facing pages are split.
+pub fn count_pages(files: &[PathBuf], runtime: &Path) -> Result<usize> {
+    let count = |path: &PathBuf| {
+        let pdf = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("pdf"));
+        if pdf {
+            PdfFile::open(path, runtime).map(|p| p.page_count())
+        } else {
+            page_count(path)
+        }
+    };
+    files.iter().map(count).sum()
+}
+
 /// Draws every page of the PDFs and pictures, cleans it if asked, and hands it on in book order.
 /// A page that cannot be drawn is handed on as an error. One page can become two, which are handed
 /// on together. The first `skip` pages are passed over. Returns `false` if it was stopped.
@@ -156,7 +169,7 @@ pub fn unopened(project: &Project) -> Result<Option<Plan>> {
     Ok(project.note(PLAN)?.and_then(|p| serde_json::from_str(&p).ok()))
 }
 
-/// Gives up on Google for every page not read yet, also those still to be taken in.
+/// Gives up on Google or the AI service for every page not read yet, also those still to be taken in.
 pub fn read_offline(project: &mut Project) -> Result<()> {
     if let Some(plan) = unopened(project)? {
         project.set_note(PLAN, Some(&serde_json::to_string(&Plan { reader: Reader::Offline, ..plan })?))?;
@@ -226,11 +239,11 @@ pub fn turn_page(project: &mut Project, page_id: i64) -> Result<()> {
 }
 
 /// Reads every waiting page with `read`, which is usually [`Readers::read`]. A page that fails is
-/// marked and the rest go on, but if Google cannot be reached the work stops with that error and
+/// marked and the rest go on, but if a service cannot be reached the work stops with that error and
 /// the pages keep waiting. Returns `false` if it was stopped; calling it again carries on.
 pub fn read_waiting(
     project: &mut Project,
-    read: &mut dyn FnMut(Reader, &GrayImage) -> Result<(&'static str, Page)>,
+    read: &mut dyn FnMut(Reader, &GrayImage) -> Result<(String, Page)>,
     progress: Progress,
 ) -> Result<bool> {
     let pages = project.pages()?;
@@ -245,7 +258,7 @@ pub fn read_waiting(
                 if project.note(CORRECT_VERSES)?.is_some() {
                     correct_sure(&mut page.lines);
                 }
-                project.set_page_result(id, engine, &page.lines)?
+                project.set_page_result(id, &engine, &page.lines)?
             }
             Err(e) if e.is::<Unavailable>() => return Err(e),
             Err(e) => {
@@ -270,9 +283,9 @@ mod tests {
     use super::*;
 
     /// Fails on pages 30 pixels wide.
-    fn fake(_: Reader, image: &GrayImage) -> Result<(&'static str, Page)> {
+    fn fake(_: Reader, image: &GrayImage) -> Result<(String, Page)> {
         anyhow::ensure!(image.width() != 30, "cannot read this");
-        Ok(("fake", Page { index: 0, width: image.width(), height: image.height(), lines: Vec::new() }))
+        Ok(("fake".into(), Page { index: 0, width: image.width(), height: image.height(), lines: Vec::new() }))
     }
 
     #[test]
@@ -285,7 +298,7 @@ mod tests {
         }
         let mut read = |reader, image: &GrayImage| match reader {
             Reader::Lens => Err(anyhow!(Unavailable("no network".into()))),
-            Reader::Offline => fake(reader, image),
+            _ => fake(reader, image),
         };
         assert!(read_waiting(&mut project, &mut read, &mut |_, _| true).is_err());
         let wanted: Vec<_> = project.pages().unwrap().into_iter().map(|p| (p.wanted, p.error)).collect();

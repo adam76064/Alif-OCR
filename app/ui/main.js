@@ -81,9 +81,9 @@ async function start(files, saveTo) {
   // A saved book can be picked here too, where the system lets people see every file.
   const path = files.find((f) => /\.alif$/i.test(f));
   if (path) return openAndShow("open_book", { path }, true);
-  const lens = document.querySelector("[name=reader]:checked").value === "lens";
-  if (lens && !(await agreeToSend())) return;
-  await openAndShow("new_book", { files, saveTo, fix: $("fix").checked, lens, verses: $("fix-verses").checked });
+  const reader = document.querySelector("[name=reader]:checked").value;
+  if (!(await agreeTo(reader, () => invoke("pages_in", { files })))) return;
+  await openAndShow("new_book", { files, saveTo, fix: $("fix").checked, reader, verses: $("fix-verses").checked });
 }
 
 /** Shows a dialog and waits for the person. */
@@ -94,31 +94,96 @@ async function ask(panel) {
   return panel.returnValue === "ok";
 }
 
-/** Nothing goes to Google before this returns true. */
-function agreeToSend(replaces = false) {
-  $("lens-replaces").hidden = !replaces;
-  return ask($("lens"));
+/**
+ * No page is sent anywhere before this returns true. `count` tells how many pages it is about.
+ */
+async function agreeTo(reader, count, replaces = false) {
+  if (reader === "lens") {
+    $("lens-replaces").hidden = !replaces;
+    return ask($("lens"));
+  }
+  return reader !== "ai" || agreeToAi(count, replaces);
 }
 
-const readAgain = guard(async () => {
+let ai = null; // the saved AI settings, without the key, and the models whose prices are known
+let aiPages = null; // how many pages are about to be sent
+
+async function agreeToAi(count, replaces) {
+  ai = await invoke("ai");
+  aiPages = null;
+  $("ai-replaces").hidden = !replaces;
+  $("ai-problem").hidden = true;
+  $("ai-key").value = "";
+  $("ai-service").value = ai.service;
+  $("ai-address").value = ai.address;
+  showService(ai.model);
+  // Counting the pages of large files takes a moment, and files that cannot be opened are told of later.
+  Promise.resolve(count()).catch(() => null).then((pages) => {
+    aiPages = pages;
+    showCost();
+  });
+  return ask($("ai"));
+}
+
+/** Shows what belongs to the chosen service. */
+function showService(model) {
+  const service = $("ai-service").value;
+  const known = ai.known.filter((k) => k.service === service);
+  $("ai-models").replaceChildren(...known.map((k) => new Option("", k.model)));
+  $("ai-model").value = model || known[0]?.model || "";
+  $("ai-free").hidden = service !== "gemini";
+  $("ai-address").hidden = $("ai-address").labels[0].hidden = service !== "other";
+  showKey();
+  showCost();
+}
+
+function showKey() {
+  const kept = ai.has_key && $("ai-service").value === ai.service && $("ai-address").value === ai.address;
+  $("ai-forget").hidden = !ai.has_key;
+  $("ai-key").placeholder = kept ? w("aiKept") : "";
+  $("ai-key-help").textContent = w("aiKeyHelp", w("aiKeyFrom")[$("ai-service").value]);
+}
+
+function showCost() {
+  const model = $("ai-model").value.trim();
+  const known = ai.known.find((k) => k.service === $("ai-service").value && k.model === model);
+  $("ai-cost").textContent = known ? w("aiCost", aiPages, ...known.page.map((p) => p * (aiPages ?? 100))) : w("aiCostUnknown", aiPages);
+}
+
+$("ai").querySelector("form").addEventListener("submit", async (e) => {
+  if (e.submitter?.value !== "ok") return;
+  // It stays open until the settings are right.
+  e.preventDefault();
+  const [service, model, address, key] = ["service", "model", "address", "key"].map((f) => $(`ai-${f}`).value.trim());
+  try {
+    await invoke("set_ai", { settings: { service, model, address: service === "other" ? address : "", key } });
+    $("ai-key").value = "";
+    $("ai").close("ok");
+  } catch (error) {
+    $("ai-problem").textContent = inWords(String(error));
+    $("ai-problem").hidden = false;
+  }
+});
+
+async function readAgain(reader) {
   await saveTyping();
   const { id } = current;
-  if (!(await agreeToSend(current.page.lines.length > 0))) return;
-  await invoke("read_again", { id, lens: true });
+  if (!(await agreeTo(reader, () => 1, current.page.lines.length > 0))) return;
+  await invoke("read_again", { id, reader });
   working = true;
   book = await invoke("book");
   showPages();
-});
+}
 
 const retry = guard(async () => {
-  await invoke("read_again", { id: current.id, lens: false });
+  await invoke("read_again", { id: current.id, reader: "offline" });
   working = true;
   book = await invoke("book");
   await showPage(current.id);
 });
 
 const resume = (offline) => guard(async () => {
-  if (!offline && waitsForLens() && !(await agreeToSend())) return;
+  if (!offline) for (const reader of book.online) if (!(await agreeTo(reader, unread))) return;
   await invoke("resume", { offline });
   working = true;
   book = await invoke("book");
@@ -218,7 +283,7 @@ async function openAndShow(command, what, fromFile) {
 
 async function showBook(fromFile = false) {
   book = await invoke("book");
-  working = unread() > 0 && !(fromFile && waitsForLens());
+  working = unread() > 0 && !(fromFile && book.online.length);
   current = null;
   $("start").hidden = true;
   $("review").hidden = $("home").hidden = false;
@@ -234,7 +299,6 @@ async function showBook(fromFile = false) {
 // ---- progress
 
 const state = (p) => (p.error ? "failed" : p.wanted ? "waiting" : "ready");
-const waitsForLens = () => book.lens;
 /** Pages still to be read, also those not taken from their files yet. */
 const unread = () => book.pages.filter((p) => p.wanted).length + book.unopened;
 
@@ -323,9 +387,9 @@ function showPages() {
   $("next-doubt").disabled = !left;
   const waiting = unread();
   $("paused").hidden = working || !waiting;
-  $("paused-text").textContent = w(waitsForLens() ? "pausedLens" : "paused", waiting);
-  $("go-on").textContent = w(waitsForLens() ? "goLens" : "goOn");
-  $("go-offline").hidden = !waitsForLens();
+  $("paused-text").textContent = w({ lens: "pausedLens", ai: "pausedAi" }[book.online[0]] ?? "paused", waiting);
+  $("go-on").textContent = w({ lens: "goLens", ai: "goAi" }[book.online[0]] ?? "goOn");
+  $("go-offline").hidden = !book.online.length;
   $("again").disabled = !current || lastWork?.step === "opening" || Boolean(book.pages.find((p) => p.id === current.id)?.wanted);
   $("turn").disabled = $("again").disabled;
   $("previous").disabled = at <= 0;
@@ -828,7 +892,29 @@ $("home").onclick = goHome;
 $("open-book").onclick = $("start-book").onclick = openBook;
 $("save").onclick = save;
 $("undo").onclick = undo;
-$("again").onclick = readAgain;
+$("again").onchange = guard(async (e) => {
+  const reader = e.target.value;
+  // It works like a button that opens a list.
+  e.target.value = "";
+  await readAgain(reader);
+});
+$("ai-service").onchange = () => showService();
+$("ai-model").oninput = showCost;
+$("ai-address").oninput = showKey;
+// Enter would press the first button, and lose the key just typed.
+for (const input of $("ai").querySelectorAll("input")) {
+  input.onkeydown = (e) => {
+    if (e.key !== "Enter") return;
+    e.preventDefault();
+    $("ai").querySelector("[value=ok]").focus();
+  };
+}
+$("ai-forget").onclick = guard(async () => {
+  await invoke("forget_ai");
+  ai.has_key = false;
+  $("ai-key").value = "";
+  showKey();
+});
 $("go-on").onclick = () => resume(false);
 $("go-offline").onclick = () => resume(true);
 $("turn").onclick = turnPage;

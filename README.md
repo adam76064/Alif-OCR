@@ -2,8 +2,12 @@
 
 A free, light, Arabic-first OCR app for Windows, Linux and Mac. It turns scanned books and
 documents into text you can review and edit, then saves them as Word, searchable PDF, EPUB, text or JSON files. It runs on your own
-computer. Nothing is sent anywhere unless you choose Google Lens as the reader; then the page
-pictures go to Google. That is not an official Google service and can stop working.
+computer. Nothing is sent anywhere unless you choose one of these readers:
+
+- **Google Lens:** the page pictures go to Google. That is not an official Google service and can stop working.
+- **An AI service, with your own key:** the page pictures go to the service you choose (Gemini, Claude, OpenAI, or
+  another one that understands OpenAI's chat requests, also a program on your own computer). It may charge you. The
+  window shows a rough price first, and keeps your key on your computer only.
 
 **Early development.** There is no release to download yet.
 

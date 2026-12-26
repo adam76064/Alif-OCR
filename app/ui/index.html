@@ -48,6 +48,7 @@
     <legend data-t="reader"></legend>
     <label class="check"><input type="radio" name="reader" value="offline" checked><span data-t="readerOffline"></span></label>
     <label class="check"><input type="radio" name="reader" value="lens"><span data-t="readerLens"></span></label>
+    <label class="check"><input type="radio" name="reader" value="ai"><span data-t="readerAi"></span></label>
   </fieldset>
 </main>
 
@@ -58,7 +59,12 @@
       <button id="next-doubt" data-t="nextDoubt" aria-keyshortcuts="F8" title="F8"></button>
       <span id="doubts" role="status"></span>
       <span class="gap"></span>
-      <button id="again" data-t="again"></button>
+      <select id="again" data-label="again">
+        <option value="" data-t="again" selected hidden></option>
+        <option value="offline" data-t="againOffline"></option>
+        <option value="lens" data-t="againLens"></option>
+        <option value="ai" data-t="againAi"></option>
+      </select>
       <div id="format" role="toolbar" data-label="format">
         <select id="kind" data-label="kind">
           <option value="body" data-t="kindBody"></option>
@@ -113,6 +119,40 @@
     <div class="buttons">
       <button value="" class="main" data-t="lensNo" autofocus></button>
       <button value="ok" data-t="lensYes"></button>
+    </div>
+  </form>
+</dialog>
+<dialog id="ai" aria-labelledby="ai-title">
+  <form method="dialog">
+    <h2 id="ai-title" data-t="aiTitle"></h2>
+    <p data-t="aiSends"></p>
+    <p id="ai-free" data-t="aiFree"></p>
+    <p id="ai-replaces" data-t="lensReplaces" hidden></p>
+    <div class="fields">
+      <label for="ai-service" data-t="aiService"></label>
+      <select id="ai-service">
+        <option value="gemini">Google Gemini</option>
+        <option value="claude">Claude (Anthropic)</option>
+        <option value="open_ai">OpenAI</option>
+        <option value="other" data-t="aiOther"></option>
+      </select>
+      <label for="ai-address" data-t="aiAddress"></label>
+      <input id="ai-address" dir="ltr" spellcheck="false" autocomplete="off" placeholder="https://openrouter.ai/api/v1">
+      <label for="ai-model" data-t="aiModel"></label>
+      <input id="ai-model" dir="ltr" spellcheck="false" autocomplete="off" list="ai-models">
+      <datalist id="ai-models"></datalist>
+      <label for="ai-key" data-t="aiKey"></label>
+      <div class="key">
+        <input id="ai-key" type="password" dir="ltr" autocomplete="off" aria-describedby="ai-key-help">
+        <button type="button" id="ai-forget" data-t="aiForget" hidden></button>
+      </div>
+      <small id="ai-key-help"></small>
+    </div>
+    <p id="ai-cost" role="status"></p>
+    <p id="ai-problem" role="alert" hidden></p>
+    <div class="buttons">
+      <button value="" class="main" data-t="lensNo" autofocus></button>
+      <button value="ok" data-t="aiYes"></button>
     </div>
   </form>
 </dialog>

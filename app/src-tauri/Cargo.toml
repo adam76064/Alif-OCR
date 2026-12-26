@@ -17,6 +17,7 @@ alif-export = { path = "../../crates/alif-export" }
 alif-ocr = { path = "../../crates/alif-ocr" }
 anyhow.workspace = true
 serde.workspace = true
+serde_json.workspace = true
 tauri = "2"
 tauri-plugin-dialog = "2"
 

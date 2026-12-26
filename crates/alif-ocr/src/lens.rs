@@ -4,7 +4,7 @@
 //! stop at any time. The request follows chrome-lens-py (MIT) and Chromium's `lens_overlay`
 //! messages.
 
-use alif_core::BBox;
+use alif_core::{BBox, Role};
 use anyhow::{anyhow, Context, Result};
 use image::codecs::jpeg::JpegEncoder;
 use image::GrayImage;
@@ -20,23 +20,30 @@ const BROWSER: &str =
 const MAX_SIDE: u32 = 1600;
 const TRIES: u32 = 3;
 
-/// The service could not be reached or refused to answer. Other pages would fail too, so the work
+/// Google or an AI service could not be reached or refused to answer. Other pages would fail too, so the work
 /// should stop and can go on later.
 #[derive(Debug)]
 pub struct Unavailable(pub String);
 
 impl std::fmt::Display for Unavailable {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        write!(f, "Google Lens did not answer: {}", self.0)
+        f.write_str(&self.0)
     }
 }
 
 impl std::error::Error for Unavailable {}
 
+fn no_answer(why: impl std::fmt::Display) -> Unavailable {
+    Unavailable(format!("Google Lens did not answer: {why}"))
+}
+
+/// A line that came back from a service.
 #[derive(Debug, Clone, PartialEq)]
-pub struct LensLine {
+pub struct OnlineLine {
     pub bbox: BBox,
     pub text: String,
+    /// What the line is, when the service says so.
+    pub role: Option<Role>,
 }
 
 pub struct Lens {
@@ -58,7 +65,7 @@ impl Default for Lens {
 
 impl Lens {
     /// Sends the picture to Google and returns its lines, in no particular order.
-    pub fn read(&self, page: &GrayImage) -> Result<Vec<LensLine>> {
+    pub fn read(&self, page: &GrayImage) -> Result<Vec<OnlineLine>> {
         let body = request(page)?.encode_to_vec();
         let mut last = String::new();
         for turn in 0..TRIES {
@@ -74,7 +81,7 @@ impl Lens {
                 .send(&body[..]);
             match answer {
                 Ok(mut answer) if answer.status().is_success() => {
-                    let bytes = answer.body_mut().read_to_vec().map_err(|e| Unavailable(e.to_string()))?;
+                    let bytes = answer.body_mut().read_to_vec().map_err(|e| no_answer(e))?;
                     return lines(&bytes, page.width() as f32, page.height() as f32);
                 }
                 Ok(answer) => {
@@ -87,7 +94,7 @@ impl Lens {
                 Err(e) => last = e.to_string(),
             }
         }
-        Err(anyhow!(Unavailable(last)))
+        Err(anyhow!(no_answer(last)))
     }
 }
 
@@ -135,10 +142,10 @@ fn request(page: &GrayImage) -> Result<ServerRequest> {
     })
 }
 
-fn lines(answer: &[u8], width: f32, height: f32) -> Result<Vec<LensLine>> {
+fn lines(answer: &[u8], width: f32, height: f32) -> Result<Vec<OnlineLine>> {
     let answer = ServerResponse::decode(answer).context("Google Lens sent an answer this version cannot read")?;
     if let Some(error) = answer.error {
-        return Err(anyhow!(Unavailable(format!("error {}", error.kind))));
+        return Err(anyhow!(no_answer(format!("error {}", error.kind))));
     }
     let layout = answer.objects.and_then(|o| o.text).and_then(|t| t.layout).unwrap_or_default();
     let mut out = Vec::new();
@@ -165,7 +172,7 @@ fn lines(answer: &[u8], width: f32, height: f32) -> Result<Vec<LensLine>> {
             (cx + half_w).min(width),
             (cy + half_h).min(height),
         );
-        out.push(LensLine { bbox, text });
+        out.push(OnlineLine { bbox, text, role: None });
     }
     Ok(out)
 }

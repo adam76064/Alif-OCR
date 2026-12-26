@@ -7,8 +7,8 @@ use alif_core::table::{cell_of, change_table, shape, Shape, TableChange};
 use alif_core::{link_notes, paragraphs, Page, Project};
 use alif_export::{save_book, Kind};
 use alif_ocr::{
-    add_planned, clean_files, find_folder, make_table, plan_files, read_offline, read_waiting, turn_page, unopened,
-    Reader, Readers, Runtime, Steps, CORRECT_VERSES,
+    add_planned, clean_files, count_pages, find_folder, make_table, plan_files, read_offline, read_waiting, turn_page,
+    unopened, AiSettings, Reader, Readers, Runtime, Service, Steps, CORRECT_VERSES, PRICES,
 };
 use anyhow::{bail, Context, Result};
 use serde::Serialize;
@@ -97,8 +97,8 @@ struct BookInfo {
     pages: Vec<PageInfo>,
     /// Pages of the chosen files that are not in the book yet.
     unopened: usize,
-    /// Whether any of the pages not read yet is to be sent to Google.
-    lens: bool,
+    /// The services that pages not read yet are to be sent to.
+    online: Vec<Reader>,
     trouble: Option<String>,
 }
 
@@ -114,8 +114,9 @@ enum Work {
 }
 
 /// Starts a new book from PDFs and pictures. With `save_to`, the Word file is written by itself
-/// once every page is read. `fix` corrects the shape of the pages first. With `lens`,
-/// every page is sent to Google; the window has asked the person before this is called. With `verses`,
+/// once every page is read. `fix` corrects the shape of the pages first. With a
+/// `reader` other than the offline one, every page is sent away; the window has asked the person before this
+/// is called. With `verses`,
 /// clear verses of the Quran are corrected as the pages are read.
 #[tauri::command]
 fn new_book(
@@ -123,7 +124,7 @@ fn new_book(
     files: Vec<PathBuf>,
     save_to: Option<PathBuf>,
     fix: bool,
-    lens: bool,
+    reader: Reader,
     verses: bool,
 ) -> Answer<()> {
     let start = || -> Result<()> {
@@ -135,7 +136,6 @@ fn new_book(
         std::fs::create_dir_all(&folder)?;
         let path = free_name(&folder, &title);
         let mut project = Project::create(&path, &title)?;
-        let reader = if lens { Reader::Lens } else { Reader::Offline };
         plan_files(&mut project, &files, fix.then(Steps::for_reading), reader)?;
         project.set_note(CORRECT_VERSES, verses.then_some("yes"))?;
         project.set_note(SAVE_TO, save_to.as_deref().and_then(Path::to_str))?;
@@ -147,12 +147,12 @@ fn new_book(
     start().map_err(text)
 }
 
-/// Opens a saved book and carries on reading any pages still waiting. Pages waiting for Google are
-/// not sent before the person says so.
+/// Opens a saved book and carries on reading any pages still waiting. Pages waiting for a service
+/// are not sent before the person says so.
 #[tauri::command]
 fn open_book(app: AppHandle, path: PathBuf) -> Answer<()> {
     let project = Project::open(&path).map_err(text)?;
-    let ask = waits_for_lens(&project).map_err(text)?;
+    let ask = !waits_for(&project).map_err(text)?.is_empty();
     app.state::<App>().set_cleaning(None);
     *app.state::<App>().lock() = Some(Book::new(project, path));
     if !ask {
@@ -161,9 +161,11 @@ fn open_book(app: AppHandle, path: PathBuf) -> Answer<()> {
     Ok(())
 }
 
-fn waits_for_lens(project: &Project) -> Result<bool> {
-    Ok(project.pages()?.iter().any(|p| p.wanted == Some(Reader::Lens))
-        || unopened(project)?.is_some_and(|p| p.reader == Reader::Lens))
+/// The services that pages still wait for.
+fn waits_for(project: &Project) -> Result<Vec<Reader>> {
+    let pages = project.pages()?.into_iter().filter_map(|p| p.wanted);
+    let wanted: Vec<Reader> = pages.chain(unopened(project)?.map(|p| p.reader)).collect();
+    Ok([Reader::Lens, Reader::Ai].into_iter().filter(|r| wanted.contains(r)).collect())
 }
 
 /// Goes on with the waiting pages, as planned or all on this computer.
@@ -176,15 +178,101 @@ fn resume(app: AppHandle, offline: bool) -> Answer<()> {
     Ok(())
 }
 
-/// Reads one page again with Google Lens, or on this computer. Its old text is replaced.
+/// Reads one page again with a service, or on this computer. Its old text is replaced.
 #[tauri::command]
-fn read_again(app: AppHandle, id: i64, lens: bool) -> Answer<()> {
+fn read_again(app: AppHandle, id: i64, reader: Reader) -> Answer<()> {
     app.state::<App>().with(|b| {
         b.wait_for_pages()?;
-        b.project.want(id, if lens { Reader::Lens } else { Reader::Offline })
+        b.project.want(id, reader)
     })?;
     begin(&app);
     Ok(())
+}
+
+/// Where the AI settings are kept: on this computer, for this person, and never in a book.
+fn ai_file(app: &AppHandle) -> Result<PathBuf> {
+    Ok(app.path().app_config_dir()?.join("ai.json"))
+}
+
+fn ai_settings(app: &AppHandle) -> Result<AiSettings> {
+    let saved = std::fs::read(ai_file(app)?).ok();
+    Ok(saved.and_then(|s| serde_json::from_slice(&s).ok()).unwrap_or_default())
+}
+
+/// What the window shows of the AI settings. The key itself never goes back to it.
+#[derive(Serialize)]
+struct AiInfo {
+    service: Service,
+    model: String,
+    address: String,
+    has_key: bool,
+    known: Vec<KnownModel>,
+}
+
+/// A model whose price is known, in US dollars for a plain page and for a full one.
+#[derive(Serialize)]
+struct KnownModel {
+    service: Service,
+    model: &'static str,
+    page: (f64, f64),
+}
+
+#[tauri::command]
+fn ai(app: AppHandle) -> Answer<AiInfo> {
+    let saved = ai_settings(&app).map_err(text)?;
+    let known = PRICES.iter().map(|p| KnownModel { service: p.service, model: p.model, page: p.of_a_page() });
+    Ok(AiInfo {
+        service: saved.service,
+        model: saved.model,
+        address: saved.address,
+        has_key: !saved.key.is_empty(),
+        known: known.collect(),
+    })
+}
+
+/// Keeps the AI settings. Without a new key, the old one stays if it is still for the same service.
+#[tauri::command]
+fn set_ai(app: AppHandle, mut settings: AiSettings) -> Answer<()> {
+    let save = |settings: &mut AiSettings| -> Result<()> {
+        let old = ai_settings(&app)?;
+        if settings.key.trim().is_empty() && (old.service, &old.address) == (settings.service, &settings.address) {
+            settings.key = old.key;
+        }
+        settings.check()?;
+        let path = ai_file(&app)?;
+        std::fs::create_dir_all(path.parent().context("no folder for settings")?)?;
+        write_private(&path, &serde_json::to_vec(settings)?).context("cannot keep the AI settings")
+    };
+    save(&mut settings).map_err(text)
+}
+
+#[tauri::command]
+fn forget_ai(app: AppHandle) -> Answer<()> {
+    let forget = || -> Result<()> {
+        let path = ai_file(&app)?;
+        if path.exists() {
+            std::fs::remove_file(path)?;
+        }
+        Ok(())
+    };
+    forget().map_err(text)
+}
+
+/// Writes a file that other people on this computer cannot read.
+fn write_private(path: &Path, what: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    // On Windows the person's own folder is private already.
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    options.open(path)?.write_all(what)
+}
+
+/// How many pages some files have, to tell what sending them may cost.
+#[tauri::command(async)]
+fn pages_in(files: Vec<PathBuf>) -> Answer<usize> {
+    find_folder("runtime", "ALIF_RUNTIME").and_then(|runtime| count_pages(&files, &runtime)).map_err(text)
 }
 
 /// Turns a page a quarter to the right and reads it again on this computer.
@@ -340,6 +428,9 @@ impl Job {
             self.tell(Work::Preparing);
             let models = find_folder("models", "ALIF_MODELS")?;
             let mut readers = Readers::load(&Runtime::load(&runtime, 0)?, &models)?;
+            if waits_for(&project)?.contains(&Reader::Ai) {
+                readers.use_ai(ai_settings(&self.app)?)?;
+            }
             let mut read = |reader: Reader, image: &_| readers.read(reader, image);
             let all = read_waiting(&mut project, &mut read, &mut |done, total| {
                 self.tell(Work::Reading { done, total });
@@ -369,7 +460,7 @@ fn book(app: State<App>) -> Answer<BookInfo> {
         Ok(BookInfo {
             title: b.project.title()?,
             path: b.path.clone(),
-            lens: waits_for_lens(&b.project)?,
+            online: waits_for(&b.project)?,
             pages,
             trouble: b.trouble.lock().unwrap_or_else(|e| e.into_inner()).clone(),
             unopened: plan.map_or(0, |p| p.total.saturating_sub(p.done).max(1)),
@@ -497,7 +588,7 @@ fn main() {
             let app = app.handle().clone();
             let opened = match files.first() {
                 Some(f) if f.extension().is_some_and(|e| e == "alif") => open_book(app, f.clone()),
-                Some(_) => new_book(app, files, None, true, false, true),
+                Some(_) => new_book(app, files, None, true, Reader::Offline, true),
                 None => Ok(()),
             };
             if let Err(e) = opened {
@@ -522,6 +613,10 @@ fn main() {
             open_book,
             resume,
             read_again,
+            ai,
+            set_ai,
+            forget_ai,
+            pages_in,
             turn,
             clean,
             stop_cleaning,

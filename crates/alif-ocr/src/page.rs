@@ -43,6 +43,8 @@ pub(crate) struct Found {
     pub text: String,
     pub confidence: f32,
     pub doubts: Vec<u32>,
+    /// What the line is, when an AI service said so.
+    pub role: Option<Role>,
 }
 
 impl WaraqaEngine {
@@ -72,7 +74,7 @@ impl WaraqaEngine {
             .into_iter()
             .zip(readings)
             .filter(|(_, r)| !r.text.is_empty())
-            .map(|(bbox, r)| Found { bbox, confidence: r.confidence, doubts: r.doubts(), text: r.text })
+            .map(|(bbox, r)| Found { bbox, confidence: r.confidence, doubts: r.doubts(), text: r.text, role: None })
             .collect();
         Ok((found, grids))
     }
@@ -98,7 +100,7 @@ impl WaraqaEngine {
                 let line = Line {
                     confidence: f.confidence,
                     doubts: f.doubts,
-                    role: region.map_or(Role::Body, |i| regions[i].role),
+                    role: role_of(f.role, region.map(|i| regions[i].role)),
                     ..Line::new(f.bbox, f.text)
                 };
                 (region, line)
@@ -225,6 +227,18 @@ fn into_cells(lines: Vec<Line>, grid: &Grid, table: u16) -> Vec<Line> {
         Line { role: Role::Table, cell, ..l }
     });
     full.chain(empties).collect()
+}
+
+/// An AI service knows titles and notes from their words, but it is not asked about the other kinds.
+fn role_of(told: Option<Role>, seen: Option<Role>) -> Role {
+    match (told, seen) {
+        (
+            None | Some(Role::Body),
+            Some(r @ (Role::Table | Role::Figure | Role::Matn | Role::Sharh | Role::Marginalia)),
+        ) => r,
+        (Some(told), _) => told,
+        (None, seen) => seen.unwrap_or(Role::Body),
+    }
 }
 
 /// Joins the words of an English line that is spread so wide that each was taken for a line of its own.
@@ -564,6 +578,7 @@ mod tests {
             text: text.into(),
             confidence: 1.0,
             doubts: vec![0],
+            role: None,
         };
         let words =
             [word(320., 30., 400., "during"), word(0., 30., 80., "venture"), word(160., 30., 240., "presented")];

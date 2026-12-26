@@ -3,12 +3,10 @@
 
 use alif_core::bidi::is_rtl;
 use alif_core::{link_notes, paragraphs, Align, Note, Page, Paragraph, Role};
-use anyhow::{Context, Result};
+use anyhow::Result;
 use std::fmt::Write as _;
-use std::fs::File;
-use std::io::{BufWriter, Write};
+use std::io::{Seek, Write};
 use std::ops::Range;
-use std::path::Path;
 use zip::write::SimpleFileOptions;
 use zip::ZipWriter;
 
@@ -45,32 +43,24 @@ const STYLES: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 </w:styles>"#;
 
 /// Writes a Word file with one Word page for each book page.
-pub fn write_docx(pages: &[Page], path: &Path) -> Result<()> {
-    // Written beside the target first, so a failure never leaves a broken file behind.
-    let part = path.with_extension("docx.part");
-    let write = || -> Result<()> {
-        let mut zip = ZipWriter::new(BufWriter::new(File::create(&part)?));
-        let (document, footnotes) = document(pages);
-        let files = [
-            ("[Content_Types].xml", TYPES),
-            ("_rels/.rels", RELS),
-            ("word/_rels/document.xml.rels", DOCUMENT_RELS),
-            ("word/styles.xml", STYLES),
-            ("word/settings.xml", SETTINGS),
-            ("word/footnotes.xml", &footnotes),
-            ("word/document.xml", &document),
-        ];
-        for (name, content) in files {
-            zip.start_file(name, SimpleFileOptions::default())?;
-            zip.write_all(content.as_bytes())?;
-        }
-        zip.finish()?.flush()?;
-        std::fs::rename(&part, path)?;
-        Ok(())
-    };
-    write()
-        .inspect_err(|_| drop(std::fs::remove_file(&part)))
-        .with_context(|| format!("cannot save {}", path.display()))
+pub fn write(pages: &[Page], out: impl Write + Seek) -> Result<()> {
+    let mut zip = ZipWriter::new(out);
+    let (document, footnotes) = document(pages);
+    let files = [
+        ("[Content_Types].xml", TYPES),
+        ("_rels/.rels", RELS),
+        ("word/_rels/document.xml.rels", DOCUMENT_RELS),
+        ("word/styles.xml", STYLES),
+        ("word/settings.xml", SETTINGS),
+        ("word/footnotes.xml", &footnotes),
+        ("word/document.xml", &document),
+    ];
+    for (name, content) in files {
+        zip.start_file(name, SimpleFileOptions::default())?;
+        zip.write_all(content.as_bytes())?;
+    }
+    zip.finish()?.flush()?;
+    Ok(())
 }
 
 /// The text of the book and its footnotes.
@@ -194,7 +184,7 @@ impl Book {
     }
 }
 
-fn right_to_left(text: &str) -> bool {
+pub(crate) fn right_to_left(text: &str) -> bool {
     is_rtl(text) || !text.contains(|c: char| c.is_alphabetic())
 }
 
@@ -294,7 +284,7 @@ fn is_latin(c: char) -> bool {
     !matches!(c, '\u{590}'..='\u{8FF}' | '\u{FB1D}'..='\u{FDFF}' | '\u{FE70}'..='\u{FEFF}')
 }
 
-fn escape(text: &str) -> String {
+pub(crate) fn escape(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for c in text.chars() {
         match c {
@@ -310,11 +300,11 @@ fn escape(text: &str) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use alif_core::{BBox, Line};
 
-    fn page(lines: &[(Role, bool, &str)]) -> Page {
+    pub fn page(lines: &[(Role, bool, &str)]) -> Page {
         let line = |&(role, starts_paragraph, text): &(Role, bool, &str)| Line {
             role,
             starts_paragraph,

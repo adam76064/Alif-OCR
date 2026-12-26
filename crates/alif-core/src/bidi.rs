@@ -9,7 +9,12 @@ pub fn logical_from_visual(visual: &str) -> String {
     logical_with_places(&visual).into_iter().map(|(c, _)| c).collect()
 }
 
-/// The same, and for each character its place in `visual`.
+/// Reading order to visual (left-to-right, as printed) order.
+pub fn visual_from_logical(text: &str) -> String {
+    as_printed(&text.chars().collect::<Vec<_>>(), is_rtl(text) as u8).into_iter().collect()
+}
+
+/// The same as [`logical_from_visual`], and for each character its place in `visual`.
 pub fn logical_with_places(visual: &[char]) -> Vec<Placed> {
     if !has_rtl(visual) {
         return visual.iter().copied().zip(0..).collect();
@@ -18,7 +23,7 @@ pub fn logical_with_places(visual: &[char]) -> Vec<Placed> {
     let chars = [&a, &b, &c].map(|x| x.iter().map(|p| p.0).collect::<Vec<char>>());
     for base in [1u8, 0] {
         for (chars, candidate) in chars.iter().zip([&a, &b, &c]) {
-            if visual_from_logical(chars, base) == visual {
+            if as_printed(chars, base) == visual {
                 return candidate.clone();
             }
         }
@@ -73,7 +78,7 @@ fn has_rtl(s: &[char]) -> bool {
     s.iter().any(|&c| bidi_class(c) == B::AN || "،؛؟«»".contains(c))
 }
 
-fn visual_from_logical(text: &[char], base: u8) -> Vec<char> {
+fn as_printed(text: &[char], base: u8) -> Vec<char> {
     let levels = levels(text, base);
     visual_order(&levels).into_iter().map(|i| if levels[i] % 2 == 1 { mirror(text[i]) } else { text[i] }).collect()
 }

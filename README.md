@@ -1,7 +1,7 @@
 # Alif-OCR
 
 A free, light, Arabic-first OCR app for Windows, Linux and Mac. It turns scanned books and
-documents into text you can review and edit, then saves them as Word files. It runs on your own
+documents into text you can review and edit, then saves them as Word, searchable PDF, EPUB, text or JSON files. It runs on your own
 computer. Nothing is sent anywhere unless you choose Google Lens as the reader; then the page
 pictures go to Google. That is not an official Google service and can stop working.
 
@@ -28,7 +28,7 @@ The window needs [Tauri's system libraries](https://tauri.app/start/prerequisite
 | `crates/alif-core` | Pages, right-to-left text order, the project file |
 | `crates/alif-ocr` | Opens PDFs and pictures and reads them |
 | `crates/alif-clean` | Splits, straightens, trims and whitens page pictures |
-| `crates/alif-export` | Writes Word files and picture PDFs |
+| `crates/alif-export` | Writes Word, PDF, EPUB, text and JSON files |
 | `crates/alif-cli` | The `alif` command |
 | `app` | The window: `ui` is what you see, `src-tauri` connects it to the crates |
 

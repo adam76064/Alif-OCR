@@ -1,7 +1,7 @@
 use alif_core::Project;
-use alif_export::{write_docx, write_text};
+use alif_export::{save_book, Kind};
 use alif_ocr::{add_files, clean_files, find_folder, read_waiting, Reader, Readers, Runtime, Steps};
-use anyhow::{bail, Result};
+use anyhow::Result;
 use clap::{Parser, Subcommand};
 use std::io::Write;
 use std::path::PathBuf;
@@ -21,7 +21,7 @@ enum Command {
         /// PDFs and pictures, in book order.
         #[arg(required = true)]
         files: Vec<PathBuf>,
-        /// Where to save: a .docx or .txt file.
+        /// Where to save. The ending says how: .docx, .pdf (with text to search), .epub, .txt or .json.
         #[arg(short, long)]
         output: PathBuf,
         /// Also keep the book as an Alif-OCR project, to review and edit later.
@@ -97,10 +97,8 @@ fn read(
     as_is: bool,
     reader: Reader,
 ) -> Result<()> {
-    let kind = output.extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase();
-    if !matches!(kind.as_str(), "docx" | "txt") {
-        bail!("the output must end in .docx or .txt");
-    }
+    // Known before hours of reading, not after.
+    Kind::of(&output)?;
     let runtime = find_folder("runtime", "ALIF_RUNTIME")?;
     let models = find_folder("models", "ALIF_MODELS")?;
     let folder = tempfile::tempdir()?;
@@ -113,12 +111,8 @@ fn read(
     let mut readers = Readers::load(&Runtime::load(&runtime, threads)?, &models)?;
     read_waiting(&mut project, &mut |reader, image| readers.read(reader, image), &mut show("Reading"))?;
 
+    save_book(&project, &output)?;
     let list = project.pages()?;
-    let pages = list.iter().map(|p| project.page(p.id)).collect::<Result<Vec<_>>>()?;
-    match kind.as_str() {
-        "docx" => write_docx(&pages, &output)?,
-        _ => write_text(&pages, &output)?,
-    }
     for p in list.iter().filter(|p| p.error.is_some()) {
         eprintln!("Page {} was not read: {}", p.position + 1, p.error.as_deref().unwrap_or_default());
     }

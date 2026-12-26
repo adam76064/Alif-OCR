@@ -3,6 +3,7 @@
 
 use alif_core::project::{Format, PageInfo};
 use alif_core::{link_notes, paragraphs, Page, Project};
+use alif_export::{save_book, Kind};
 use alif_ocr::{
     add_planned, clean_files, find_folder, plan_files, read_offline, read_waiting, turn_page, unopened, Reader,
     Readers, Runtime, Steps,
@@ -117,7 +118,7 @@ enum Work {
 fn new_book(app: AppHandle, files: Vec<PathBuf>, save_to: Option<PathBuf>, fix: bool, lens: bool) -> Answer<()> {
     let start = || -> Result<()> {
         if let Some(to) = &save_to {
-            check_name(to)?;
+            Kind::of(to)?;
         }
         let title = files.first().context("no files were chosen")?.file_stem().unwrap_or_default().to_string_lossy();
         let folder = app.path().document_dir().or_else(|_| app.path().home_dir())?.join("Alif-OCR");
@@ -342,30 +343,11 @@ impl Job {
         }
         let to = project.note(SAVE_TO)?.map(PathBuf::from);
         if let Some(to) = &to {
-            save(&project, to)?;
+            save_book(&project, to)?;
             // Only once: later changes are saved when the person asks.
             project.set_note(SAVE_TO, None)?;
         }
         Ok(Some(to))
-    }
-}
-
-/// Whether the file is a Word file. The other kind is plain text.
-fn check_name(to: &Path) -> Result<bool> {
-    match to.extension().and_then(|e| e.to_str()).map(str::to_lowercase).as_deref() {
-        Some("docx") => Ok(true),
-        Some("txt") => Ok(false),
-        _ => bail!("the file name must end in .docx or .txt"),
-    }
-}
-
-fn save(project: &Project, to: &Path) -> Result<()> {
-    let word = check_name(to)?;
-    let pages = project.pages()?.iter().map(|p| project.page(p.id)).collect::<Result<Vec<_>>>()?;
-    if word {
-        alif_export::write_docx(&pages, to)
-    } else {
-        alif_export::write_text(&pages, to)
     }
 }
 
@@ -417,7 +399,7 @@ fn undo(app: State<App>) -> Answer<Option<(i64, i64)>> {
 
 #[tauri::command]
 fn export(app: State<App>, path: PathBuf) -> Answer<()> {
-    app.with(|b| save(&b.project, &path))
+    app.with(|b| save_book(&b.project, &path))
 }
 
 fn main() {

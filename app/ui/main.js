@@ -179,12 +179,10 @@ const goHome = guard(async () => {
 async function pickTarget(name) {
   const path = await dialog.save({
     defaultPath: `${name}.docx`,
-    filters: [
-      { name: w("word"), extensions: ["docx"] },
-      { name: w("plain"), extensions: ["txt"] },
-    ],
+    filters: [["word", "docx"], ["searchable", "pdf"], ["ebook", "epub"], ["plain", "txt"], ["data", "json"]]
+      .map(([name, ending]) => ({ name: w(name), extensions: [ending] })),
   });
-  return path && !/\.(docx|txt)$/i.test(path) ? `${path}.docx` : path;
+  return path && !/\.(docx|pdf|epub|txt|json)$/i.test(path) ? `${path}.docx` : path;
 }
 
 const save = guard(async () => {

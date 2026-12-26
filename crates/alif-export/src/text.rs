@@ -1,10 +1,7 @@
 use alif_core::{paragraphs, Page};
-use anyhow::Result;
-use std::path::Path;
 
-pub fn write_text(pages: &[Page], path: &Path) -> Result<()> {
-    std::fs::write(path, pages.iter().map(page_text).collect::<Vec<_>>().join("\n\n") + "\n")?;
-    Ok(())
+pub fn text(pages: &[Page]) -> String {
+    pages.iter().map(page_text).collect::<Vec<_>>().join("\n\n") + "\n"
 }
 
 /// One paragraph a line. Verse halves are parted by stars, as is usual in plain text.

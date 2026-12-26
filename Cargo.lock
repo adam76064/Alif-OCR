@@ -77,6 +77,8 @@ dependencies = [
  "anyhow",
  "flate2",
  "image",
+ "serde",
+ "serde_json",
  "tempfile",
  "zip",
 ]

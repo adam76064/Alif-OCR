@@ -52,15 +52,20 @@ pub struct Lens {
 
 impl Default for Lens {
     fn default() -> Self {
-        let tls = ureq::tls::TlsConfig::builder().root_certs(ureq::tls::RootCerts::PlatformVerifier).build();
-        let config = ureq::Agent::config_builder()
-            .timeout_global(Some(Duration::from_secs(60)))
-            .timeout_connect(Some(Duration::from_secs(10)))
-            .http_status_as_error(false)
-            .tls_config(tls)
-            .build();
-        Self { agent: config.into() }
+        Self { agent: agent(Duration::from_secs(60)) }
     }
+}
+
+/// Asks servers for things. An answer that takes longer than `most` counts as none.
+pub(crate) fn agent(most: Duration) -> ureq::Agent {
+    let tls = ureq::tls::TlsConfig::builder().root_certs(ureq::tls::RootCerts::PlatformVerifier).build();
+    let config = ureq::Agent::config_builder()
+        .timeout_global(Some(most))
+        .timeout_connect(Some(Duration::from_secs(10)))
+        .http_status_as_error(false)
+        .tls_config(tls)
+        .build();
+    config.into()
 }
 
 impl Lens {

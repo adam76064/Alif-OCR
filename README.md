@@ -42,4 +42,10 @@ The app can add tashkeel, only when you ask: to a paragraph or a page in the win
 `--tashkeel`. Printed marks stay, and clear Quran verses take theirs from the Quran text. The rest is a guess: about
 6 words in 100 came out wrong on old books. The window says where the app added it, and Undo takes it away.
 
+## Hadiths
+
+The app can tell where a quoted hadith stands in the nine books and show the differences in wording. It never
+changes the text. The books (37 MB) are fetched from GitHub once, when you turn this on. Hadith numbers are those of
+that collection, so printed editions can differ.
+
 `NOTICE` lists the projects Alif-OCR is built on.

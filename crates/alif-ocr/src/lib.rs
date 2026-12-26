@@ -7,6 +7,7 @@ mod english;
 mod fonts;
 mod guess;
 mod gutters;
+mod hadith_books;
 mod image_ops;
 mod layout;
 mod lens;
@@ -31,6 +32,7 @@ pub use book::{
     add_files, add_planned, clean_files, count_pages, draw_pages, plan_files, read_offline, read_waiting, turn_page,
     unopened, PagePicture, Plan, Progress, CORRECT_VERSES,
 };
+pub use hadith_books::fetch_hadiths;
 pub use lens::Unavailable;
 pub use page::make_table;
 pub use pdf::{Detail, PdfFile};

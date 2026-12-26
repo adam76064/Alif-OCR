@@ -1,14 +1,16 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 //! The Alif-OCR window. Screens are in `app/ui`; the work is done by the crates.
 
+use alif_core::hadith::{Found, Hadiths};
 use alif_core::project::{Format, PageInfo};
 use alif_core::quran::{correct, find_verses, Verse};
 use alif_core::table::{cell_of, change_table, shape, Shape, TableChange};
 use alif_core::{link_notes, paragraphs, Page, Project};
 use alif_export::{save_book, Kind};
 use alif_ocr::{
-    add_planned, clean_files, count_pages, find_folder, make_table, plan_files, read_offline, read_waiting, turn_page,
-    unopened, AiSettings, Reader, Readers, Runtime, Service, Steps, Vowels, CORRECT_VERSES, PRICES,
+    add_planned, clean_files, count_pages, fetch_hadiths, find_folder, make_table, plan_files, read_offline,
+    read_waiting, turn_page, unopened, AiSettings, Reader, Readers, Runtime, Service, Steps, Vowels, CORRECT_VERSES,
+    PRICES,
 };
 use anyhow::{bail, Context, Result};
 use serde::Serialize;
@@ -23,6 +25,8 @@ struct App {
     book: Mutex<Option<Book>>,
     /// Set to stop the cleaning job going on, if any.
     cleaning: Mutex<Option<Arc<AtomicBool>>>,
+    /// The hadith books, once they were needed.
+    hadiths: Mutex<Option<Arc<Hadiths>>>,
 }
 
 struct Book {
@@ -534,6 +538,49 @@ fn verses(app: State<App>, id: i64) -> Answer<Vec<Verse>> {
     Ok(find_verses(&page.lines))
 }
 
+fn hadith_file(app: &AppHandle) -> Result<PathBuf> {
+    Ok(app.path().app_local_data_dir()?.join("hadiths.txt"))
+}
+
+/// Whether the hadith books are on this computer.
+#[tauri::command]
+fn has_hadiths(app: AppHandle) -> Answer<bool> {
+    Ok(hadith_file(&app).map_err(text)?.is_file())
+}
+
+/// Fetches the hadith books. The window has asked the person before this is called.
+#[tauri::command(async)]
+fn get_hadiths(app: AppHandle) -> Answer<()> {
+    let to = hadith_file(&app).map_err(text)?;
+    let mut told = 0;
+    let mut tell = |done: usize, total: usize| {
+        if done * 100 / total > told {
+            told = done * 100 / total;
+            let _ = app.emit("hadiths", told);
+        }
+    };
+    fetch_hadiths(&to, &mut tell).map_err(text)
+}
+
+/// The hadiths quoted on a page.
+#[tauri::command(async)]
+fn hadiths(app: AppHandle, state: State<App>, id: i64) -> Answer<Vec<Found>> {
+    let page = state.with(|b| b.project.page(id))?;
+    let books = {
+        let mut kept = state.hadiths.lock().unwrap_or_else(|e| e.into_inner());
+        if kept.is_none() {
+            let read = || {
+                let file = hadith_file(&app)?;
+                let said = std::fs::read_to_string(&file).with_context(|| format!("cannot read {}", file.display()))?;
+                Hadiths::new(said)
+            };
+            *kept = Some(Arc::new(read().map_err(text)?));
+        }
+        kept.clone().expect("just read")
+    };
+    Ok(books.find(&page.lines))
+}
+
 /// Corrects the verses that touch some lines of a page, given by their places on it.
 #[tauri::command(async)]
 fn correct_verses(app: State<App>, id: i64, lines: Vec<usize>) -> Answer<()> {
@@ -661,6 +708,9 @@ fn main() {
             table,
             new_table,
             verses,
+            has_hadiths,
+            get_hadiths,
+            hadiths,
             correct_verses,
             verses_as_read,
             add_tashkeel,

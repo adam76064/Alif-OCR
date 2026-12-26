@@ -3,6 +3,7 @@
 
 pub mod bidi;
 pub mod geom;
+pub mod hadith;
 pub mod headers;
 pub mod model;
 pub mod notes;

@@ -44,6 +44,7 @@
   </div>
   <label class="check"><input type="checkbox" id="fix" checked><span data-t="fix"></span></label>
   <label class="check"><input type="checkbox" id="fix-verses" checked><span data-t="fixVerses"></span></label>
+  <label class="check"><input type="checkbox" id="find-hadiths"><span data-t="findHadiths"></span></label>
   <fieldset id="reader">
     <legend data-t="reader"></legend>
     <label class="check"><input type="radio" name="reader" value="offline" checked><span data-t="readerOffline"></span></label>
@@ -159,6 +160,27 @@
       <button value="" class="main" data-t="lensNo" autofocus></button>
       <button value="ok" data-t="aiYes"></button>
     </div>
+  </form>
+</dialog>
+<dialog id="get-hadiths" aria-labelledby="get-hadiths-title">
+  <form method="dialog">
+    <h2 id="get-hadiths-title" data-t="hadithGet"></h2>
+    <p data-t="hadithGetText"></p>
+    <p data-t="hadithGetSource"></p>
+    <div class="buttons">
+      <button value="ok" class="main" data-t="hadithGetYes"></button>
+      <button value="" data-t="cancel"></button>
+    </div>
+  </form>
+</dialog>
+<dialog id="hadith" aria-labelledby="hadith-title">
+  <form method="dialog">
+    <h2 id="hadith-title"></h2>
+    <p id="hadith-here" class="said" dir="rtl" lang="ar"></p>
+    <h3 id="hadith-source"></h3>
+    <p id="hadith-there" class="said" dir="rtl" lang="ar"></p>
+    <p class="note" data-t="hadithNote"></p>
+    <div class="buttons"><button value="" class="main" data-t="close" autofocus></button></div>
   </form>
 </dialog>
 <dialog id="turning" aria-labelledby="turning-title">

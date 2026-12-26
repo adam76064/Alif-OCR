@@ -553,7 +553,9 @@ function showLines() {
     added.className = "hint added";
     const above = lines[lines.indexOf(line) - 1];
     if (line.vowelled && (line.starts_paragraph || !above?.vowelled)) added.textContent = w("tashkeelAdded");
-    row.append(back, f, hint, quran, added);
+    const hadith = document.createElement("div");
+    hadith.className = "hint hadith";
+    row.append(back, f, hint, quran, hadith, added);
     if (line.bold) row.classList.add("bold");
     if (line.align) row.classList.add(line.align);
     // The halves of a verse stand side by side, as in the book.
@@ -583,6 +585,7 @@ function showLines() {
   growAll();
   guard(showNotes)();
   guard(showVerses)();
+  guard(showHadiths)();
 }
 
 const inTable = (line) => line?.role === "table" && Boolean(line.cell);
@@ -658,6 +661,68 @@ async function showVerses() {
     }
   }
 }
+
+/** Tells where the hadiths on the page are found, when the person asked for that. */
+async function showHadiths() {
+  if (!$("find-hadiths").checked) return;
+  const { id } = current;
+  const found = await invoke("hadiths", { id });
+  if (current?.id !== id) return;
+  const { lines } = current.page;
+  for (const el of $("lines").querySelectorAll(".hadith")) el.replaceChildren();
+  for (const one of found) {
+    const el = field(lines[one.lines[0]]?.id)?.parentElement.querySelector(".hadith");
+    if (!el) continue;
+    const sources = one.sources.map((s) => w("hadithSource", s.book, s.number));
+    const b = document.createElement("button");
+    b.textContent = w("hadithCompare");
+    b.onclick = () => compare(one);
+    const row = document.createElement("div");
+    row.append(sources.join(w("comma")), b);
+    el.append(row);
+  }
+}
+
+/** Shows a hadith as the book on the screen has it, and as its first source does. */
+function compare({ lines, sources, words }) {
+  $("hadith-title").textContent = w("hadithTitle");
+  $("hadith-here").textContent = lines.map((i) => field(current.page.lines[i].id).value).join(" ");
+  $("hadith-source").textContent = w("hadithSource", sources[0].book, sources[0].number);
+  $("hadith-there").replaceChildren(
+    ...words.flatMap(([word, same]) => {
+      if (same) return [word, " "];
+      const other = document.createElement("mark");
+      other.textContent = word;
+      return [other, " "];
+    }),
+  );
+  $("hadith").showModal();
+}
+
+/** Turns the search for hadiths on or off. The books are fetched the first time. */
+const findHadiths = guard(async (on) => {
+  const box = $("find-hadiths");
+  if (on && !(await invoke("has_hadiths"))) {
+    box.checked = false;
+    if (!(await ask($("get-hadiths")))) return;
+    box.disabled = true;
+    try {
+      say(w("hadithGetting"), 0, 100);
+      await invoke("get_hadiths");
+      say(w("hadithReady"));
+    } catch (e) {
+      say(null);
+      throw e;
+    } finally {
+      box.disabled = false;
+    }
+    box.checked = true;
+  }
+  localStorage.setItem("hadiths", box.checked ? "yes" : "");
+  if (current) await showPage(current.id, cursor);
+});
+
+listen("hadiths", ({ payload }) => say(w("hadithGetting"), payload, 100));
 
 /** Adds tashkeel to some lines, or to the whole page when none are given. */
 async function addTashkeel(lines) {
@@ -859,6 +924,7 @@ const settle = guard(async (text) => {
   showChoices();
   await showNotes();
   await showVerses();
+  await showHadiths();
   if (!$("next-doubt").disabled) await nextDoubt();
 });
 
@@ -887,6 +953,7 @@ async function saveLine(id, text) {
   if (field(id)) mark(line, place + 1);
   await showNotes();
   await showVerses();
+  await showHadiths();
 }
 
 $("lines").addEventListener("input", (e) => {
@@ -1002,6 +1069,7 @@ $("again").onchange = guard(async (e) => {
   e.target.value = "";
   await readAgain(reader);
 });
+$("find-hadiths").onchange = (e) => findHadiths(e.target.checked);
 $("tashkeel").onchange = guard(async (e) => {
   const where = e.target.value;
   e.target.value = "";
@@ -1090,6 +1158,8 @@ listen("closing", async () => {
 
 window.addEventListener("resize", () => growAll());
 showLanguage();
+// The books may have been deleted since.
+if (localStorage.getItem("hadiths")) invoke("has_hadiths").then((has) => ($("find-hadiths").checked = has));
 // The window can be reloaded while a book is open.
 invoke("book").then(async () => {
   await showBook(true);

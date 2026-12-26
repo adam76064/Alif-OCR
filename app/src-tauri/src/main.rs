@@ -5,18 +5,18 @@ use alif_core::hadith::{Found, Hadiths};
 use alif_core::project::{Format, PageInfo};
 use alif_core::quran::{correct, find_verses, Verse};
 use alif_core::table::{cell_of, change_table, shape, Shape, TableChange};
-use alif_core::{link_notes, paragraphs, Page, Project};
+use alif_core::{link_notes, paragraphs, NewPage, Page, Project};
 use alif_export::{save_book, Kind};
 use alif_ocr::{
     add_planned, clean_files, count_pages, fetch_hadiths, find_folder, make_table, plan_files, read_offline,
     read_waiting, turn_page, unopened, AiSettings, Reader, Readers, Runtime, Service, Steps, Vowels, CORRECT_VERSES,
     PRICES,
 };
-use anyhow::{bail, Context, Result};
+use anyhow::{anyhow, bail, ensure, Context, Result};
 use serde::Serialize;
 use std::fs::File;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::JoinHandle;
 use tauri::{AppHandle, Emitter, Manager, State};
@@ -565,6 +565,60 @@ fn get_hadiths(app: AppHandle, state: State<App>) -> Answer<()> {
     fetch_hadiths(&to, &mut tell).map_err(text)
 }
 
+/// Sends a picture of a page to Google and shows what it found in a window of its own. The person has agreed.
+#[tauri::command(async)]
+fn search_picture(app: AppHandle, state: State<App>, id: i64, title: String, language: String) -> Answer<()> {
+    let jpeg = state.with(|b| {
+        let page = b.project.page_of(id)?;
+        let line = b.project.page(page)?.lines.into_iter().find(|l| l.id == id).context("the picture is gone")?;
+        alif_export::cut_picture(&b.project.image(page)?, &line.bbox)
+    })?;
+    let found = alif_ocr::search_picture(&jpeg, &language).map_err(text)?;
+    show_site(&app, &found, &title).map_err(text)
+}
+
+/// Opens a web page in a window that can do nothing in the app: only the main window has rights.
+fn show_site(app: &AppHandle, address: &str, title: &str) -> Result<()> {
+    static COUNT: AtomicUsize = AtomicUsize::new(0);
+    let address: tauri::Url = address.parse()?;
+    ensure!(matches!(address.scheme(), "https" | "http"), "this address cannot be opened: {address}");
+    let label = format!("site-{}", COUNT.fetch_add(1, Ordering::Relaxed));
+    let (from, name) = (app.clone(), title.to_owned());
+    tauri::WebviewWindowBuilder::new(app, label, tauri::WebviewUrl::External(address))
+        .title(title)
+        .inner_size(1100.0, 800.0)
+        .on_new_window(move |address, _| {
+            let (app, title) = (from.clone(), name.clone());
+            std::thread::spawn(move || show_site(&app, address.as_str(), &title));
+            tauri::webview::NewWindowResponse::Deny
+        })
+        .build()?;
+    Ok(())
+}
+
+/// Puts a picture in the place of one on a page: from a file, or the one that was copied last.
+#[tauri::command(async)]
+fn better_picture(app: State<App>, id: i64, file: Option<PathBuf>) -> Answer<()> {
+    let new = match file {
+        Some(file) => alif_ocr::better_picture(&file),
+        None => copied_picture(),
+    };
+    let new = new.map_err(text)?;
+    app.with(|b| b.project.set_picture(id, Some(&new)))
+}
+
+fn copied_picture() -> Result<NewPage> {
+    let copied = arboard::Clipboard::new().and_then(|mut c| c.get_image());
+    let copied = copied.map_err(|e| anyhow!("there is no copied picture: {e}"))?;
+    alif_ocr::better_copied(copied.width as u32, copied.height as u32, copied.bytes.into_owned())
+}
+
+/// Shows the page's own picture again.
+#[tauri::command]
+fn picture_as_printed(app: State<App>, id: i64) -> Answer<()> {
+    app.with(|b| b.project.set_picture(id, None))
+}
+
 /// The hadiths quoted on a page.
 #[tauri::command(async)]
 fn hadiths(app: AppHandle, state: State<App>, id: i64) -> Answer<Vec<Found>> {
@@ -656,9 +710,18 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .manage(App::default())
         .register_uri_scheme_protocol("page", |context, request| {
-            let id = request.uri().path().trim_start_matches('/').parse().unwrap_or(-1);
+            // A page is asked for by its number, a picture put in by a person by "picture-" and its number.
+            let path = request.uri().path().trim_start_matches('/');
+            let (picture, id) = path.strip_prefix("picture-").map_or((false, path), |id| (true, id));
+            let id = id.parse().unwrap_or(-1);
             let answer = tauri::http::Response::builder();
-            match context.app_handle().state::<App>().with(|b| b.project.image(id)) {
+            match context.app_handle().state::<App>().with(|b| {
+                if picture {
+                    b.project.picture(id)
+                } else {
+                    b.project.image(id)
+                }
+            }) {
                 Ok(image) => {
                     answer.header("Content-Type", "image/jpeg").header("Cache-Control", "no-store").body(image)
                 }
@@ -682,6 +745,9 @@ fn main() {
         })
         .on_window_event(|window, event| {
             // The window saves the last typing before it closes. If it does not answer, it closes anyway.
+            if window.label() != "main" {
+                return;
+            }
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 api.prevent_close();
                 let app = window.app_handle().clone();
@@ -717,6 +783,9 @@ fn main() {
             verses,
             has_hadiths,
             get_hadiths,
+            search_picture,
+            better_picture,
+            picture_as_printed,
             hadiths,
             correct_verses,
             verses_as_read,

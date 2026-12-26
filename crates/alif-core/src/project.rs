@@ -4,7 +4,7 @@
 use crate::headers::titles_among_headers;
 use crate::table::cell_of;
 use crate::verse::verse_starts;
-use crate::{Align, BBox, Line, Page, Role};
+use crate::{Align, BBox, Better, Line, Page, Role};
 use anyhow::{bail, Context, Result};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
@@ -12,8 +12,8 @@ use std::path::Path;
 
 /// 2 added `line.doubts`, 3 added `page.wanted`, 4 added `line.align`, `line.bold` and undo for them,
 /// 5 added `line.cell`, `edit.old_page` and lines out of use, whose position is -1,
-/// 6 added `page.printed`, 7 added `line.guesses`, 8 added `line.vowelled`.
-const FORMAT: i64 = 8;
+/// 6 added `page.printed`, 7 added `line.guesses`, 8 added `line.vowelled`, 9 added `line.better` and `picture`.
+const FORMAT: i64 = 9;
 
 const SCHEMA: &str = "
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -44,7 +44,8 @@ CREATE TABLE line (
     bold INTEGER NOT NULL DEFAULT 0,
     cell TEXT,
     guesses TEXT NOT NULL DEFAULT '[]',
-    vowelled INTEGER NOT NULL DEFAULT 0
+    vowelled INTEGER NOT NULL DEFAULT 0,
+    better INTEGER
 );
 CREATE INDEX line_page ON line(page_id, position);
 CREATE TABLE edit (
@@ -55,6 +56,12 @@ CREATE TABLE edit (
     old_format TEXT,
     batch INTEGER,
     old_page TEXT
+);
+CREATE TABLE picture (
+    id INTEGER PRIMARY KEY,
+    width INTEGER NOT NULL,
+    height INTEGER NOT NULL,
+    image BLOB NOT NULL
 );
 ";
 
@@ -345,9 +352,9 @@ impl Project {
                 Ok((r.get(0)?, r.get(1)?, r.get(2)?))
             })?;
         let mut q = self.db.prepare(
-            "SELECT id, x0, y0, x1, y1, ocr_text, text, confidence, role, starts_paragraph, reviewed, doubts, align, bold, cell,
-                    guesses, vowelled
-             FROM line WHERE page_id = ?1 AND position >= 0 ORDER BY position",
+            "SELECT line.id, x0, y0, x1, y1, ocr_text, text, confidence, role, starts_paragraph, reviewed, doubts, align, bold,
+                    cell, guesses, vowelled, picture.id, picture.width, picture.height
+             FROM line LEFT JOIN picture ON picture.id = line.better WHERE page_id = ?1 AND position >= 0 ORDER BY position",
         )?;
         let lines = q
             .query_map([page_id], |r| {
@@ -369,6 +376,10 @@ impl Project {
                     align: r.get::<_, Option<String>>(12)?.and_then(|a| Align::parse(&a)),
                     bold: r.get(13)?,
                     cell: r.get::<_, Option<String>>(14)?.and_then(|c| serde_json::from_str(&c).ok()),
+                    better: match r.get(17)? {
+                        Some(id) => Some(Better { id, width: r.get(18)?, height: r.get(19)? }),
+                        None => None,
+                    },
                 })
             })?
             .collect::<rusqlite::Result<_>>()?;
@@ -492,6 +503,36 @@ impl Project {
         Ok(())
     }
 
+    /// Puts another picture, a JPEG, in the place of one on a page, or with `None` the page's own again.
+    pub fn set_picture(&mut self, line_id: i64, new: Option<&NewPage>) -> Result<()> {
+        let tx = self.db.transaction()?;
+        tx.execute(
+            "INSERT INTO edit (line_id, old_text, old_reviewed, old_format)
+             SELECT id, text, reviewed,
+                    json_array(role, starts_paragraph, align, bold, NULL, NULL, NULL, COALESCE(better, 0))
+             FROM line WHERE id = ?1",
+            [line_id],
+        )?;
+        let better = match new {
+            Some(new) => {
+                tx.execute(
+                    "INSERT INTO picture (width, height, image) VALUES (?1, ?2, ?3)",
+                    params![new.width, new.height, new.image],
+                )?;
+                Some(tx.last_insert_rowid())
+            }
+            None => None,
+        };
+        tx.execute("UPDATE line SET better = ?2 WHERE id = ?1", params![line_id, better])?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// A picture that was put in the place of one on a page.
+    pub fn picture(&self, id: i64) -> Result<Vec<u8>> {
+        Ok(self.db.query_row("SELECT image FROM picture WHERE id = ?1", [id], |r| r.get(0))?)
+    }
+
     /// Takes back the latest change and returns the first line it was on.
     pub fn undo(&mut self) -> Result<Option<i64>> {
         let tx = self.db.transaction()?;
@@ -523,7 +564,7 @@ impl Project {
                 tx.execute(
                     "UPDATE line SET role = ?2 ->> 0, starts_paragraph = ?2 ->> 1, align = ?2 ->> 2, bold = ?2 ->> 3,
                      doubts = COALESCE(?2 ->> 4, doubts), confidence = COALESCE(?2 ->> 5, confidence),
-                     vowelled = COALESCE(?2 ->> 6, vowelled)
+                     vowelled = COALESCE(?2 ->> 6, vowelled), better = NULLIF(COALESCE(?2 ->> 7, better), 0)
                      WHERE id = ?1",
                     params![line, format],
                 )?;
@@ -567,6 +608,12 @@ fn upgrade(db: &mut Connection) -> Result<()> {
     }
     if format < 8 {
         tx.execute_batch("ALTER TABLE line ADD COLUMN vowelled INTEGER NOT NULL DEFAULT 0")?;
+    }
+    if format < 9 {
+        tx.execute_batch(
+            "ALTER TABLE line ADD COLUMN better INTEGER;
+             CREATE TABLE picture (id INTEGER PRIMARY KEY, width INTEGER NOT NULL, height INTEGER NOT NULL, image BLOB NOT NULL);",
+        )?;
     }
     tx.pragma_update(None, "user_version", FORMAT)?;
     Ok(tx.commit()?)
@@ -813,6 +860,32 @@ mod tests {
     }
 
     #[test]
+    fn a_better_picture_can_be_taken_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut p = Project::create(&dir.path().join("a.alif"), "t").unwrap();
+        let page = p.add_page(b"1", 1, 1, Reader::Offline).unwrap();
+        p.set_page_result(page, "test", &[Line { role: Role::Figure, ..line("") }]).unwrap();
+        let id = p.page(page).unwrap().lines[0].id;
+        let better = |p: &Project| p.page(page).unwrap().lines[0].better;
+        let new = |image: &[u8], width| NewPage { image: image.into(), width, height: 3, error: None, printed: vec![] };
+        p.set_picture(id, Some(&new(b"first", 4))).unwrap();
+        p.set_picture(id, Some(&new(b"second", 5))).unwrap();
+        p.set_picture(id, None).unwrap();
+        assert_eq!(better(&p), None);
+        p.undo().unwrap();
+        let second = better(&p).unwrap();
+        assert_eq!((second.width, p.picture(second.id).unwrap()), (5, b"second".to_vec()));
+        // Other changes and their undo leave it as it is.
+        p.format_lines(&[id], Format::Role(Role::Header)).unwrap();
+        p.undo().unwrap();
+        assert_eq!(better(&p), Some(second));
+        p.undo().unwrap();
+        assert_eq!(better(&p).unwrap().width, 4);
+        p.undo().unwrap();
+        assert_eq!(better(&p), None);
+    }
+
+    #[test]
     fn a_book_from_the_first_version_still_opens() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("a.alif");
@@ -821,7 +894,7 @@ mod tests {
         p.set_page_result(page, "test", &[line("أ")]).unwrap();
         p.add_page(b"2", 1, 1, Reader::Lens).unwrap();
         p.db.execute_batch(
-            "ALTER TABLE line DROP COLUMN doubts; ALTER TABLE line DROP COLUMN guesses; ALTER TABLE line DROP COLUMN vowelled; ALTER TABLE page DROP COLUMN wanted;
+            "ALTER TABLE line DROP COLUMN doubts; ALTER TABLE line DROP COLUMN guesses; ALTER TABLE line DROP COLUMN vowelled; ALTER TABLE line DROP COLUMN better; DROP TABLE picture; ALTER TABLE page DROP COLUMN wanted;
              ALTER TABLE page DROP COLUMN printed;
              ALTER TABLE line DROP COLUMN align; ALTER TABLE line DROP COLUMN bold;
              ALTER TABLE line DROP COLUMN cell; ALTER TABLE edit DROP COLUMN old_page;

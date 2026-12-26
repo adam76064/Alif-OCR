@@ -3,7 +3,7 @@
 use crate::docx::{escape, right_to_left};
 use crate::Cut;
 use alif_core::table::shape;
-use alif_core::{link_notes, paragraphs, Align, BBox, Note, Page, Paragraph, Role};
+use alif_core::{link_notes, paragraphs, Align, Note, Page, Paragraph, Picture, Role};
 use anyhow::Result;
 use std::fmt::Write as _;
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -83,10 +83,10 @@ pub fn write(title: &str, pages: &[Page], cut: Cut, out: impl Write + Seek) -> R
             now()
         ),
     )?;
-    for (n, (page, place)) in pictures.iter().enumerate() {
+    for (n, (page, picture)) in pictures.iter().enumerate() {
         let packed = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
         zip.start_file(format!("OEBPS/picture{}.jpg", n + 1), packed)?;
-        zip.write_all(&cut(*page, place)?)?;
+        zip.write_all(&cut(*page, picture)?)?;
     }
     zip.finish()?.flush()?;
     Ok(())
@@ -112,8 +112,8 @@ fn page(title: &str, body: &str, direction: &str, language: &str) -> String {
     )
 }
 
-/// The parts of the book, and its pictures: the page of each, and its place there.
-fn parts(title: &str, pages: &[Page]) -> (Vec<Part>, Vec<(usize, BBox)>) {
+/// The parts of the book, and its pictures with the page of each.
+fn parts(title: &str, pages: &[Page]) -> (Vec<Part>, Vec<(usize, Picture)>) {
     let new = |title: &str| Part { title: title.into(), body: String::new(), notes: String::new() };
     let mut parts = vec![new(title)];
     let mut pictures = Vec::new();
@@ -126,10 +126,10 @@ fn parts(title: &str, pages: &[Page]) -> (Vec<Part>, Vec<(usize, BBox)>) {
         for (i, p) in text.paragraphs.iter().enumerate() {
             let notes: Vec<&Note> = text.notes.iter().filter(|n| n.paragraph == i).collect();
             let mut part = parts.last_mut().expect("there is always a part");
-            if let Some(place) = p.picture {
+            if let Some(picture) = p.picture {
                 close(part, &mut open);
-                pictures.push((number, place));
-                let width = (100.0 * place.width() / page.width as f32).clamp(1.0, 100.0);
+                pictures.push((number, picture));
+                let width = (100.0 * picture.place.width() / page.width as f32).clamp(1.0, 100.0);
                 let _ = writeln!(
                     part.body,
                     r#"<p class="center"><img src="picture{}.jpg" alt="" style="width: {width:.0}%"/></p>"#,

@@ -1,7 +1,7 @@
 //! Opens pictures of pages: photos taken with a turned phone, and TIFF files with many pages.
 
 use anyhow::{bail, Context, Result};
-use image::{DynamicImage, ImageDecoder, ImageReader, RgbImage};
+use image::{DynamicImage, ImageDecoder, ImageReader, RgbImage, RgbaImage};
 use std::io::Cursor;
 use std::path::Path;
 
@@ -41,11 +41,15 @@ pub fn open_picture(path: &Path, page: usize) -> Result<RgbImage> {
     if !image.color().has_alpha() {
         return Ok(image.into_rgb8());
     }
-    let pixels = image.into_rgba8();
-    Ok(RgbImage::from_fn(pixels.width(), pixels.height(), |x, y| {
+    Ok(on_white(&image.into_rgba8()))
+}
+
+/// Makes clear parts white paper.
+pub fn on_white(pixels: &RgbaImage) -> RgbImage {
+    RgbImage::from_fn(pixels.width(), pixels.height(), |x, y| {
         let [r, g, b, a] = pixels.get_pixel(x, y).0;
         image::Rgb([r, g, b].map(|v| ((v as u32 * a as u32 + 255 * (255 - a as u32)) / 255) as u8))
-    }))
+    })
 }
 
 /// Whether a JPEG stops before its end, as after a broken download. The part that did not arrive is one

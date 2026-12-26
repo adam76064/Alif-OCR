@@ -112,6 +112,17 @@ pub struct Line {
     /// Its cell, when the role is [`Role::Table`]. Every cell has a line, if only an empty one.
     #[serde(default)]
     pub cell: Option<Cell>,
+    /// What stands in the place of this picture instead of its part of the page.
+    #[serde(default)]
+    pub better: Option<Better>,
+}
+
+/// A picture that a person put in the place of one on the page. The book keeps it under its number.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Better {
+    pub id: i64,
+    pub width: u32,
+    pub height: u32,
 }
 
 impl Line {
@@ -133,6 +144,7 @@ impl Line {
             reviewed: false,
             vowelled: false,
             cell: None,
+            better: None,
         }
     }
 }

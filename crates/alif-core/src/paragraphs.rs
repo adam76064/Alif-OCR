@@ -1,7 +1,7 @@
 //! Joins the lines of a page into paragraphs.
 
 use crate::table::cell_of;
-use crate::{Align, BBox, Cell, Page, Role};
+use crate::{Align, BBox, Better, Cell, Page, Role};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Paragraph {
@@ -14,8 +14,25 @@ pub struct Paragraph {
     pub first_line: i64,
     /// The table cell it is in. A cell without text has one empty paragraph.
     pub cell: Option<Cell>,
-    /// The place of a picture on the page. It has no text.
-    pub picture: Option<BBox>,
+    /// A picture has no text.
+    pub picture: Option<Picture>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Picture {
+    /// Its place on the page.
+    pub place: BBox,
+    pub better: Option<Better>,
+}
+
+impl Picture {
+    /// Its height for a width of 1.
+    pub fn shape(&self) -> f32 {
+        match self.better {
+            Some(b) => b.height as f32 / b.width as f32,
+            None => self.place.height() / self.place.width(),
+        }
+    }
 }
 
 /// The paragraphs of a page. Running headers, page numbers and the words inside pictures are
@@ -33,7 +50,7 @@ pub fn paragraphs(page: &Page) -> Vec<Paragraph> {
                 bold: false,
                 first_line: line.id,
                 cell: None,
-                picture: Some(line.bbox),
+                picture: Some(Picture { place: line.bbox, better: line.better }),
             });
             open = false;
             continue;

@@ -409,6 +409,8 @@ function showPages() {
 // Every book numbers its pages from 1, so the book is part of the address.
 const pageAddress = (id) => `${convertFileSrc(String(id), "page")}?${encodeURIComponent(book.path)}&${turned}`;
 
+const pictureAddress = (id) => `${convertFileSrc(`picture-${id}`, "page")}?${encodeURIComponent(book.path)}`;
+
 async function showPage(id, line) {
   await saveTyping();
   const page = await invoke("page", { id });
@@ -606,19 +608,70 @@ function showPicture(line, f) {
   const part = document.createElement("div");
   part.role = "img";
   part.ariaLabel = w("picture");
-  part.style.aspectRatio = `${x1 - x0} / ${y1 - y0}`;
   part.style.width = `${(100 * (x1 - x0)) / width}%`;
-  part.style.backgroundImage = `url("${pageAddress(current.id)}")`;
-  part.style.backgroundSize = `${(100 * width) / (x1 - x0)}% ${(100 * height) / (y1 - y0)}%`;
-  const at = (from, size, whole) => (whole > size ? (100 * from) / (whole - size) : 0);
-  part.style.backgroundPosition = `${at(x0, x1 - x0, width)}% ${at(y0, y1 - y0, height)}%`;
-  const button = document.createElement("button");
-  button.textContent = w(kept ? "pictureOut" : "pictureBack");
-  button.onclick = () => format({ role: kept ? "header" : "figure" }, [line.id]);
+  if (line.better) {
+    part.style.aspectRatio = `${line.better.width} / ${line.better.height}`;
+    part.style.backgroundImage = `url("${pictureAddress(line.better.id)}")`;
+    part.style.backgroundSize = "100% 100%";
+  } else {
+    part.style.aspectRatio = `${x1 - x0} / ${y1 - y0}`;
+    part.style.backgroundImage = `url("${pageAddress(current.id)}")`;
+    part.style.backgroundSize = `${(100 * width) / (x1 - x0)}% ${(100 * height) / (y1 - y0)}%`;
+    const at = (from, size, whole) => (whole > size ? (100 * from) / (whole - size) : 0);
+    part.style.backgroundPosition = `${at(x0, x1 - x0, width)}% ${at(y0, y1 - y0, height)}%`;
+  }
+  const buttons = document.createElement("div");
+  buttons.className = "buttons";
+  const add = (word, act) => {
+    const button = document.createElement("button");
+    button.textContent = w(word);
+    button.onclick = act;
+    buttons.append(button);
+  };
+  add(kept ? "pictureOut" : "pictureBack", () => format({ role: kept ? "header" : "figure" }, [line.id]));
+  if (kept) {
+    add("pictureSearch", () => searchPicture(line.id));
+    add("picturePaste", () => changePicture(line.id, "better_picture", { file: null }));
+    add("pictureFile", () => pictureFromFile(line.id));
+  }
+  if (kept && line.better) add("pictureAsPrinted", () => changePicture(line.id, "picture_as_printed"));
   frame.classList.toggle("out", !kept);
-  frame.append(part, button);
+  frame.append(part);
+  if (line.better) {
+    const sizes = document.createElement("small");
+    const size = (a, b) => `\u2066${Math.round(a)} × ${Math.round(b)}\u2069`;
+    sizes.textContent = w("pictureSizes", size(line.better.width, line.better.height), size(x1 - x0, y1 - y0));
+    frame.append(sizes);
+  }
+  frame.append(buttons);
   return frame;
 }
+
+/** Looks for clearer copies with Google. They are shown in a window of their own. */
+const searchPicture = guard(async (id) => {
+  if (!(await ask($("search-picture")))) return;
+  if (!working) say(w("searching"));
+  try {
+    await invoke("search_picture", { id, title: w("searchWindow"), language: document.documentElement.lang });
+  } finally {
+    if (!working) say(null);
+  }
+});
+
+const pictureFromFile = guard(async (id) => {
+  const file = await dialog.open({ filters: [{ name: w("picture"), extensions: PICTURES }] });
+  if (file) await changePicture(id, "better_picture", { file });
+});
+
+const changePicture = guard(async (id, command, more) => {
+  await saveTyping();
+  const page = current.id;
+  const { scrollTop } = $("text-side");
+  await invoke(command, { id, ...more });
+  if (current?.id !== page) return;
+  await showPage(page, cursor);
+  $("text-side").scrollTop = scrollTop;
+});
 
 /** Whether the note about added tashkeel already stands above, in the same paragraph, poem or table. */
 function toldAbove(lines, line) {

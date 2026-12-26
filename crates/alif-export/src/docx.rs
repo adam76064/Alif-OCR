@@ -4,7 +4,7 @@
 use crate::Cut;
 use alif_core::bidi::is_rtl;
 use alif_core::table::{shape, Shape};
-use alif_core::{link_notes, paragraphs, Align, BBox, Cell, Note, Page, PageText, Paragraph, Role};
+use alif_core::{link_notes, paragraphs, Align, Cell, Note, Page, PageText, Paragraph, Picture, Role};
 use anyhow::Result;
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -79,10 +79,10 @@ pub fn write(pages: &[Page], cut: Cut, out: impl Write + Seek) -> Result<()> {
         zip.start_file(name, SimpleFileOptions::default())?;
         zip.write_all(content.as_bytes())?;
     }
-    for (n, (page, place)) in pictures.iter().enumerate() {
+    for (n, (page, picture)) in pictures.iter().enumerate() {
         let packed = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
         zip.start_file(format!("word/media/picture{}.jpg", n + 1), packed)?;
-        zip.write_all(&cut(*page, place)?)?;
+        zip.write_all(&cut(*page, picture)?)?;
     }
     zip.finish()?.flush()?;
     Ok(())
@@ -114,8 +114,8 @@ struct Book {
     count: usize,
     /// Whether Word numbers the notes of this page itself.
     numbered: bool,
-    /// The page of each picture, and its place there.
-    pictures: Vec<(usize, BBox)>,
+    /// The page of each picture, and the picture.
+    pictures: Vec<(usize, Picture)>,
 }
 
 impl Book {
@@ -164,9 +164,9 @@ impl Book {
             if std::mem::take(&mut new_page) {
                 extra.push_str("<w:pageBreakBefore/>");
             }
-            if let Some(place) = p.picture {
-                self.pictures.push((number, place));
-                self.picture(&extra, place.width() / page.width as f32, place.height() / place.width());
+            if let Some(picture) = p.picture {
+                self.pictures.push((number, picture));
+                self.picture(&extra, picture.place.width() / page.width as f32, picture.shape());
                 continue;
             }
             if p.role == Role::Footnote && !std::mem::replace(&mut in_notes, true) {
@@ -486,7 +486,7 @@ pub(crate) mod tests {
         second.lines[1].bbox = BBox::new(100., 200., 600., 450.);
         let pages = [page(&[(Role::Body, true, "أول")]), second];
         let mut file = std::io::Cursor::new(Vec::new());
-        let cut = |page: usize, place: &BBox| Ok(format!("{page} {}", place.x1).into_bytes());
+        let cut = |page: usize, p: &Picture| Ok(format!("{page} {}", p.place.x1).into_bytes());
         write(&pages, &cut, &mut file).unwrap();
         let mut zip = zip::ZipArchive::new(file).unwrap();
         let mut read = |name: &str| std::io::read_to_string(zip.by_name(name).unwrap()).unwrap();

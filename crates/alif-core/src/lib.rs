@@ -16,8 +16,8 @@ pub mod table;
 pub mod verse;
 
 pub use geom::BBox;
-pub use model::{Align, Cell, Line, Page, Role};
+pub use model::{Align, Better, Cell, Line, Page, Role};
 pub use notes::{link_notes, Note, PageText};
-pub use paragraphs::{paragraphs, Paragraph};
+pub use paragraphs::{paragraphs, Paragraph, Picture};
 pub use project::{NewPage, Project};
 pub use spelling::{Guess, Speller};

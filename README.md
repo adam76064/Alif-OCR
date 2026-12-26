@@ -47,6 +47,10 @@ The app can add tashkeel, only when you ask: to a paragraph or a page in the win
 Pictures on a page are cut out and kept, in colour, in Word files and e-books. In the window each has a button to
 leave it out. Words inside a picture stay part of it and are not saved as text.
 
+A picture can be exchanged for a clearer copy, from a file or copied from anywhere. "Find a clearer copy" sends that
+one picture to Google Lens, after asking, and opens Google's results in a window of their own, where you pick. That is
+not an official Google service and can stop working.
+
 ## Hadiths
 
 The app can tell where a quoted hadith stands in the nine books and show the differences in wording. It never

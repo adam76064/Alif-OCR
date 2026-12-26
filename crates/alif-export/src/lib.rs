@@ -6,9 +6,9 @@ mod json;
 mod pictures;
 mod text;
 
-pub use pictures::{write_picture, PicturePdf};
+pub use pictures::{cut as cut_picture, write_picture, PicturePdf};
 
-use alif_core::{BBox, Project};
+use alif_core::{Picture, Project};
 use anyhow::{bail, Context, Result};
 use std::io::{BufWriter, Write};
 use std::path::Path;
@@ -39,8 +39,8 @@ impl Kind {
     }
 }
 
-/// Cuts a picture out of a page, given by its place in the book, as a JPEG.
-type Cut<'a> = &'a dyn Fn(usize, &BBox) -> Result<Vec<u8>>;
+/// Gives a picture of a page, told by the place of the page in the book, as a JPEG.
+type Cut<'a> = &'a dyn Fn(usize, &Picture) -> Result<Vec<u8>>;
 
 /// Saves a book. The name of the file says which kind it becomes. A failure leaves an older file as it was.
 pub fn save_book(book: &Project, path: &Path) -> Result<()> {
@@ -57,7 +57,10 @@ pub fn save_book(book: &Project, path: &Path) -> Result<()> {
     }
     let (title, pages) = (book.title()?, ids.iter().map(|&id| book.page(id)).collect::<Result<Vec<_>>>()?);
     let mut out = BufWriter::new(pictures::beside(path)?);
-    let cut = |page: usize, place: &BBox| pictures::cut(&book.image(ids[page])?, place);
+    let cut = |page: usize, picture: &Picture| match picture.better {
+        Some(better) => book.picture(better.id),
+        None => pictures::cut(&book.image(ids[page])?, &picture.place),
+    };
     match kind {
         Kind::Word => docx::write(&pages, &cut, &mut out)?,
         Kind::Epub => epub::write(&title, &pages, &cut, &mut out)?,
@@ -67,4 +70,28 @@ pub fn save_book(book: &Project, path: &Path) -> Result<()> {
     let file = out.into_inner().map_err(|e| e.into_error())?;
     file.persist(path).with_context(|| format!("cannot save {}", path.display()))?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use alif_core::{project::Reader, BBox, Line, NewPage, Role};
+
+    #[test]
+    fn a_better_picture_is_saved_instead_of_the_page_s_own() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut book = Project::create(&dir.path().join("a.alif"), "t").unwrap();
+        let page = book.add_page(b"not needed", 100, 100, Reader::Offline).unwrap();
+        let picture = Line { role: Role::Figure, ..Line::new(BBox::new(0., 0., 50., 50.), "") };
+        book.set_page_result(page, "test", &[picture]).unwrap();
+        let line = book.page(page).unwrap().lines[0].id;
+        let new = NewPage { image: b"better".into(), width: 200, height: 100, error: None, printed: vec![] };
+        book.set_picture(line, Some(&new)).unwrap();
+        for (name, inside) in [("a.docx", "word/media/picture1.jpg"), ("a.epub", "OEBPS/picture1.jpg")] {
+            let path = dir.path().join(name);
+            save_book(&book, &path).unwrap();
+            let mut zip = zip::ZipArchive::new(std::fs::File::open(path).unwrap()).unwrap();
+            assert_eq!(std::io::read_to_string(zip.by_name(inside).unwrap()).unwrap(), "better");
+        }
+    }
 }

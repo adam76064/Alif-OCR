@@ -2,7 +2,7 @@
 
 use crate::lens::Unavailable;
 use crate::pdf::{Detail, PdfFile};
-use crate::picture::{open_picture, page_count};
+use crate::picture::{on_white, open_picture, page_count};
 use crate::printed::settle;
 use alif_clean::Steps;
 use alif_core::project::{PrintedWord, Reader};
@@ -11,6 +11,7 @@ use alif_core::{NewPage, Page, Project};
 use alif_export::{write_picture, PicturePdf};
 use anyhow::{anyhow, bail, Context, Result};
 use image::codecs::jpeg::JpegEncoder;
+use image::imageops::FilterType;
 use image::{GrayImage, ImageBuffer, Luma, PixelWithColorType, Rgb, RgbImage};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -246,6 +247,30 @@ fn encode<P: PixelWithColorType<Subpixel = u8>>(image: &ImageBuffer<P, Vec<u8>>)
     let mut jpeg = Vec::new();
     JpegEncoder::new_with_quality(&mut jpeg, 90).encode_image(image)?;
     Ok(NewPage { image: jpeg, width: image.width(), height: image.height(), error: None, printed: Vec::new() })
+}
+
+/// The long side of a picture in a book. A sheet of A4 printed finely has no use for more.
+const FINEST: u32 = 2400;
+
+/// Makes a picture file ready to stand in the place of one on a page.
+pub fn better_picture(path: &Path) -> Result<NewPage> {
+    kept_picture(open_picture(path, 0)?)
+}
+
+/// The same for a copied picture, given as red, green, blue and opacity of every pixel.
+pub fn better_copied(width: u32, height: u32, pixels: Vec<u8>) -> Result<NewPage> {
+    let picture = image::RgbaImage::from_raw(width, height, pixels).filter(|p| !p.is_empty());
+    kept_picture(on_white(&picture.context("there is no copied picture")?))
+}
+
+fn kept_picture(picture: RgbImage) -> Result<NewPage> {
+    let (w, h) = picture.dimensions();
+    let long = w.max(h);
+    if long <= FINEST {
+        return encode(&picture);
+    }
+    let size = |side: u32| (side * FINEST / long).max(1);
+    encode(&image::imageops::resize(&picture, size(w), size(h), FilterType::Triangle))
 }
 
 /// Turns a page a quarter to the right and asks for it to be read again on this computer.

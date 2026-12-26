@@ -96,7 +96,8 @@ select { font: inherit; color: inherit; background: var(--paper); border: 1px so
 .line .hint { grid-area: 2 / 1; font: 0.8rem/1.4 system-ui, "Noto Sans Arabic", sans-serif; color: var(--soft); padding: 0 6px 4px; text-align: start; }
 .line textarea[hidden] { display: none; }
 .picture { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 6px; }
-.picture.out > div { opacity: 0.35; }
+.picture .buttons { flex-wrap: wrap; justify-content: center; gap: 6px; }
+.picture.out > [role="img"] { opacity: 0.35; }
 .picture button { font-size: 0.85rem; padding: 3px 10px; min-height: 30px; }
 .line .quran { grid-area: 3 / 1; }
 #again, #tashkeel { max-width: 7.2rem; padding-inline: 3px 0; font-size: 0.95rem; }

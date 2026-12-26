@@ -20,6 +20,7 @@ mod printed;
 mod reader;
 mod readers;
 mod runtime;
+mod search;
 mod tables;
 mod tashkeel;
 
@@ -29,8 +30,8 @@ pub use ai::{AiSettings, Price, Service, PRICES};
 pub use alif_clean::Steps;
 pub use alif_core::project::Reader;
 pub use book::{
-    add_files, add_planned, clean_files, count_pages, draw_pages, plan_files, read_offline, read_waiting, turn_page,
-    unopened, PagePicture, Plan, Progress, CORRECT_VERSES,
+    add_files, add_planned, better_copied, better_picture, clean_files, count_pages, draw_pages, plan_files,
+    read_offline, read_waiting, turn_page, unopened, PagePicture, Plan, Progress, CORRECT_VERSES,
 };
 pub use hadith_books::fetch_hadiths;
 pub use lens::Unavailable;
@@ -39,4 +40,5 @@ pub use pdf::{Detail, PdfFile};
 pub use picture::open_picture;
 pub use readers::Readers;
 pub use runtime::{find_folder, Runtime};
+pub use search::search_picture;
 pub use tashkeel::Vowels;

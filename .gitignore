@@ -3,3 +3,4 @@
 /runtime
 /samples
 node_modules
+/app/src-tauri/gen

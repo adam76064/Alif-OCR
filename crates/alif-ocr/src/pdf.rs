@@ -1,3 +1,4 @@
+use crate::fonts::{Missing, StandIn};
 use anyhow::{anyhow, Context, Result};
 use image::RgbImage;
 use pdfium_render::prelude::*;
@@ -29,7 +30,9 @@ fn pdfium(folder: &Path) -> Result<&'static Pdfium> {
     let path = Pdfium::pdfium_platform_library_name_at_path(folder);
     let bindings =
         Pdfium::bind_to_library(&path).map_err(|e| anyhow!("cannot load the PDF library {}: {e}", path.display()))?;
-    Ok(LIBRARY.get_or_init(|| Pdfium::new(bindings)))
+    let mut library = Pdfium::new(bindings);
+    library.set_custom_font_provider(Box::new(StandIn));
+    Ok(LIBRARY.get_or_init(|| library))
 }
 
 pub struct PdfFile {
@@ -61,10 +64,17 @@ impl PdfFile {
         let long = page.width().value.max(page.height().value).max(1.0);
         let scale = (detail.dpi / 72.0).min(detail.max_side / long);
         let config = PdfRenderConfig::new().scale_page_by_factor(scale);
+        // A page without readable text has nothing to replace.
+        let missing = Missing::hide(&page, &config, scale).ok();
         let bitmap = page.render_with_config(&config).map_err(|e| anyhow!("page {}: {e}", index + 1))?;
         let (w, h) = (bitmap.width() as u32, bitmap.height() as u32);
         let pixels = bitmap.as_rgba_bytes().chunks_exact(4).flat_map(|p| [p[0], p[1], p[2]]).collect();
-        RgbImage::from_raw(w, h, pixels).with_context(|| format!("page {}: unexpected image size", index + 1))
+        let image = RgbImage::from_raw(w, h, pixels);
+        let mut image = image.with_context(|| format!("page {}: unexpected image size", index + 1))?;
+        if let Some(missing) = missing {
+            missing.draw(&mut image);
+        }
+        Ok(image)
     }
 }
 

@@ -13,3 +13,5 @@ ONNX Runtime (https://github.com/microsoft/onnxruntime), MIT License
 PDFium (https://pdfium.googlesource.com/pdfium), Apache License 2.0 and BSD 3-Clause
 chrome-lens-py (https://github.com/bropines/chrome-lens-py), MIT License
   Showed how to ask Google Lens. crates/alif-ocr/src/lens.rs follows it.
+Amiri (https://github.com/aliftype/amiri), SIL Open Font License 1.1
+  Draws Arabic text in PDFs that came without their fonts. The licence is in crates/alif-ocr/fonts.

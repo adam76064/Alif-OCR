@@ -528,6 +528,19 @@ function mark(line, n) {
   box(line.id).dataset.kind = kind;
 }
 
+/**
+ * Whether the built-in reader could hardly read this page, as happens with handwriting. On printed sample pages it
+ * was sure of its letters by 0.95 or more on average, on handwritten ones by 0.85 or less.
+ */
+function hardToRead(info, lines) {
+  if (info.engine !== "waraqa-v1" || info.wanted) return false;
+  const read = lines.filter((l) => /\p{Script=Arabic}/u.test(l.ocr_text));
+  const letters = read.reduce((sum, l) => sum + l.ocr_text.length, 0);
+  // Once most of it was checked, there is nothing to offer.
+  const checked = read.filter((l) => l.reviewed).length * 2 > read.length;
+  return letters > 100 && !checked && read.reduce((sum, l) => sum + l.confidence * l.ocr_text.length, 0) < 0.9 * letters;
+}
+
 function showLines() {
   if (!current) return;
   const info = book.pages.find((p) => p.id === current.id);
@@ -550,6 +563,14 @@ function showLines() {
     const note = document.createElement("p");
     note.className = "note";
     note.textContent = w("wrongWay");
+    texts.append(note);
+  } else if (hardToRead(info, lines)) {
+    const note = document.createElement("p");
+    note.className = "note hard";
+    const send = document.createElement("button");
+    send.textContent = w("hardLens");
+    send.onclick = guard(() => readAgain("lens"));
+    note.append(w("hard"), send);
     texts.append(note);
   }
   const tables = new Map();

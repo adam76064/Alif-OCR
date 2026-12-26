@@ -119,6 +119,7 @@ dialog h3 { margin: 0 0 6px; font-size: 1rem; }
 .grid[dir="rtl"] .cell { border-width: 0 0 1px 1px; }
 .cell .line { margin: 0; }
 .note { color: var(--soft); }
+.hard button { display: block; margin-top: 8px; }
 
 #image-side { display: flex; flex-direction: column; border-inline-start: 1px solid var(--edge); }
 .tools { display: flex; align-items: center; gap: 6px; padding: 6px 10px; flex-wrap: wrap; }

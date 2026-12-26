@@ -114,6 +114,19 @@ mod tests {
     }
 
     #[test]
+    fn a_cut_out_line_or_paragraph_is_never_split() {
+        for (width, height, lines) in [(1200, 160, 1), (900, 420, 3)] {
+            let mut page = RgbImage::from_pixel(width, height, PAPER);
+            for line in 0..lines {
+                for x in [60, 180, 300, width / 2 + 60, width / 2 + 180, width / 2 + 300] {
+                    block(&mut page, x, 50 + line * 110, 90, 50, INK);
+                }
+            }
+            assert_eq!(clean(page, &Steps::for_reading()).len(), 1);
+        }
+    }
+
+    #[test]
     fn two_columns_on_an_upright_page_stay_together() {
         let mut page = RgbImage::from_pixel(1000, 1400, PAPER);
         text(&mut page, 60, 470);

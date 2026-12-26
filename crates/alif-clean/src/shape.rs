@@ -7,10 +7,16 @@ use image::RgbImage;
 
 /// Cuts two facing pages apart along the empty strip in the middle.
 pub fn split(page: RgbImage) -> Vec<RgbImage> {
-    if page.width() as f32 <= 1.1 * page.height() as f32 {
+    // Two facing pages are wider than tall, but not as wide as a cut-out line or heading.
+    let shape = page.width() as f32 / page.height() as f32;
+    if !(1.1..2.2).contains(&shape) {
         return vec![page];
     }
     let ink = Ink::small(&page).without_edges();
+    // A cut-out paragraph has far fewer lines than a page.
+    if Ink::letter_height(&ink.blobs()).is_none_or(|letter| (ink.height as f32) < 12.0 * letter) {
+        return vec![page];
+    }
     match gutter(&ink) {
         Some(x) => {
             let x = (x as f32 * ink.scale) as u32;

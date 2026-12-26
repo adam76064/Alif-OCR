@@ -9,8 +9,8 @@ use alif_core::{link_notes, paragraphs, BBox, NewPage, Page, Project};
 use alif_export::{save_book, Kind};
 use alif_ocr::{
     add_planned, book_font, choose_font, chosen_font, clean_files, count_pages, fetch_hadiths, find_folder,
-    make_picture, make_table, plan_files, read_offline, read_waiting, turn_page, unopened, AiSettings, Fonts, Reader,
-    Readers, Runtime, Service, Steps, Vowels, CORRECT_VERSES, PRICES,
+    has_screen_ai, make_picture, make_table, plan_files, read_offline, read_waiting, turn_page, unopened, AiSettings,
+    Fonts, Reader, Readers, Runtime, Service, Steps, Vowels, CORRECT_VERSES, PRICES,
 };
 use anyhow::{anyhow, bail, ensure, Context, Result};
 use serde::Serialize;
@@ -102,7 +102,7 @@ struct BookInfo {
     pages: Vec<PageInfo>,
     /// Pages of the chosen files that are not in the book yet.
     unopened: usize,
-    /// The services that pages not read yet are to be sent to.
+    /// The readers other than the built-in one that pages not read yet wait for.
     online: Vec<Reader>,
     trouble: Option<String>,
 }
@@ -157,7 +157,7 @@ fn new_book(
 #[tauri::command]
 fn open_book(app: AppHandle, path: PathBuf) -> Answer<()> {
     let project = Project::open(&path).map_err(text)?;
-    let ask = !waits_for(&project).map_err(text)?.is_empty();
+    let ask = waits_for(&project).map_err(text)?.iter().any(|r| *r != Reader::ScreenAi);
     app.state::<App>().set_cleaning(None);
     *app.state::<App>().lock() = Some(Book::new(project, path));
     if !ask {
@@ -166,14 +166,14 @@ fn open_book(app: AppHandle, path: PathBuf) -> Answer<()> {
     Ok(())
 }
 
-/// The services that pages still wait for.
+/// The readers other than the built-in one that pages still wait for.
 fn waits_for(project: &Project) -> Result<Vec<Reader>> {
     let pages = project.pages()?.into_iter().filter_map(|p| p.wanted);
     let wanted: Vec<Reader> = pages.chain(unopened(project)?.map(|p| p.reader)).collect();
-    Ok([Reader::Lens, Reader::Ai].into_iter().filter(|r| wanted.contains(r)).collect())
+    Ok([Reader::Lens, Reader::Ai, Reader::ScreenAi].into_iter().filter(|r| wanted.contains(r)).collect())
 }
 
-/// Goes on with the waiting pages, as planned or all on this computer.
+/// Goes on with the waiting pages, as planned or all with the built-in reader.
 #[tauri::command]
 fn resume(app: AppHandle, offline: bool) -> Answer<()> {
     if offline {
@@ -183,7 +183,13 @@ fn resume(app: AppHandle, offline: bool) -> Answer<()> {
     Ok(())
 }
 
-/// Reads one page again with a service, or on this computer. Its old text is replaced.
+/// Whether ScreenAI can be offered: only where the person has a copy of it.
+#[tauri::command]
+fn screen_ai() -> bool {
+    has_screen_ai()
+}
+
+/// Reads one page again with the chosen reader. Its old text is replaced.
 #[tauri::command]
 fn read_again(app: AppHandle, id: i64, reader: Reader) -> Answer<()> {
     app.state::<App>().with(|b| {
@@ -335,6 +341,23 @@ fn close_book(app: State<App>) {
         drop(book);
         let _ = std::fs::remove_file(path);
     }
+}
+
+/// Puts the window in the middle of the free part of the screen, and makes it smaller where it would not fit.
+fn fit(window: &tauri::WebviewWindow) -> tauri::Result<()> {
+    let Some(screen) = window.current_monitor()?.or(window.primary_monitor()?) else { return Ok(()) };
+    let (free, inner, outer) = (screen.work_area(), window.inner_size()?, window.outer_size()?);
+    let (frame_w, frame_h) = (outer.width.saturating_sub(inner.width), outer.height.saturating_sub(inner.height));
+    let width = inner.width.min(free.size.width.saturating_sub(frame_w));
+    let height = inner.height.min(free.size.height.saturating_sub(frame_h));
+    if (width, height) != (inner.width, inner.height) {
+        window.set_size(tauri::PhysicalSize::new(width, height))?;
+    }
+    let middle = |start: i32, all: u32, used: u32| start + (all.saturating_sub(used) / 2) as i32;
+    window.set_position(tauri::PhysicalPosition::new(
+        middle(free.position.x, free.size.width, width + frame_w),
+        middle(free.position.y, free.size.height, height + frame_h),
+    ))
 }
 
 /// Closes the window. It asks for this once the last typing is saved.
@@ -769,6 +792,11 @@ fn main() {
             .expect("a plain answer")
         })
         .setup(|app| {
+            if let Some(window) = app.get_webview_window("main") {
+                // Where it cannot be placed, it still has to be seen.
+                let _ = fit(&window);
+                window.show()?;
+            }
             // Files given on the command line, or dropped on the program's icon.
             let files: Vec<PathBuf> = std::env::args_os().skip(1).map(PathBuf::from).filter(|p| p.is_file()).collect();
             let app = app.handle().clone();
@@ -802,6 +830,7 @@ fn main() {
             open_book,
             resume,
             read_again,
+            screen_ai,
             ai,
             set_ai,
             forget_ai,

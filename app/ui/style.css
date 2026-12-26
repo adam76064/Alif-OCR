@@ -28,7 +28,9 @@ h1 { font-size: 1rem; margin: 0; overflow: hidden; text-overflow: ellipsis; whit
 #problem { color: var(--bad); }
 #problem-text { flex: 1; overflow-wrap: anywhere; }
 
-#start { flex: 1; overflow: auto; display: flex; flex-direction: column; justify-content: center; width: min(100% - 40px, 868px); margin: 0 auto; padding: 4px; }
+#start { flex: 1; overflow: auto; display: flex; flex-direction: column; width: min(100% - 40px, 868px); margin: 0 auto; padding: 4px; }
+/* Centred, but never cut off at the top of a small screen. */
+#start::before, #start::after { content: ""; margin: auto; }
 #start h2 { font-size: 2rem; line-height: 1.3; margin: 0 0 8px; }
 #start p { color: var(--soft); margin: 0 0 32px; }
 .choices { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 12px; }

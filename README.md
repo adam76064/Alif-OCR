@@ -39,6 +39,7 @@ You need [Rust](https://rustup.rs). The models and libraries are not stored here
 
 The window needs [Tauri's system libraries](https://tauri.app/start/prerequisites/):
 
+    cargo build --release -p alif-screen-ai   # only to read with ScreenAI
     cargo run --release -p alif-app --features custom-protocol
 
 ## Parts
@@ -48,9 +49,21 @@ The window needs [Tauri's system libraries](https://tauri.app/start/prerequisite
 | `crates/alif-core` | Pages, right-to-left text order, the project file |
 | `crates/alif-ocr` | Opens PDFs and pictures and reads them |
 | `crates/alif-clean` | Splits, straightens, trims and whitens page pictures |
+| `crates/alif-screen-ai` | A small program that runs ScreenAI from Chrome |
 | `crates/alif-export` | Writes Word, PDF, EPUB, text and JSON files |
 | `crates/alif-cli` | The `alif` command |
 | `app` | The window: `ui` is what you see, `src-tauri` connects it to the crates |
+
+## ScreenAI
+
+Google Chrome comes with a reader of its own, ScreenAI. Where the app finds a copy on your computer, it offers to read
+with it as well: for a book, or for one page with "Read again". On the sample pages it did better on a manuscript and a
+poor scan, and worse on tashkeel, so the built-in reader fills that in, finds the tables, and marks the words the two
+disagree on. Nothing is sent anywhere.
+
+ScreenAI belongs to Google and is not part of Alif-OCR. If the choice does not
+show, open `chrome://components` in Chrome and press "Check for update" under "Screen AI". It has no official
+way for other programs to use it, so an update of Chrome can stop this. The app then goes on with its own reader.
 
 ## Tashkeel
 

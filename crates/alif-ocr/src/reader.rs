@@ -174,6 +174,9 @@ fn decode(scores: &[f32], classes: usize, alphabet: &[String], speller: Option<&
     let mut line = logical_with_places(&visual[start..end]);
     line.truncate(line.iter().rposition(|p| !p.0.is_whitespace()).map_or(0, |k| k + 1));
     line.drain(..line.iter().take_while(|p| p.0.is_whitespace()).count());
+    if let Some(speller) = speller {
+        join_halves(&mut line, speller);
+    }
     let of = |p: &(char, usize)| sure[from[start + p.1]];
     let mut reading = Reading {
         text: line.iter().map(|p| p.0).collect(),
@@ -213,6 +216,33 @@ fn decode(scores: &[f32], classes: usize, alphabet: &[String], speller: Option<&
     }
     reading.unknown = more;
     reading
+}
+
+/// A wide gap after a letter that does not join the next one can look like a space: المر حة. The halves are put
+/// together when one of them is no word and both together are one.
+fn join_halves(line: &mut Vec<(char, usize)>, speller: &Speller) {
+    let spaces: Vec<usize> = (1..line.len()).filter(|&i| line[i].0 == ' ').collect();
+    for i in spaces.into_iter().rev() {
+        let half = |part: &mut dyn Iterator<Item = &(char, usize)>| -> String {
+            part.map(|p| p.0).take_while(|c| !c.is_whitespace()).collect()
+        };
+        let before: String = half(&mut line[..i].iter().rev()).chars().rev().collect();
+        let after = half(&mut line[i + 1..].iter());
+        let ends = before.chars().rev().find(|c| !is_mark(*c)).is_some_and(|c| "اأإآدذرزو".contains(c));
+        let letters = |w: &str| w.chars().filter(|c| is_letter(*c)).count();
+        if !ends || letters(&before) < 2 || letters(&after) < 2 {
+            continue;
+        }
+        let whole = format!("{before}{after}");
+        // Nothing but the marks around the word may be left over, and none in its middle.
+        let (Some(a), Some(b), Some(word)) = (arabic_word(&before), arabic_word(&after), arabic_word(&whole)) else {
+            continue;
+        };
+        if before.ends_with(a) && after.starts_with(b) && !(speller.knows(a) && speller.knows(b)) && speller.knows(word)
+        {
+            line.remove(i);
+        }
+    }
 }
 
 /// An Arabic zero looks like a dot. In a line that is only a number, a few dots after a digit are zeros. They
@@ -260,6 +290,21 @@ mod tests {
             Reading { text: text.into(), confidence: 1.0, sure, unknown: vec![], guesses: vec![] }.doubts(),
             [2, 3]
         );
+    }
+
+    #[test]
+    fn halves_of_a_word_are_put_together() {
+        let words = ["المر", "المرحة", "در", "درس", "سا", "كتاب"];
+        let speller = Speller::new("SET UTF-8\n", &format!("{}\n{}\n", words.len(), words.join("\n"))).unwrap();
+        let join = |text: &str| {
+            let mut line: Vec<(char, usize)> = text.chars().enumerate().map(|(i, c)| (c, i)).collect();
+            join_halves(&mut line, &speller);
+            line.into_iter().map(|p| p.0).collect::<String>()
+        };
+        assert_eq!(join("(المر حة)."), "(المرحة).");
+        for same in ["در سا كتاب", "در س", "المر، حة", "كتاب حة", "المر"] {
+            assert_eq!(join(same), same);
+        }
     }
 
     #[test]

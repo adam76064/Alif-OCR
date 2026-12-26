@@ -88,6 +88,13 @@ async function start(files, saveTo) {
   await openAndShow("new_book", { files, saveTo, fix: $("fix").checked, reader, verses: $("fix-verses").checked });
 }
 
+// ScreenAI is only offered where the person has a copy of it.
+let hasScreenAi = false;
+const askForScreenAi = invoke("screen_ai").then((has) => {
+  hasScreenAi = has;
+  for (const el of document.querySelectorAll("[data-screen-ai]")) el.hidden = !has;
+});
+
 /** Shows a dialog and waits for the person. */
 async function ask(panel) {
   panel.returnValue = "";
@@ -426,6 +433,7 @@ function showPages() {
   $("paused-text").textContent = w({ lens: "pausedLens", ai: "pausedAi" }[book.online[0]] ?? "paused", waiting);
   $("go-on").textContent = w({ lens: "goLens", ai: "goAi" }[book.online[0]] ?? "goOn");
   $("go-offline").hidden = !book.online.length;
+  $("go-offline").textContent = w(book.online.includes("screen_ai") ? "goBuiltIn" : "goOffline");
   $("again").disabled = !current || lastWork?.step === "opening" || Boolean(book.pages.find((p) => p.id === current.id)?.wanted);
   $("turn").disabled = $("mark-picture").disabled = $("tashkeel").disabled = $("again").disabled;
   $("previous").disabled = at <= 0;
@@ -576,10 +584,15 @@ function showLines() {
   } else if (hardToRead(info, lines)) {
     const note = document.createElement("p");
     note.className = "note hard";
-    const send = document.createElement("button");
-    send.textContent = w("hardLens");
-    send.onclick = guard(() => readAgain("lens"));
-    note.append(w("hard"), send);
+    const offer = (words, reader) => {
+      const button = document.createElement("button");
+      button.textContent = w(words);
+      button.onclick = guard(() => readAgain(reader));
+      return button;
+    };
+    note.append(w("hard"));
+    if (hasScreenAi) note.append(offer("hardScreenAi", "screen_ai"));
+    note.append(offer("hardLens", "lens"));
     texts.append(note);
   }
   const tables = new Map();
@@ -1375,7 +1388,7 @@ showLanguage();
 // The books may have been deleted since.
 if (localStorage.getItem("hadiths")) invoke("has_hadiths").then((has) => ($("find-hadiths").checked = has));
 // The window can be reloaded while a book is open.
-invoke("book").then(async () => {
+askForScreenAi.then(() => invoke("book")).then(async () => {
   await showBook(true);
   await showTrouble();
 }, () => {});

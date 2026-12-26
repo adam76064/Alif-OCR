@@ -1,5 +1,5 @@
-//! Puts what a service (Google Lens or an AI) and the built-in reader found together. The service gives the text; where the built-in reader
-//! saw something else, the word is marked for checking.
+//! Puts what a service (Google Lens or an AI) and the built-in reader found together. ScreenAI counts
+//! as a service here. The service gives the text; where the built-in reader saw something else, the word is marked for checking.
 
 use crate::lens::OnlineLine;
 use crate::page::Found;

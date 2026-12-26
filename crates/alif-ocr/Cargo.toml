@@ -11,6 +11,7 @@ ureq = { version = "3", default-features = false, features = ["rustls", "platfor
 alif-clean = { path = "../alif-clean" }
 alif-core = { path = "../alif-core" }
 alif-export = { path = "../alif-export" }
+alif-screen-ai = { path = "../alif-screen-ai" }
 anyhow.workspace = true
 image.workspace = true
 ort.workspace = true

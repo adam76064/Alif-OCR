@@ -26,7 +26,7 @@ jobs:
       - if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev librsvg2-dev
       - uses: Swatinem/rust-cache@v2
-      - run: cargo build --release -p alif-app --features custom-protocol
+      - run: cargo build --release -p alif-app -p alif-screen-ai --features alif-app/custom-protocol
       - uses: actions/cache@v4
         with:
           path: |
@@ -38,7 +38,7 @@ jobs:
         if: runner.os != 'macOS'
         run: |
           mkdir -p "out/Alif-OCR"
-          cp -r models runtime NOTICE "target/release/${{ matrix.exe }}" "out/Alif-OCR/"
+          cp -r models runtime NOTICE "target/release/${{ matrix.exe }}" target/release/alif-screen-ai${{ runner.os == 'Windows' && '.exe' || '' }} "out/Alif-OCR/"
       # Packed by hand, because a plain upload forgets that the file is a program.
       - if: runner.os == 'Linux'
         run: tar -C out -czf Alif-OCR.tar.gz Alif-OCR && rm -r out/Alif-OCR && mv Alif-OCR.tar.gz out/
@@ -48,10 +48,11 @@ jobs:
         run: |
           app=Alif-OCR.app/Contents
           mkdir -p $app/MacOS $app/Resources
-          cp target/release/Alif-OCR $app/MacOS/
+          cp target/release/{Alif-OCR,alif-screen-ai} $app/MacOS/
           cp -r models runtime NOTICE app/src-tauri/icons/icon.icns $app/Resources/
           cp app/src-tauri/Info.plist $app/
           codesign --force --sign - $app/Resources/runtime/*.dylib
+          codesign --force --sign - $app/MacOS/alif-screen-ai
           codesign --force --sign - Alif-OCR.app
           codesign --verify --strict Alif-OCR.app
           Alif-OCR.app/Contents/MacOS/Alif-OCR tests/line.png & pid=$!

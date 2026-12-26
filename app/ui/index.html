@@ -48,6 +48,7 @@
   <fieldset id="reader">
     <legend data-t="reader"></legend>
     <label class="check"><input type="radio" name="reader" value="offline" checked><span data-t="readerOffline"></span></label>
+    <label class="check" data-screen-ai hidden><input type="radio" name="reader" value="screen_ai"><span data-t="readerScreenAi"></span></label>
     <label class="check"><input type="radio" name="reader" value="lens"><span data-t="readerLens"></span></label>
     <label class="check"><input type="radio" name="reader" value="ai"><span data-t="readerAi"></span></label>
   </fieldset>
@@ -63,6 +64,7 @@
       <select id="again" data-label="again">
         <option value="" data-t="again" selected hidden></option>
         <option value="offline" data-t="againOffline"></option>
+        <option value="screen_ai" data-t="againScreenAi" data-screen-ai hidden></option>
         <option value="lens" data-t="againLens"></option>
         <option value="ai" data-t="againAi"></option>
       </select>

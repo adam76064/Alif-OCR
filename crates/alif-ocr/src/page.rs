@@ -82,7 +82,8 @@ impl WaraqaEngine {
         let found = boxes
             .into_iter()
             .zip(readings)
-            .filter(|(_, r)| !r.text.is_empty())
+            // A mark alone is a speck, or the end of a line that was read without it.
+            .filter(|(_, r)| !r.text.is_empty() && !matches!(&r.text[..], "." | "," | "،" | "'" | "-" | "ـ"))
             .map(|(bbox, r)| Found {
                 bbox,
                 confidence: r.confidence,

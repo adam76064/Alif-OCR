@@ -36,6 +36,10 @@ enum Command {
         /// Read the pages exactly as they are: no splitting, straightening or trimming first.
         #[arg(long)]
         as_is: bool,
+        /// Read with ScreenAI from your own copy of Chrome, together with the built-in reader. Nothing leaves your
+        /// computer.
+        #[arg(long, conflicts_with_all = ["google_lens", "ai"])]
+        screen_ai: bool,
         /// Read with Google Lens. EVERY PAGE PICTURE IS SENT TO GOOGLE. Without this, nothing
         /// leaves your computer. It is not an official Google service and can stop working.
         #[arg(long)]
@@ -124,6 +128,7 @@ fn main() -> Result<()> {
             project,
             threads,
             as_is,
+            screen_ai,
             google_lens,
             ai,
             ai_model,
@@ -134,6 +139,7 @@ fn main() -> Result<()> {
         } => {
             let ai = ai.map(|service| ai_settings(service, ai_model, ai_address)).transpose()?;
             let reader = match (&ai, google_lens) {
+                _ if screen_ai => Reader::ScreenAi,
                 (Some(_), _) => Reader::Ai,
                 (None, true) => Reader::Lens,
                 (None, false) => Reader::Offline,

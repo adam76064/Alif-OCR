@@ -95,6 +95,7 @@ dependencies = [
  "alif-clean",
  "alif-core",
  "alif-export",
+ "alif-screen-ai",
  "anyhow",
  "base64 0.23.1",
  "fontdb",
@@ -107,6 +108,16 @@ dependencies = [
  "serde_json",
  "tempfile",
  "ureq",
+]
+
+[[package]]
+name = "alif-screen-ai"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "libloading",
+ "prost",
+ "tempfile",
 ]
 
 [[package]]

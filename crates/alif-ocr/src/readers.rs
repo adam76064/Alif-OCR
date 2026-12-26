@@ -3,6 +3,7 @@ use crate::combine::combine;
 use crate::lens::Lens;
 use crate::page::WaraqaEngine;
 use crate::place::place;
+use crate::screen_ai::{join_pieces, Screen};
 use crate::Runtime;
 use alif_core::project::Reader;
 use alif_core::Page;
@@ -16,11 +17,12 @@ pub struct Readers {
     offline: WaraqaEngine,
     lens: Option<Lens>,
     ai: Option<Ai>,
+    screen: Screen,
 }
 
 impl Readers {
     pub fn load(runtime: &Runtime, models: &Path) -> Result<Self> {
-        Ok(Self { offline: WaraqaEngine::load(runtime, models)?, lens: None, ai: None })
+        Ok(Self { offline: WaraqaEngine::load(runtime, models)?, lens: None, ai: None, screen: Screen::default() })
     }
 
     /// Says which AI service reads the pages that ask for one.
@@ -35,6 +37,15 @@ impl Readers {
             Reader::Offline => {
                 let (found, grids) = self.offline.find_lines(image)?;
                 Ok(("waraqa-v1".into(), self.offline.build_page(image, found, grids)?))
+            }
+            Reader::ScreenAi => {
+                let pieces = self.screen.read(image)?;
+                let (offline, grids) = self.offline.find_lines(image)?;
+                let lines = join_pieces(pieces, &offline);
+                Ok((
+                    "screen-ai".into(),
+                    self.offline.build_page(image, combine(lines, offline, &grids, &self.offline.speller), grids)?,
+                ))
             }
             Reader::Lens => {
                 // Google goes first: when it cannot be reached, no time is lost.

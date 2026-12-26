@@ -57,6 +57,7 @@ impl EnglishReader {
             }
             previous = best;
         }
+        digits_to_letters(&mut text);
         let confidence = sure.iter().sum::<f32>() / sure.len().max(1) as f32;
         let start = text.iter().take_while(|c| c.is_whitespace()).count();
         let end = text.len() - text[start..].iter().rev().take_while(|c| c.is_whitespace()).count();
@@ -66,6 +67,19 @@ impl EnglishReader {
             sure: sure[start..end].to_vec(),
             ..Reading::default()
         })
+    }
+}
+
+/// A 1 or 0 between small letters is an l or o.
+fn digits_to_letters(text: &mut [char]) {
+    for i in 1..text.len().saturating_sub(1) {
+        if text[i - 1].is_ascii_lowercase() && text[i + 1].is_ascii_lowercase() {
+            text[i] = match text[i] {
+                '1' => 'l',
+                '0' => 'o',
+                c => c,
+            };
+        }
     }
 }
 
@@ -81,6 +95,13 @@ pub fn looks_english(text: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_digit_inside_a_word_is_a_letter() {
+        let mut text: Vec<char> = "midd1e f0r B12 a 1 c 19th".chars().collect();
+        digits_to_letters(&mut text);
+        assert_eq!(text.into_iter().collect::<String>(), "middle for B12 a 1 c 19th");
+    }
 
     #[test]
     fn tells_english_lines_apart() {

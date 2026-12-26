@@ -12,8 +12,9 @@ use std::path::Path;
 
 /// 2 added `line.doubts`, 3 added `page.wanted`, 4 added `line.align`, `line.bold` and undo for them,
 /// 5 added `line.cell`, `edit.old_page` and lines out of use, whose position is -1,
-/// 6 added `page.printed`, 7 added `line.guesses`, 8 added `line.vowelled`, 9 added `line.better` and `picture`.
-const FORMAT: i64 = 9;
+/// 6 added `page.printed`, 7 added `line.guesses`, 8 added `line.vowelled`, 9 added `line.better` and `picture`,
+/// 10 lets a page wait for ScreenAI.
+const FORMAT: i64 = 10;
 
 const SCHEMA: &str = "
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -90,6 +91,8 @@ pub struct PageInfo {
 pub enum Reader {
     /// The built-in models, on this computer.
     Offline,
+    /// ScreenAI from the person's own copy of Chrome, on this computer.
+    ScreenAi,
     /// Google Lens. The page picture is sent to Google.
     Lens,
     /// An AI service, with the person's own key. The page picture is sent to it.
@@ -130,6 +133,7 @@ impl Reader {
     fn as_str(self) -> &'static str {
         match self {
             Reader::Offline => "offline",
+            Reader::ScreenAi => "screen_ai",
             Reader::Lens => "lens",
             Reader::Ai => "ai",
         }
@@ -138,6 +142,7 @@ impl Reader {
     /// A reader this version does not know falls back to the one that sends nothing anywhere.
     fn parse(s: &str) -> Reader {
         match s {
+            "screen_ai" => Reader::ScreenAi,
             "lens" => Reader::Lens,
             "ai" => Reader::Ai,
             _ => Reader::Offline,

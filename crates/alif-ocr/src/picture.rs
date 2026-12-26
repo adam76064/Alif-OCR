@@ -1,6 +1,6 @@
 //! Opens pictures of pages: photos taken with a turned phone, and TIFF files with many pages.
 
-use anyhow::{Context, Result};
+use anyhow::{bail, Context, Result};
 use image::{DynamicImage, ImageDecoder, ImageReader, RgbImage};
 use std::io::Cursor;
 use std::path::Path;
@@ -26,14 +26,18 @@ pub fn open_picture(path: &Path, page: usize) -> Result<RgbImage> {
         let place = if bytes[0] == b'I' { place.to_le_bytes() } else { place.to_be_bytes() };
         bytes[4..8].copy_from_slice(&place);
     }
-    let decode = || -> image::ImageResult<DynamicImage> {
+    let decode = || -> image::ImageResult<(DynamicImage, bool)> {
         let mut decoder = ImageReader::new(Cursor::new(&bytes)).with_guessed_format()?.into_decoder()?;
         let turn = decoder.orientation()?;
         let mut image = DynamicImage::from_decoder(decoder)?;
+        let cut_short = is_cut_short(&bytes, &image);
         image.apply_orientation(turn);
-        Ok(image)
+        Ok((image, cut_short))
     };
-    let image = decode().with_context(|| format!("this picture is damaged: {}", path.display()))?;
+    let (image, cut_short) = decode().with_context(|| format!("this picture is damaged: {}", path.display()))?;
+    if cut_short {
+        bail!("this picture is incomplete: {}", path.display());
+    }
     if !image.color().has_alpha() {
         return Ok(image.into_rgb8());
     }
@@ -42,6 +46,19 @@ pub fn open_picture(path: &Path, page: usize) -> Result<RgbImage> {
         let [r, g, b, a] = pixels.get_pixel(x, y).0;
         image::Rgb([r, g, b].map(|v| ((v as u32 * a as u32 + 255 * (255 - a as u32)) / 255) as u8))
     }))
+}
+
+/// Whether a JPEG stops before its end, as after a broken download. The part that did not arrive is one
+/// flat colour. Some programs only forget the end mark, so both must be true.
+fn is_cut_short(bytes: &[u8], image: &DynamicImage) -> bool {
+    let last = |mark: [u8; 2]| bytes.windows(2).rposition(|w| w == mark);
+    if !bytes.starts_with(&[0xFF, 0xD8]) || last([0xFF, 0xD9]) > last([0xFF, 0xDA]) {
+        return false;
+    }
+    let grey = image.to_luma8();
+    let rows = (grey.height() / 50).max(1);
+    let end = &grey.as_raw()[((grey.height() - rows) * grey.width()) as usize..];
+    end.iter().all(|v| v.abs_diff(end[0]) <= 1) && end[0] < 250
 }
 
 /// Where each page of a TIFF file is described. Empty for other files.
@@ -91,6 +108,19 @@ mod tests {
         assert_eq!(open_picture(&path, 0).unwrap().dimensions(), (20, 40));
         std::fs::write(&path, jpeg).unwrap();
         assert_eq!(open_picture(&path, 0).unwrap().dimensions(), (40, 20));
+    }
+
+    #[test]
+    fn a_half_downloaded_photo_is_refused() {
+        let photo = GrayImage::from_fn(400, 400, |x, y| Luma([(x * 7 + y * 13) as u8]));
+        let jpeg = encoded(&photo, image::ImageFormat::Jpeg);
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.jpg");
+        std::fs::write(&path, &jpeg[..jpeg.len() / 2]).unwrap();
+        assert!(open_picture(&path, 0).unwrap_err().to_string().starts_with("this picture is incomplete"));
+        // Without its end mark, but with every row there.
+        std::fs::write(&path, &jpeg[..jpeg.len() - 2]).unwrap();
+        assert!(open_picture(&path, 0).is_ok());
     }
 
     #[test]

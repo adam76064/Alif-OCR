@@ -333,6 +333,16 @@ const box = (id) => $("boxes").querySelector(`[data-id="${id}"]`);
 
 const needsCheck = (line) => !line.reviewed && (line.doubts.length > 0 || line.confidence < SURE);
 
+/** Whether a page looks upside down or on its side. Upright print is read with a certainty of 0.94 and more,
+    a manuscript with 0.86, and turned pages with less than 0.75 or as tall lines of a letter or two. */
+function looksTurned({ lines }) {
+  if (lines.length < 3 || lines.some((l) => l.reviewed)) return false;
+  const tall = lines.filter(({ bbox: b }) => b.y1 - b.y0 > 1.5 * (b.x1 - b.x0)).length;
+  const letters = lines.reduce((n, l) => n + l.ocr_text.length, 0);
+  const sure = lines.reduce((n, l) => n + l.confidence * l.ocr_text.length, 0);
+  return tall * 2 > lines.length || sure < 0.78 * letters;
+}
+
 /** Where the unsure words are in `text`. Words already changed while typing are skipped. */
 function doubtPlaces(line, text) {
   if (line.reviewed) return [];
@@ -393,7 +403,12 @@ function showLines() {
   if (!lines.length) {
     const note = document.createElement("p");
     note.className = "note";
-    note.textContent = info.error ? `${w("failed")}: ${info.error}` : info.wanted ? w("notYet") : w("noText");
+    note.textContent = info.error ? `${w("failed")}: ${inWords(info.error)}` : info.wanted ? w("notYet") : w("noText");
+    texts.append(note);
+  } else if (looksTurned(current.page)) {
+    const note = document.createElement("p");
+    note.className = "note";
+    note.textContent = w("wrongWay");
     texts.append(note);
   }
   for (const line of lines) {

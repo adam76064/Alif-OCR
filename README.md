@@ -15,6 +15,10 @@ You need [Rust](https://rustup.rs). The models and libraries are not stored here
     cargo test
     cargo run --release -p alif-cli -- read book.pdf -o book.docx
 
+The window needs [Tauri's system libraries](https://tauri.app/start/prerequisites/):
+
+    cargo run --release -p alif-app --features custom-protocol
+
 ## Parts
 
 | Folder | What it does |
@@ -23,5 +27,6 @@ You need [Rust](https://rustup.rs). The models and libraries are not stored here
 | `crates/alif-ocr` | Opens PDFs and pictures and reads them |
 | `crates/alif-export` | Writes Word files |
 | `crates/alif-cli` | The `alif` command |
+| `app` | The window: `ui` is what you see, `src-tauri` connects it to the crates |
 
 `NOTICE` lists the projects Alif-OCR is built on.

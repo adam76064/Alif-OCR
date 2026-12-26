@@ -24,7 +24,7 @@ trap 'rm -rf "$tmp"' EXIT
 if [ ! -s "runtime/$lib" ]; then
   base=https://github.com/microsoft/onnxruntime/releases/download/v$ORT/onnxruntime-$ort-$ORT
   if [ "$lib" = onnxruntime.dll ]; then
-    get "$base.zip" "$tmp/ort.zip"; unzip -q "$tmp/ort.zip" -d "$tmp"
+    get "$base.zip" "$tmp/ort.zip"; (cd "$tmp" && /c/Windows/System32/tar.exe -xf ort.zip)
   else
     get "$base.tgz" "$tmp/ort.tgz"; tar -xzf "$tmp/ort.tgz" -C "$tmp"
   fi

@@ -1,0 +1,24 @@
+[package]
+name = "alif-app"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "Alif-OCR"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build = "2"
+
+[dependencies]
+alif-core = { path = "../../crates/alif-core" }
+alif-export = { path = "../../crates/alif-export" }
+alif-ocr = { path = "../../crates/alif-ocr" }
+anyhow.workspace = true
+serde.workspace = true
+tauri = "2"
+tauri-plugin-dialog = "2"
+
+[features]
+custom-protocol = ["tauri/custom-protocol"]

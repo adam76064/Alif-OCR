@@ -1,0 +1,71 @@
+:root {
+  color-scheme: light dark;
+  --paper: light-dark(#ffffff, #1d2324);
+  --back: light-dark(#eef2f2, #131718);
+  --ink: light-dark(#182022, #e6ecec);
+  --soft: light-dark(#566466, #9fb0b2);
+  --edge: light-dark(#cdd7d8, #364143);
+  --main: light-dark(#12545c, #7fd0d8);
+  --on-main: light-dark(#ffffff, #0d2326);
+  --check: light-dark(#9a5b00, #f0b45a);
+  --bad: light-dark(#a32020, #ff9a92);
+  font: 16px/1.5 system-ui, "Segoe UI", "Noto Naskh Arabic", "Noto Sans Arabic", sans-serif;
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; height: 100vh; display: flex; flex-direction: column; background: var(--back); color: var(--ink); }
+button { font: inherit; color: inherit; background: var(--paper); border: 1px solid var(--edge); border-radius: 6px; padding: 5px 14px; cursor: pointer; }
+button:hover:enabled { border-color: var(--main); }
+button:disabled { opacity: 0.5; cursor: default; }
+button.main { background: var(--main); color: var(--on-main); border-color: var(--main); }
+:focus-visible { outline: 3px solid var(--main); outline-offset: 1px; }
+.gap { flex: 1; }
+
+header { display: flex; align-items: center; gap: 8px; padding: 8px 12px; background: var(--paper); border-bottom: 1px solid var(--edge); }
+h1 { font-size: 1rem; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+#status, #problem { display: flex; align-items: center; gap: 12px; padding: 6px 12px; border-bottom: 1px solid var(--edge); }
+#progress { flex: 1; max-width: 320px; accent-color: var(--main); }
+#problem { color: var(--bad); }
+#problem-text { flex: 1; overflow-wrap: anywhere; }
+
+#start { flex: 1; overflow: auto; display: flex; flex-direction: column; justify-content: center; width: min(100% - 48px, 860px); margin: 0 auto; }
+#start h2 { font-size: 2rem; line-height: 1.3; margin: 0 0 8px; }
+#start p { color: var(--soft); margin: 0 0 32px; }
+.choices { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
+.choice { text-align: start; padding: 18px; display: flex; flex-direction: column; gap: 6px; }
+.choice span { color: var(--soft); }
+
+#review { flex: 1; min-height: 0; display: grid; grid-template-columns: 150px minmax(0, 1fr) minmax(0, 1fr); }
+#review > * { min-height: 0; }
+nav { overflow: auto; border-inline-end: 1px solid var(--edge); }
+#pages { list-style: none; margin: 0; padding: 6px; }
+#pages button { width: 100%; text-align: start; border-color: transparent; background: none; display: flex; flex-direction: column; padding: 4px 10px; }
+#pages small { color: var(--soft); }
+#pages small:empty { display: none; }
+#pages [data-state="failed"] small { color: var(--bad); }
+#pages [aria-current] { background: var(--main); color: var(--on-main); }
+#pages [aria-current] small { color: inherit; }
+
+#text-side { overflow: auto; background: var(--paper); padding: 16px; }
+.line { border-inline-start: 4px solid transparent; padding-inline-start: 6px; }
+.line.first { margin-top: 12px; }
+.line[data-kind="check"] { border-color: var(--check); }
+.line[data-kind="reviewed"] { border-color: var(--main); }
+.line textarea { display: block; width: 100%; resize: none; overflow: hidden; border: 1px solid transparent; border-radius: 4px; background: none; color: inherit; padding: 2px 6px; font: 1.2rem/1.7 "Traditional Arabic", "Amiri", "Noto Naskh Arabic", "Times New Roman", serif; }
+.line textarea:hover { border-color: var(--edge); }
+.line textarea:focus { background: var(--back); }
+.heading textarea { font-weight: bold; }
+.footnote textarea, .header textarea, .page_number textarea { font-size: 1.05rem; }
+.header textarea, .page_number textarea { color: var(--soft); }
+.note { color: var(--soft); }
+
+#image-side { display: flex; flex-direction: column; border-inline-start: 1px solid var(--edge); }
+.tools { display: flex; align-items: center; gap: 6px; padding: 6px 10px; flex-wrap: wrap; }
+#scroll { flex: 1; overflow: auto; padding: 10px; }
+#sheet { position: relative; margin: 0 auto; }
+#image { display: block; width: 100%; background: #fff; }
+#boxes { position: absolute; inset: 0; direction: ltr; }
+#boxes div { position: absolute; cursor: pointer; border-radius: 2px; }
+#boxes div:hover { background: rgb(18 84 92 / 0.14); }
+#boxes [data-kind="check"] { box-shadow: 0 2px 0 #c77700; }
+#boxes .now { background: rgb(255 190 60 / 0.3); outline: 2px solid #c77700; }

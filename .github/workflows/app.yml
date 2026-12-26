@@ -1,0 +1,63 @@
+name: Build the app
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+concurrency:
+  group: app-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-latest, name: Alif-OCR-Windows, exe: Alif-OCR.exe }
+          - { os: ubuntu-22.04, name: Alif-OCR-Linux, exe: Alif-OCR }
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev librsvg2-dev
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --release -p alif-app --features custom-protocol
+      - uses: actions/cache@v4
+        with:
+          path: |
+            models
+            runtime
+          key: files-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/get-files.sh') }}
+      - run: tools/get-files.sh
+      - name: Put the folder together
+        run: |
+          mkdir -p "out/Alif-OCR"
+          cp -r models runtime NOTICE "target/release/${{ matrix.exe }}" "out/Alif-OCR/"
+      # ONNX Runtime needs Microsoft's C++ files, which some computers do not have.
+      - if: runner.os == 'Windows'
+        run: cp /c/Windows/System32/{msvcp140,msvcp140_1,vcruntime140,vcruntime140_1}.dll out/Alif-OCR/
+      # Starts the app with a picture and checks that it reads it by itself.
+      - if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $app = Start-Process "out/Alif-OCR/Alif-OCR.exe" -ArgumentList "tests/line.png" -PassThru
+          Start-Sleep 40
+          if ($app.HasExited) { throw "the app closed by itself: $($app.ExitCode)" }
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $size = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds.Size
+          $shot = New-Object System.Drawing.Bitmap $size.Width, $size.Height
+          [System.Drawing.Graphics]::FromImage($shot).CopyFromScreen(0, 0, 0, 0, $size)
+          $shot.Save("$PWD/screen.png")
+          Stop-Process $app
+          $book = Join-Path ([Environment]::GetFolderPath("MyDocuments")) "Alif-OCR/line.alif"
+          $found = python -c "import sqlite3,sys; print(sqlite3.connect(sys.argv[1]).execute('select count(*) from line where length(text) > 15').fetchone()[0])" $book
+          if ($found -ne "1") { throw "the page was not read" }
+      - if: always() && runner.os == 'Windows'
+        uses: actions/upload-artifact@v4
+        with: { name: windows-screen, path: screen.png, if-no-files-found: ignore }
+      - uses: actions/upload-artifact@v4
+        with: { name: "${{ matrix.name }}", path: out, compression-level: 1 }

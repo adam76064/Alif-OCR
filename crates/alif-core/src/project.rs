@@ -176,6 +176,11 @@ impl Project {
         Ok(Page { index, width, height, lines })
     }
 
+    /// The page a line belongs to.
+    pub fn page_of(&self, line_id: i64) -> Result<i64> {
+        Ok(self.db.query_row("SELECT page_id FROM line WHERE id = ?1", [line_id], |r| r.get(0))?)
+    }
+
     /// Changes a line's text and marks it reviewed. The engine's text stays as it was.
     pub fn edit_line(&mut self, line_id: i64, text: &str) -> Result<()> {
         let tx = self.db.transaction()?;

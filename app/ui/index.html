@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Alif-OCR</title>
+<link rel="stylesheet" href="style.css">
+<script src="words.js" defer></script>
+<script src="main.js" defer></script>
+</head>
+<body>
+<header>
+  <button id="open" data-t="openFiles"></button>
+  <button id="open-book" data-t="openBook"></button>
+  <span class="gap"></span>
+  <h1 id="title"></h1>
+  <span class="gap"></span>
+  <button id="undo" data-t="undo" disabled></button>
+  <button id="save" class="main" data-t="save" disabled></button>
+  <button id="language" data-t="otherLanguage"></button>
+</header>
+
+<div id="status" hidden>
+  <span id="status-text" role="status"></span>
+  <progress id="progress" hidden></progress>
+</div>
+<div id="problem" role="alert" hidden><span id="problem-text"></span> <button id="problem-close" data-t="close"></button></div>
+
+<main id="start">
+  <h2 data-t="welcome"></h2>
+  <p data-t="welcomeMore"></p>
+  <div class="choices">
+    <button id="start-review" class="choice"><strong data-t="startReview"></strong><span data-t="startReviewMore"></span></button>
+    <button id="start-auto" class="choice"><strong data-t="startAuto"></strong><span data-t="startAutoMore"></span></button>
+    <button id="start-book" class="choice"><strong data-t="openBook"></strong><span data-t="openBookMore"></span></button>
+  </div>
+</main>
+
+<main id="review" hidden>
+  <nav data-label="pages"><ol id="pages"></ol></nav>
+  <section id="text-side" data-label="text">
+    <div id="lines"></div>
+  </section>
+  <section id="image-side" data-label="image">
+    <div class="tools">
+      <button id="previous" data-t="previous"></button>
+      <span id="place"></span>
+      <button id="next" data-t="next"></button>
+      <span class="gap"></span>
+      <button id="smaller" data-label="smaller">−</button>
+      <button id="larger" data-label="larger">+</button>
+      <button id="fit" data-t="fit"></button>
+    </div>
+    <div id="scroll" tabindex="0" data-label="image"><div id="sheet"><img id="image" alt=""><div id="boxes" aria-hidden="true"></div></div></div>
+  </section>
+</main>
+</body>
+</html>

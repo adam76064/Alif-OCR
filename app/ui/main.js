@@ -1,0 +1,378 @@
+"use strict";
+const { invoke, convertFileSrc } = window.__TAURI__.core;
+const { listen } = window.__TAURI__.event;
+const dialog = window.__TAURI__.dialog;
+const $ = (id) => document.getElementById(id);
+
+const SURE = 0.85; // below this a line is marked for checking
+const TYPING_PAUSE = 700; // ms before a change is saved while typing
+const PICTURES = ["png", "jpg", "jpeg", "tif", "tiff", "bmp", "webp"];
+
+let language = localStorage.getItem("language") ?? (navigator.language.startsWith("ar") ? "ar" : "en");
+let book = null; // { title, path, pages }
+let current = null; // { id, page }
+let zoom = null; // null fits the width
+let lastWork = null;
+
+const w = (key, ...values) => {
+  const word = WORDS[language][key];
+  return typeof word === "function" ? word(...values) : word;
+};
+
+// ---- words and messages
+
+function showLanguage() {
+  document.documentElement.lang = language;
+  document.documentElement.dir = language === "ar" ? "rtl" : "ltr";
+  for (const el of document.querySelectorAll("[data-t]")) el.textContent = w(el.dataset.t);
+  for (const el of document.querySelectorAll("[data-label]")) el.setAttribute("aria-label", w(el.dataset.label));
+  $("language").lang = language === "ar" ? "en" : "ar";
+  if (lastWork) showWork(lastWork);
+  if (book) {
+    showPages();
+    showLines();
+  }
+}
+
+function say(text, done, total) {
+  $("status").hidden = !text;
+  $("status-text").textContent = text ?? "";
+  const bar = $("progress");
+  bar.hidden = done === undefined;
+  if (done !== undefined) {
+    bar.max = total;
+    bar.value = done;
+  }
+}
+
+function problem(error) {
+  $("problem").hidden = !error;
+  $("problem-text").textContent = error ? String(error) : "";
+}
+
+const guard = (work) => async (...values) => {
+  try {
+    problem(null);
+    await work(...values);
+  } catch (e) {
+    problem(e);
+  }
+};
+
+// ---- opening and saving
+
+async function pickFiles() {
+  return dialog.open({ multiple: true, filters: [{ name: w("documents"), extensions: ["pdf", ...PICTURES] }] });
+}
+
+async function start(files, saveTo) {
+  await saveTyping();
+  await invoke("new_book", { files, saveTo });
+  await showBook();
+}
+
+const openFiles = guard(async () => {
+  const files = await pickFiles();
+  if (files) await start(files, null);
+});
+
+const straightToWord = guard(async () => {
+  const files = await pickFiles();
+  if (!files) return;
+  const saveTo = await pickTarget(files[0].replace(/\.[^.\\/]*$/, ""));
+  if (saveTo) await start(files, saveTo);
+});
+
+const openBook = guard(async () => {
+  const path = await dialog.open({ filters: [{ name: w("book"), extensions: ["alif"] }] });
+  if (!path) return;
+  await saveTyping();
+  await invoke("open_book", { path });
+  await showBook();
+});
+
+async function pickTarget(name) {
+  return dialog.save({
+    defaultPath: `${name}.docx`,
+    filters: [
+      { name: w("word"), extensions: ["docx"] },
+      { name: w("plain"), extensions: ["txt"] },
+    ],
+  });
+}
+
+const save = guard(async () => {
+  await saveTyping();
+  const path = await pickTarget(book.path.replace(/\.alif$/, ""));
+  if (!path) return;
+  await invoke("export", { path });
+  say(w("savedTo", path));
+});
+
+async function showBook() {
+  book = await invoke("book");
+  current = null;
+  $("start").hidden = true;
+  $("review").hidden = false;
+  $("save").disabled = $("undo").disabled = false;
+  $("title").textContent = book.title;
+  $("lines").replaceChildren();
+  showPages();
+  if (book.pages.length) await showPage(book.pages[0].id);
+}
+
+// ---- progress
+
+const state = (p) => (p.error ? "failed" : p.engine ? "ready" : "waiting");
+
+function showWork(work) {
+  lastWork = work;
+  if (work.step === "opening") say(w("opening", work.done, work.total), work.done, work.total);
+  if (work.step === "preparing") say(w("preparing"));
+  if (work.step === "reading") say(w("reading", work.done, work.total), work.done, work.total);
+  if (work.step === "finished") say(work.saved ? w("savedTo", work.saved) : w("finished"));
+}
+
+listen("work", guard(async ({ payload }) => {
+  if (payload.step === "failed") {
+    lastWork = null;
+    say(null);
+    problem(payload.message);
+    return;
+  }
+  showWork(payload);
+  if (!book) return;
+  const before = current && state(book.pages.find((p) => p.id === current.id));
+  book = await invoke("book");
+  showPages();
+  if (!current && book.pages.length) await showPage(book.pages[0].id);
+  else if (current && before !== state(book.pages.find((p) => p.id === current.id))) await showPage(current.id);
+}));
+
+// ---- pages
+
+function showPages() {
+  const list = $("pages");
+  while (list.children.length > book.pages.length) list.lastChild.remove();
+  book.pages.forEach((p, i) => {
+    let button = list.children[i]?.firstChild;
+    if (!button) {
+      button = document.createElement("button");
+      button.append(document.createElement("span"), document.createElement("small"));
+      const item = document.createElement("li");
+      item.append(button);
+      list.append(item);
+    }
+    button.onclick = guard(() => showPage(p.id));
+    button.firstChild.textContent = w("page", i + 1);
+    button.lastChild.textContent = state(p) === "ready" ? "" : w(state(p));
+    button.dataset.state = state(p);
+    if (p.id === current?.id) button.setAttribute("aria-current", "page");
+    else button.removeAttribute("aria-current");
+  });
+  const at = book.pages.findIndex((p) => p.id === current?.id);
+  $("place").textContent = at < 0 ? "" : w("place", at + 1, book.pages.length);
+  $("previous").disabled = at <= 0;
+  $("next").disabled = at < 0 || at >= book.pages.length - 1;
+}
+
+async function showPage(id, line) {
+  await saveTyping();
+  const page = await invoke("page", { id });
+  const moved = current?.id !== id;
+  current = { id, page };
+  if (moved) {
+    $("image").src = convertFileSrc(String(id), "page");
+    $("scroll").scrollTop = 0;
+    $("text-side").scrollTop = 0;
+  }
+  showPages();
+  $("pages").querySelector("[aria-current]")?.scrollIntoView({ block: "nearest" });
+  showLines();
+  showZoom();
+  if (line) field(line)?.focus();
+}
+
+const turn = (step) => guard(async () => {
+  const at = book.pages.findIndex((p) => p.id === current.id) + step;
+  if (book.pages[at]) await showPage(book.pages[at].id);
+})();
+
+// ---- lines and their boxes
+
+const field = (id) => $("lines").querySelector(`[data-id="${id}"]`);
+const box = (id) => $("boxes").querySelector(`[data-id="${id}"]`);
+
+function describe(line, n) {
+  const parts = [w("line", n)];
+  if (["heading", "footnote", "header", "page_number"].includes(line.role)) parts.push(w(line.role));
+  if (line.reviewed) parts.push(w("reviewed"));
+  else if (line.confidence < SURE) parts.push(w("check"));
+  return parts.join("، ");
+}
+
+function mark(line, n) {
+  const f = field(line.id);
+  f.setAttribute("aria-label", describe(line, n));
+  const kind = line.reviewed ? "reviewed" : line.confidence < SURE ? "check" : "";
+  f.parentElement.dataset.kind = kind;
+  f.parentElement.title = kind && w(kind);
+  box(line.id).dataset.kind = kind;
+}
+
+function showLines() {
+  if (!current) return;
+  const info = book.pages.find((p) => p.id === current.id);
+  const { lines, width, height } = current.page;
+  const texts = document.createDocumentFragment();
+  const marks = document.createDocumentFragment();
+  if (!lines.length) {
+    const note = document.createElement("p");
+    note.className = "note";
+    note.textContent = info.error ? `${w("failed")}: ${info.error}` : info.engine ? w("noText") : w("notYet");
+    texts.append(note);
+  }
+  for (const line of lines) {
+    const row = document.createElement("div");
+    row.className = `line ${line.role}${line.starts_paragraph ? " first" : ""}`;
+    const f = document.createElement("textarea");
+    f.rows = 1;
+    f.dir = "auto";
+    f.spellcheck = false;
+    f.value = line.text;
+    f.dataset.id = line.id;
+    row.append(f);
+    texts.append(row);
+    const b = document.createElement("div");
+    b.dataset.id = line.id;
+    const { x0, y0, x1, y1 } = line.bbox;
+    b.style.cssText = `left:${(100 * x0) / width}%;top:${(100 * y0) / height}%;width:${(100 * (x1 - x0)) / width}%;height:${(100 * (y1 - y0)) / height}%`;
+    marks.append(b);
+  }
+  $("lines").replaceChildren(texts);
+  $("boxes").replaceChildren(marks);
+  lines.forEach((line, i) => mark(line, i + 1));
+  growAll();
+}
+
+/** Makes every field as tall as its text. Reads all sizes first, then writes, to stay fast. */
+function growAll(fields = [...$("lines").querySelectorAll("textarea")]) {
+  for (const f of fields) f.style.height = "auto";
+  const tall = fields.map((f) => f.scrollHeight);
+  fields.forEach((f, i) => (f.style.height = `${tall[i]}px`));
+}
+
+let typing = null; // { id, timer } of a change not saved yet
+
+async function saveTyping() {
+  if (!typing) return;
+  clearTimeout(typing.timer);
+  const { id } = typing;
+  typing = null;
+  const f = field(id);
+  if (f) await saveLine(id, f.value);
+}
+
+async function saveLine(id, text) {
+  const at = current.page.lines.findIndex((l) => l.id === id);
+  const line = current.page.lines[at];
+  await invoke("edit_line", { id, text });
+  line.text = text;
+  line.reviewed = true;
+  if (field(id)) mark(line, at + 1);
+}
+
+$("lines").addEventListener("input", (e) => {
+  const f = e.target;
+  if (f.value.includes("\n")) f.value = f.value.replace(/\s*\n\s*/g, " ");
+  growAll([f]);
+  if (typing) clearTimeout(typing.timer);
+  typing = { id: Number(f.dataset.id), timer: setTimeout(guard(saveTyping), TYPING_PAUSE) };
+});
+
+$("lines").addEventListener("focusin", (e) => {
+  $("boxes").querySelector(".now")?.classList.remove("now");
+  const b = box(e.target.dataset.id);
+  b?.classList.add("now");
+  b?.scrollIntoView({ block: "center", inline: "nearest" });
+});
+
+$("lines").addEventListener("focusout", guard(saveTyping));
+
+// Enter accepts the line and goes to the next one; the arrows move without accepting.
+$("lines").addEventListener("keydown", (e) => {
+  const fields = [...$("lines").querySelectorAll("textarea")];
+  const at = fields.indexOf(e.target);
+  if (e.key === "Enter" && !e.isComposing) {
+    e.preventDefault();
+    if (typing) clearTimeout(typing.timer);
+    typing = null;
+    guard(saveLine)(Number(e.target.dataset.id), e.target.value);
+    fields[at + 1]?.focus();
+  } else if (e.altKey && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
+    e.preventDefault();
+    fields[at + (e.key === "ArrowDown" ? 1 : -1)]?.focus();
+  }
+});
+
+$("boxes").addEventListener("click", (e) => field(e.target.dataset.id)?.focus());
+
+const undo = guard(async () => {
+  await saveTyping();
+  const last = await invoke("undo");
+  if (last) await showPage(last[0], last[1]);
+});
+
+// ---- zoom
+
+function showZoom() {
+  if (!current) return;
+  $("sheet").style.width = zoom === null ? "100%" : `${zoom * current.page.width}px`;
+}
+
+function changeZoom(by) {
+  zoom = Math.min(4, Math.max(0.1, ($("sheet").clientWidth / current.page.width) * by));
+  showZoom();
+}
+
+// ---- buttons
+
+$("open").onclick = $("start-review").onclick = openFiles;
+$("start-auto").onclick = straightToWord;
+$("open-book").onclick = $("start-book").onclick = openBook;
+$("save").onclick = save;
+$("undo").onclick = undo;
+$("previous").onclick = () => turn(-1);
+$("next").onclick = () => turn(1);
+$("larger").onclick = () => changeZoom(1.25);
+$("smaller").onclick = () => changeZoom(0.8);
+$("fit").onclick = () => {
+  zoom = null;
+  showZoom();
+};
+$("problem-close").onclick = () => problem(null);
+$("language").onclick = guard(async () => {
+  await saveTyping();
+  language = language === "ar" ? "en" : "ar";
+  localStorage.setItem("language", language);
+  showLanguage();
+});
+
+document.addEventListener("keydown", (e) => {
+  if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+  const keys = { o: openFiles, s: () => book && save(), z: () => book && !typing && undo() };
+  // The key's place is used too, so shortcuts work with an Arabic keyboard.
+  const key = keys[e.key.toLowerCase()] ? e.key.toLowerCase() : e.code.replace("Key", "").toLowerCase();
+  if (e.key === "PageDown" || e.key === "PageUp") {
+    e.preventDefault();
+    if (current) turn(e.key === "PageDown" ? 1 : -1);
+  } else if (keys[key] && !e.shiftKey && !(key === "z" && typing)) {
+    e.preventDefault();
+    keys[key]();
+  }
+});
+
+window.addEventListener("resize", () => growAll());
+showLanguage();
+// The window can be reloaded while a book is open.
+invoke("book").then(() => showBook(), () => {});

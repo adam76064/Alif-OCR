@@ -64,15 +64,17 @@ impl Runtime {
     }
 }
 
-/// Finds a folder that ships with the app: from an environment variable, beside the program,
-/// or in the current folder while developing.
+/// Finds a folder that ships with the app: from an environment variable, beside the program, among the files of
+/// a Mac app, or in the current folder while developing.
 pub fn find_folder(name: &str, variable: &str) -> Result<PathBuf> {
     if let Some(path) = std::env::var_os(variable) {
         return Ok(PathBuf::from(path));
     }
-    let beside = std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.join(name)));
-    beside
+    let program = std::env::current_exe().ok();
+    let folder = program.as_deref().and_then(Path::parent);
+    folder
         .into_iter()
+        .flat_map(|d| [d.join(name), d.join("../Resources").join(name)])
         .chain([PathBuf::from(name)])
         .find(|p| p.is_dir())
         .with_context(|| format!("the \"{name}\" folder was not found; set {variable} to its place"))

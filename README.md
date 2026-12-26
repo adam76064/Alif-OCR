@@ -9,7 +9,9 @@ computer. Nothing is sent anywhere unless you choose one of these readers:
   another one that understands OpenAI's chat requests, also a program on your own computer). It may charge you. The
   window shows a rough price first, and keeps your key on your computer only.
 
-**Early development.** There is no release to download yet.
+**Early development.** There is no release yet. Each upload is built for Windows, Linux and Macs with an Apple chip under
+[Actions](https://github.com/adam76064/Alif-OCR/actions/workflows/app.yml): open the newest one with a green tick and take
+the file at the bottom (you must be signed in to GitHub). The apps are not signed, so Windows and Mac warn once.
 
 ## Building
 

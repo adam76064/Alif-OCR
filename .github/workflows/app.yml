@@ -16,6 +16,7 @@ jobs:
         include:
           - { os: windows-latest, name: Alif-OCR-Windows, exe: Alif-OCR.exe }
           - { os: ubuntu-22.04, name: Alif-OCR-Linux, exe: Alif-OCR }
+          - { os: macos-latest, name: Alif-OCR-Mac, exe: Alif-OCR }
     runs-on: ${{ matrix.os }}
     defaults:
       run:
@@ -34,9 +35,32 @@ jobs:
           key: files-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/get-files.sh') }}
       - run: tools/get-files.sh
       - name: Put the folder together
+        if: runner.os != 'macOS'
         run: |
           mkdir -p "out/Alif-OCR"
           cp -r models runtime NOTICE "target/release/${{ matrix.exe }}" "out/Alif-OCR/"
+      # Packed by hand, because a plain upload forgets that the file is a program.
+      - if: runner.os == 'Linux'
+        run: tar -C out -czf Alif-OCR.tar.gz Alif-OCR && rm -r out/Alif-OCR && mv Alif-OCR.tar.gz out/
+      # Signed without an Apple account, so people must allow it once in the settings.
+      - name: Put the Mac app together
+        if: runner.os == 'macOS'
+        run: |
+          app=Alif-OCR.app/Contents
+          mkdir -p $app/MacOS $app/Resources
+          cp target/release/Alif-OCR $app/MacOS/
+          cp -r models runtime NOTICE app/src-tauri/icons/icon.icns $app/Resources/
+          cp app/src-tauri/Info.plist $app/
+          codesign --force --sign - $app/Resources/runtime/*.dylib
+          codesign --force --sign - Alif-OCR.app
+          codesign --verify --strict Alif-OCR.app
+          Alif-OCR.app/Contents/MacOS/Alif-OCR tests/line.png & pid=$!
+          sleep 40
+          screencapture -x screen.png || true
+          kill $pid
+          found=$(sqlite3 ~/Documents/Alif-OCR/line.alif "select count(*) from line where length(text) > 15")
+          [ "$found" = 1 ]
+          mkdir out && ditto -c -k --keepParent Alif-OCR.app out/Alif-OCR.zip
       # ONNX Runtime needs Microsoft's C++ files, which some computers do not have.
       - if: runner.os == 'Windows'
         run: cp /c/Windows/System32/{msvcp140,msvcp140_1,vcruntime140,vcruntime140_1}.dll out/Alif-OCR/
@@ -56,8 +80,8 @@ jobs:
           $book = Join-Path ([Environment]::GetFolderPath("MyDocuments")) "Alif-OCR/line.alif"
           $found = python -c "import sqlite3,sys; print(sqlite3.connect(sys.argv[1]).execute('select count(*) from line where length(text) > 15').fetchone()[0])" $book
           if ($found -ne "1") { throw "the page was not read" }
-      - if: always() && runner.os == 'Windows'
+      - if: always() && runner.os != 'Linux'
         uses: actions/upload-artifact@v4
-        with: { name: windows-screen, path: screen.png, if-no-files-found: ignore }
+        with: { name: "${{ runner.os }}-screen", path: screen.png, if-no-files-found: ignore }
       - uses: actions/upload-artifact@v4
         with: { name: "${{ matrix.name }}", path: out, compression-level: 1 }

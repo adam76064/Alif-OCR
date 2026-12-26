@@ -1,4 +1,6 @@
 use crate::fonts::{Missing, StandIn};
+use alif_core::project::PrintedWord;
+use alif_core::BBox;
 use anyhow::{anyhow, Context, Result};
 use image::RgbImage;
 use pdfium_render::prelude::*;
@@ -58,6 +60,43 @@ impl PdfFile {
         Ok((page.width().value, page.height().value))
     }
 
+    /// The words written on a page that is not a scan, for a picture of it `width` pixels wide.
+    pub fn words(&self, index: usize, width: u32) -> Result<Vec<PrintedWord>, PdfiumError> {
+        let page = self.document.pages().get(index as _)?;
+        if is_picture(&page) {
+            return Ok(Vec::new());
+        }
+        let config = PdfRenderConfig::new().scale_page_by_factor(width as f32 / page.width().value);
+        let text = page.text()?;
+        let mut words: Vec<PrintedWord> = Vec::new();
+        // The last letter's sides and line, while its word can still go on.
+        let mut open: Option<(f32, f32, f32)> = None;
+        for c in text.chars().iter() {
+            let letter = c.unicode_char().filter(|c| !c.is_whitespace() && !c.is_control());
+            let shown = c.text_object().is_ok_and(|o| o.is_visible());
+            let (Some(letter), true, Ok(area), Ok((_, line))) = (letter, shown, c.loose_bounds(), c.origin()) else {
+                open = None;
+                continue;
+            };
+            let a = page.points_to_pixels(area.left(), area.bottom(), &config)?;
+            let b = page.points_to_pixels(area.right(), area.top(), &config)?;
+            let bbox = BBox::new(a.0.min(b.0) as f32, a.1.min(b.1) as f32, a.0.max(b.0) as f32, a.1.max(b.1) as f32);
+            let gap = 0.2 * c.scaled_font_size().value;
+            let near = open.is_some_and(|(left, right, y)| {
+                (y - line.value).abs() < gap && area.left().value < right + gap && area.right().value > left - gap
+            });
+            match words.last_mut() {
+                Some(word) if near => {
+                    word.text.push(letter);
+                    word.bbox = word.bbox.union(&bbox);
+                }
+                _ => words.push(PrintedWord { text: letter.into(), bbox }),
+            }
+            open = Some((area.left().value, area.right().value, line.value));
+        }
+        Ok(words)
+    }
+
     /// Draws a page, counted from 0.
     pub fn render(&self, index: usize, detail: Detail) -> Result<RgbImage> {
         let page = self.document.pages().get(index as _).map_err(|e| anyhow!("page {}: {e}", index + 1))?;
@@ -76,6 +115,15 @@ impl PdfFile {
         }
         Ok(image)
     }
+}
+
+/// Whether a picture fills most of the page, as in a scan.
+fn is_picture(page: &PdfPage) -> bool {
+    let all = page.width().value * page.height().value;
+    page.objects()
+        .iter()
+        .filter(|o| o.as_image_object().is_some())
+        .any(|o| o.bounds().is_ok_and(|b| b.width().value * b.height().value > 0.5 * all))
 }
 
 fn reason(e: &PdfiumError) -> &'static str {

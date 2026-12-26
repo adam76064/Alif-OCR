@@ -12,6 +12,7 @@ mod lines;
 mod page;
 mod pdf;
 mod picture;
+mod printed;
 mod reader;
 mod readers;
 mod runtime;

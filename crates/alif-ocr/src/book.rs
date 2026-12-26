@@ -3,8 +3,9 @@
 use crate::lens::Unavailable;
 use crate::pdf::{Detail, PdfFile};
 use crate::picture::{open_picture, page_count};
+use crate::printed::settle;
 use alif_clean::Steps;
-use alif_core::project::Reader;
+use alif_core::project::{PrintedWord, Reader};
 use alif_core::quran::correct_sure;
 use alif_core::{NewPage, Page, Project};
 use alif_export::{write_picture, PicturePdf};
@@ -22,6 +23,8 @@ pub struct PagePicture {
     pub image: RgbImage,
     /// Paper size of one pixel, in points (1/72 inch).
     pub points_per_pixel: f32,
+    /// The words inside a digital PDF.
+    pub printed: Vec<PrintedWord>,
 }
 
 /// Draws every page of the PDFs and pictures, cleans it if asked, and hands it on in book order.
@@ -54,12 +57,15 @@ pub fn draw_pages(
             drawn.push(match pdf {
                 Some(pdf) => pdf.render(*i, detail).and_then(|image| {
                     let points_per_pixel = pdf.size(*i)?.0 / image.width() as f32;
-                    Ok(PagePicture { image, points_per_pixel })
+                    // Without its words a page is read like any other. Cleaning alone has no use for them.
+                    let reading = detail == Detail::READING;
+                    let printed = if reading { pdf.words(*i, image.width()).unwrap_or_default() } else { Vec::new() };
+                    Ok(PagePicture { image, points_per_pixel, printed })
                 }),
                 // Pictures rarely know their real size, so their long side becomes that of A4.
                 None => open_picture(path, *i).map(|image| {
                     let points_per_pixel = 842.0 / image.width().max(image.height()) as f32;
-                    PagePicture { image, points_per_pixel }
+                    PagePicture { image, points_per_pixel, printed: Vec::new() }
                 }),
             });
         }
@@ -80,9 +86,11 @@ pub fn draw_pages(
 
 fn clean_one(page: Result<PagePicture>, steps: Option<&Steps>) -> Vec<Result<PagePicture>> {
     match (page, steps) {
-        (Ok(PagePicture { image, points_per_pixel }), Some(steps)) => alif_clean::clean(image, steps)
+        // A digital page is straight and clean already, unless two pages of a book stand side by side on it.
+        (Ok(page), Some(_)) if !page.printed.is_empty() && page.image.width() <= page.image.height() => vec![Ok(page)],
+        (Ok(PagePicture { image, points_per_pixel, .. }), Some(steps)) => alif_clean::clean(image, steps)
             .into_iter()
-            .map(|image| Ok(PagePicture { image, points_per_pixel }))
+            .map(|image| Ok(PagePicture { image, points_per_pixel, printed: Vec::new() }))
             .collect(),
         (page, _) => vec![page],
     }
@@ -194,7 +202,10 @@ pub fn add_files(
 
 fn new_page(page: Result<PagePicture>) -> Result<NewPage> {
     match page {
-        Ok(page) => encode(&image::imageops::grayscale(&page.image)),
+        Ok(page) => {
+            let new = encode(&image::imageops::grayscale(&page.image))?;
+            Ok(NewPage { printed: page.printed, ..new })
+        }
         Err(e) => {
             let empty = encode(&GrayImage::from_pixel(827, 1169, Luma([255])))?;
             Ok(NewPage { error: Some(format!("{e:#}")), ..empty })
@@ -205,7 +216,7 @@ fn new_page(page: Result<PagePicture>) -> Result<NewPage> {
 fn encode(image: &GrayImage) -> Result<NewPage> {
     let mut jpeg = Vec::new();
     JpegEncoder::new_with_quality(&mut jpeg, 90).encode_image(image)?;
-    Ok(NewPage { image: jpeg, width: image.width(), height: image.height(), error: None })
+    Ok(NewPage { image: jpeg, width: image.width(), height: image.height(), error: None, printed: Vec::new() })
 }
 
 /// Turns a page a quarter to the right and asks for it to be read again on this computer.
@@ -230,6 +241,7 @@ pub fn read_waiting(
         let image = image::load_from_memory(&project.image(id)?).context("a saved page image is damaged");
         match image.and_then(|i| read(reader, &i.into_luma8())) {
             Ok((engine, mut page)) => {
+                settle(&mut page.lines, &project.printed_words(id)?);
                 if project.note(CORRECT_VERSES)?.is_some() {
                     correct_sure(&mut page.lines);
                 }

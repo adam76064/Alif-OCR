@@ -78,6 +78,9 @@ async function pickFiles() {
 
 async function start(files, saveTo) {
   await saveTyping();
+  // A saved book can be picked here too, where the system lets people see every file.
+  const path = files.find((f) => /\.alif$/i.test(f));
+  if (path) return openAndShow("open_book", { path }, true);
   const lens = document.querySelector("[name=reader]:checked").value === "lens";
   if (lens && !(await agreeToSend())) return;
   await openAndShow("new_book", { files, saveTo, fix: $("fix").checked, lens, verses: $("fix-verses").checked });
@@ -204,6 +207,8 @@ async function openAndShow(command, what, fromFile) {
     lastWork = null;
     say(null);
     await showBook(fromFile);
+    // What was told in between counted the pages of the book before.
+    if (lastWork) showWork(lastWork);
   } finally {
     changing = false;
   }

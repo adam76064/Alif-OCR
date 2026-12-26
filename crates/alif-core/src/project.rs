@@ -2,6 +2,7 @@
 //! undo survives closing the app.
 
 use crate::headers::titles_among_headers;
+use crate::table::cell_of;
 use crate::verse::verse_starts;
 use crate::{Align, BBox, Line, Page, Role};
 use anyhow::{bail, Context, Result};
@@ -11,7 +12,7 @@ use std::path::Path;
 
 /// 2 added `line.doubts`, 3 added `page.wanted`, 4 added `line.align`, `line.bold` and undo for them,
 /// 5 added `line.cell`, `edit.old_page` and lines out of use, whose position is -1.
-const FORMAT: i64 = 5;
+const FORMAT: i64 = 6;
 
 const SCHEMA: &str = "
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -23,7 +24,8 @@ CREATE TABLE page (
     image BLOB NOT NULL,
     engine TEXT,
     error TEXT,
-    wanted TEXT
+    wanted TEXT,
+    printed TEXT
 );
 CREATE TABLE line (
     id INTEGER PRIMARY KEY,
@@ -90,6 +92,15 @@ pub struct NewPage {
     pub height: u32,
     /// Why the page could not be opened. It is kept empty, so the page numbers stay right.
     pub error: Option<String>,
+    /// The words inside a digital PDF.
+    pub printed: Vec<PrintedWord>,
+}
+
+/// A word written inside a digital PDF, and its place on the page picture.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PrintedWord {
+    pub text: String,
+    pub bbox: BBox,
 }
 
 /// A change to how lines look or what they are.
@@ -175,9 +186,16 @@ impl Project {
         let tx = self.db.transaction()?;
         for p in pages {
             tx.execute(
-                "INSERT INTO page (position, width, height, image, wanted, error)
-                 VALUES ((SELECT COALESCE(MAX(position) + 1, 0) FROM page), ?1, ?2, ?3, ?4, ?5)",
-                params![p.width, p.height, p.image, p.error.is_none().then(|| reader.as_str()), p.error],
+                "INSERT INTO page (position, width, height, image, wanted, error, printed)
+                 VALUES ((SELECT COALESCE(MAX(position) + 1, 0) FROM page), ?1, ?2, ?3, ?4, ?5, ?6)",
+                params![
+                    p.width,
+                    p.height,
+                    p.image,
+                    p.error.is_none().then(|| reader.as_str()),
+                    p.error,
+                    (!p.printed.is_empty()).then(|| serde_json::to_string(&p.printed)).transpose()?
+                ],
             )?;
         }
         tx.execute("INSERT OR REPLACE INTO meta VALUES (?1, ?2)", [key, value])?;
@@ -204,7 +222,8 @@ impl Project {
         // The old lines no longer lie over their words.
         tx.execute("DELETE FROM line WHERE page_id = ?1", [page_id])?;
         tx.execute(
-            "UPDATE page SET image = ?2, width = ?3, height = ?4, wanted = ?5, engine = NULL, error = NULL WHERE id = ?1",
+            "UPDATE page SET image = ?2, width = ?3, height = ?4, wanted = ?5, engine = NULL, error = NULL,
+                             printed = NULL WHERE id = ?1",
             params![page_id, new.image, new.width, new.height, reader.as_str()],
         )?;
         tx.commit()?;
@@ -265,6 +284,13 @@ impl Project {
 
     pub fn image(&self, page_id: i64) -> Result<Vec<u8>> {
         Ok(self.db.query_row("SELECT image FROM page WHERE id = ?1", [page_id], |r| r.get(0))?)
+    }
+
+    /// The words inside a page of a digital PDF. Empty for a scan.
+    pub fn printed_words(&self, page_id: i64) -> Result<Vec<PrintedWord>> {
+        let words: Option<String> =
+            self.db.query_row("SELECT printed FROM page WHERE id = ?1", [page_id], |r| r.get(0))?;
+        Ok(words.map(|w| serde_json::from_str(&w)).transpose()?.unwrap_or_default())
     }
 
     /// Stores what an engine read, replacing the page's earlier lines in one step.
@@ -366,7 +392,10 @@ impl Project {
     /// an id are new, and lines that are missing are taken off the page.
     pub fn arrange_lines(&mut self, page_id: i64, lines: &[Line]) -> Result<()> {
         let now = self.page(page_id)?.lines;
-        let first = now.iter().zip(lines).position(|(a, b)| a != b).unwrap_or(0).min(now.len().saturating_sub(1));
+        // Undo goes back to this line. It is the first that changes, or the last of the table before it.
+        let changed = now.iter().zip(lines).take_while(|(a, b)| a == b).count().min(now.len().saturating_sub(1));
+        let in_table = |i: usize| now.get(i).is_some_and(|l| cell_of(l).is_some());
+        let first = if changed > 0 && !in_table(changed) && in_table(changed - 1) { changed - 1 } else { changed };
         let first = now.get(first).map(|l| l.id);
         let tx = self.db.transaction()?;
         let before: Option<String> = tx.query_row(
@@ -500,6 +529,9 @@ fn upgrade(db: &mut Connection) -> Result<()> {
     }
     if format < 5 {
         tx.execute_batch("ALTER TABLE line ADD COLUMN cell TEXT; ALTER TABLE edit ADD COLUMN old_page TEXT;")?;
+    }
+    if format < 6 {
+        tx.execute_batch("ALTER TABLE page ADD COLUMN printed TEXT")?;
     }
     tx.pragma_update(None, "user_version", FORMAT)?;
     Ok(tx.commit()?)
@@ -698,6 +730,7 @@ mod tests {
         p.add_page(b"2", 1, 1, Reader::Lens).unwrap();
         p.db.execute_batch(
             "ALTER TABLE line DROP COLUMN doubts; ALTER TABLE page DROP COLUMN wanted;
+             ALTER TABLE page DROP COLUMN printed;
              ALTER TABLE line DROP COLUMN align; ALTER TABLE line DROP COLUMN bold;
              ALTER TABLE line DROP COLUMN cell; ALTER TABLE edit DROP COLUMN old_page;
              ALTER TABLE edit DROP COLUMN old_format; ALTER TABLE edit DROP COLUMN batch; PRAGMA user_version = 1;",

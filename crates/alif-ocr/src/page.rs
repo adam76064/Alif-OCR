@@ -85,7 +85,10 @@ impl WaraqaEngine {
         // Two columns in a frame can look like a small table.
         let is_table = |g: &Grid| {
             let tables = regions.iter().filter(|r| r.role == Role::Table);
-            g.rows > 2 || tables.map(|r| r.bbox.intersection(&g.bbox)).sum::<f32>() > 0.4 * g.bbox.area()
+            let framed_page = g.rows == 1 && g.bbox.height() > 0.75 * image.height() as f32;
+            g.rows > 2
+                || g.cols > 2 && !framed_page
+                || tables.map(|r| r.bbox.intersection(&g.bbox)).sum::<f32>() > 0.4 * g.bbox.area()
         };
         grids.retain(is_table);
         let lines: Vec<(Option<usize>, Line)> = found
@@ -101,7 +104,7 @@ impl WaraqaEngine {
                 (region, line)
             })
             .collect();
-        let lines = arrange(into_tables(in_likely_tables(lines, &regions), grids));
+        let lines = arrange(into_tables(in_plain_columns(in_likely_tables(lines, &regions), &grids), grids));
         Ok(Page { index: 0, width: image.width(), height: image.height(), lines })
     }
 }
@@ -118,6 +121,37 @@ fn in_likely_tables(mut lines: Vec<(Option<usize>, Line)>, regions: &[Region]) -
                 lines[i].0 = Some(k);
                 lines[i].1.role = Role::Table;
             }
+        }
+    }
+    lines
+}
+
+/// Finds tables without printed lines that the layout model did not see: rows of short pieces of text that stand
+/// under each other in three or more columns.
+fn in_plain_columns(mut lines: Vec<(Option<usize>, Line)>, grids: &[Grid]) -> Vec<(Option<usize>, Line)> {
+    let free = |l: &Line| l.role == Role::Body && !grids.iter().any(|g| g.cell_of(&l.bbox).is_some());
+    let mut order: Vec<usize> = (0..lines.len()).filter(|&i| free(&lines[i].1)).collect();
+    order.sort_by(|&a, &b| lines[a].1.bbox.center_y().total_cmp(&lines[b].1.bbox.center_y()));
+    let height = typical_height(&order.iter().map(|&i| lines[i].1.bbox).collect::<Vec<_>>());
+    let middle = |i: usize| lines[i].1.bbox.center_y();
+    let rows: Vec<&[usize]> = order.chunk_by(|&a, &b| middle(b) - middle(a) < 0.3 * height).collect();
+    let near = |a: &[usize], b: &[usize]| middle(b[0]) - middle(a[0]) < 3.5 * height;
+    let mut found: Vec<Vec<usize>> = Vec::new();
+    for run in rows.chunk_by(|a, b| (a.len() > 2) == (b.len() > 2) && near(a, b)) {
+        let inside: Vec<usize> = run.iter().flat_map(|r| r.iter().copied()).collect();
+        let boxes: Vec<BBox> = inside.iter().map(|&i| lines[i].1.bbox).collect();
+        // The columns of a newspaper are full of text from side to side.
+        let loose = |g: &Grid| {
+            let text: f32 = boxes.iter().map(BBox::width).sum();
+            text < 0.65 * g.bbox.width() * run.len() as f32
+        };
+        if run[0].len() > 2 && grid_from_text(&boxes).is_some_and(|g| g.rows > 2 && g.cols > 2 && loose(&g)) {
+            found.push(inside);
+        }
+    }
+    for (k, inside) in found.into_iter().enumerate() {
+        for i in inside {
+            lines[i] = (Some(PLAIN_TABLES + k), Line { role: Role::Table, ..lines[i].1.clone() });
         }
     }
     lines
@@ -161,7 +195,7 @@ fn into_tables(lines: Vec<(Option<usize>, Line)>, mut grids: Vec<Grid>) -> Vec<(
                 grids.push(grid);
                 members.push(lines);
             }
-            None => out.extend(lines.into_iter().map(|l| (Some(region), l))),
+            None => out.extend(lines.into_iter().map(|l| (Some(region).filter(|r| *r < PLAIN_TABLES), l))),
         }
     }
     for (k, (grid, lines)) in grids.iter().zip(members).enumerate() {
@@ -356,6 +390,7 @@ fn read_loose(loose: &mut Vec<Line>, height: f32) -> Vec<Line> {
 const LOOSE: usize = usize::MAX;
 const POEMS: usize = usize::MAX / 2;
 const TABLES: usize = usize::MAX / 4;
+const PLAIN_TABLES: usize = usize::MAX / 8;
 
 fn poem_area(poem: &[Verse], lines: &[Line]) -> BBox {
     let boxes = poem.iter().map(|&(a, b)| lines[a].bbox.union(&lines[b].bbox));

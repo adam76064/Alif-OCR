@@ -123,7 +123,7 @@ fn is_mark(c: char) -> bool {
 
 /// Only what must agree between two readers: no tashkeel, stretching or punctuation, and one form
 /// for digits and for the final yeh, which books print both ways.
-fn letters(word: &str) -> String {
+pub(crate) fn letters(word: &str) -> String {
     let mut out: String = word
         .chars()
         .filter(|c| c.is_alphanumeric() && *c != 'ـ' && !is_mark(*c))
@@ -140,7 +140,7 @@ fn letters(word: &str) -> String {
 }
 
 /// `word` with the tashkeel of `other` when `other` has more. Both have the same letters.
-fn with_marks(word: &str, other: &str) -> String {
+pub(crate) fn with_marks(word: &str, other: &str) -> String {
     let count = |w: &str| w.chars().filter(|c| is_mark(*c)).count();
     if count(other) <= count(word) {
         return word.to_owned();
@@ -176,7 +176,7 @@ fn with_yeh(word: &str, other: &str) -> String {
 }
 
 /// The longest run of equal items in both lists, in order, as pairs of places.
-fn common(a: &[String], b: &[String]) -> Vec<(usize, usize)> {
+pub(crate) fn common(a: &[String], b: &[String]) -> Vec<(usize, usize)> {
     let mut best = vec![vec![0u32; b.len() + 1]; a.len() + 1];
     for i in (0..a.len()).rev() {
         for j in (0..b.len()).rev() {

@@ -119,8 +119,74 @@ pub fn correct<'a>(lines: &mut [Line], verses: impl IntoIterator<Item = &'a Vers
 
 /// Corrects the verses of a page that was just read, as far as that is safe without a person.
 pub fn correct_sure(lines: &mut [Line]) {
-    let verses = find_verses(lines);
-    correct(lines, verses.iter().filter(|v| v.sure));
+    let mut verses = find_verses(lines);
+    verses.retain(|v| v.sure);
+    if verses.is_empty() || lines.iter().any(|l| speaks_of_readings(&l.text)) {
+        return;
+    }
+    // Clearly read words that differ as the readings of the Quran do may be what the author wrote.
+    let mut kept = Vec::new();
+    for part in verses.iter_mut().flat_map(|v| &mut v.parts) {
+        let line = &lines[part.line];
+        part.edits.retain(|(range, new)| {
+            let place = words(&line.text).position(|w| w.start < range.end && range.start < w.end);
+            let Some(place) = place.map(|p| p as u32).filter(|p| !line.doubts.contains(p)) else { return true };
+            let old = &line.text[range.clone()];
+            let other_reading = spelling(old) != spelling(new) && skeleton(old) == skeleton(new);
+            if other_reading {
+                kept.push((part.line, place));
+            }
+            !other_reading
+        });
+    }
+    correct(lines, &verses);
+    for (line, place) in kept {
+        lines[line].doubts.push(place);
+        lines[line].doubts.sort_unstable();
+    }
+}
+
+/// Whether a text is about the readings of the Quran, which quote verses in other words on purpose.
+fn speaks_of_readings(text: &str) -> bool {
+    const SIGNS: [&str; 8] = ["قرأ", "وقرأ", "قراءة", "القراءة", "القراءات", "ورش", "قالون", "الكسائي"];
+    text.split(|c: char| !c.is_alphabetic() && !is_mark(c)).any(|w| SIGNS.contains(&bare(w).as_str()))
+}
+
+/// The letters without what books spell in more than one way: hamza on alef, a small alef, and the final yeh.
+fn spelling(word: &str) -> String {
+    let word = bare(&word.replace('\u{670}', "ا")).replace(['أ', 'إ', 'آ', 'ٱ'], "ا").replace("ىا", "ى");
+    match word.strip_suffix('ي') {
+        Some(rest) => format!("{rest}ى"),
+        None => word,
+    }
+}
+
+/// The letters as they were first written, without dots, alef and hamza, in which most readings agree.
+fn skeleton(word: &str) -> String {
+    let mut out: String = bare(word)
+        .chars()
+        .filter_map(|c| match c {
+            'ا' | 'أ' | 'إ' | 'آ' | 'ٱ' | 'ء' => None,
+            'ب' | 'ت' | 'ث' | 'ن' | 'ي' | 'ئ' | 'ى' => Some('ى'),
+            'ج' | 'خ' => Some('ح'),
+            'ذ' => Some('د'),
+            'ز' => Some('ر'),
+            'ش' => Some('س'),
+            'ض' => Some('ص'),
+            'ظ' => Some('ط'),
+            'غ' => Some('ع'),
+            'ق' => Some('ف'),
+            'ؤ' => Some('و'),
+            'ة' => Some('ه'),
+            c => Some(c),
+        })
+        .collect();
+    // At the end of a word these have their own shapes.
+    if bare(word).ends_with('ن') {
+        out.pop();
+        out.push('ن');
+    }
+    out
 }
 
 /// A stretch of the text and the words of the Quran it stands for.
@@ -467,7 +533,7 @@ mod tests {
 
     #[test]
     fn a_vowelled_verse_over_two_lines_is_corrected() {
-        let read = ["ثم قال تعالى وَنَادَى نُوعُ رَّبَُّ فقَالَ رَبِّ إِنَّ أَبْنِي مِنْ أَهْلِي وَإِنَّ وَعْدَكَ الْحَقُّ وَأَنتَ أَحْكَمُ", "الْحَكِمِينَ، أي أعدلهم"];
+        let read = ["ثم قال تعالى وَنَادَى نُوعُ رَّبَُّ فقَالَ رَبِّ إِنَّ أَبْنِي مِنْ أَهْلِي وَإِنَّ وَعْدَكَ الْحَقُّ وَأَنتَ أَحْكَمُ", "الْحَٰكِمِينَ، أي أعدلهم"];
         let right =
             ["ثم قال تعالى وَنَادَىٰ نُوحٌ رَبَّهُ فَقَالَ رَبِّ إِنَّ ابْنِي مِنْ أَهْلِي وَإِنَّ وَعْدَكَ الْحَقُّ وَأَنْتَ أَحْكَمُ", "الْحَاكِمِينَ، أي أعدلهم"];
         assert_eq!(corrected(&read), right);
@@ -494,6 +560,21 @@ mod tests {
     fn everyday_phrases_are_left_alone() {
         let prose = ["فَإِذَا كَانَ يَوْمَ", "الْقِيَامَةِ مِنْ كُلِّ أُمَّةٍ", "ما كان ينبغي له على أن لا يفعل"];
         assert!(find_verses(&lines(&prose)).is_empty());
+    }
+
+    #[test]
+    fn another_reading_is_not_changed_without_asking() {
+        let read = "الْحَمْدُ لِلَّهِ رَبِّ الْعَالَمِينَ الرَّحْمَٰنِ الرَّحِيمِ مَلِكِ يَوْمِ الدِّينِ إِيَّاكَ نَعْبُدُ وَإِيَّاكَ نَسْتَعِينُ";
+        let mut l = lines(&[read]);
+        correct_sure(&mut l);
+        assert_eq!((l[0].text.as_str(), &l[0].doubts[..]), (read, &[6][..]));
+        assert!(find_verses(&l)[0].wrong);
+        // A word that was hard to read is more likely misread.
+        l[0].doubts = vec![6];
+        correct_sure(&mut l);
+        assert_eq!((l[0].text.as_str(), l[0].doubts.len()), (&*read.replace("مَلِكِ", "مَالِكِ"), 0));
+        let about = ["وقرأ نافع", &read.replace("نَعْبُدُ", "يُعْبَدُ")];
+        assert_eq!(corrected(&about), about);
     }
 
     #[test]

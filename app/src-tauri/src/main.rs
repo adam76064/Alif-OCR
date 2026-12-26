@@ -327,7 +327,9 @@ fn main() {
             let id = request.uri().path().trim_start_matches('/').parse().unwrap_or(-1);
             let answer = tauri::http::Response::builder();
             match context.app_handle().state::<App>().with(|b| b.project.image(id)) {
-                Ok(image) => answer.header("Content-Type", "image/jpeg").body(image),
+                Ok(image) => {
+                    answer.header("Content-Type", "image/jpeg").header("Cache-Control", "no-store").body(image)
+                }
                 Err(_) => answer.status(404).body(Vec::new()),
             }
             .expect("a plain answer")

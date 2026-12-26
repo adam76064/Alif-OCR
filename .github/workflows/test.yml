@@ -30,6 +30,7 @@ jobs:
             runtime
           key: files-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/get-files.sh') }}
       - run: tools/get-files.sh
+      - run: cargo test --release -p alif-ocr -- --ignored
       # Reads a picture of a line of Arabic with the real models and checks the words.
       - run: cargo run --release -p alif-cli -- read tests/line.png -o "كتاب.txt"
       - run: grep -q "بسم الله الرحمن الرحيم" "كتاب.txt"

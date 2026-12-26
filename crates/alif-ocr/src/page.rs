@@ -1,13 +1,16 @@
 //! Reads a whole page: lines, their text, their role, their order and where paragraphs start.
 
 use crate::english::{looks_english, EnglishReader};
+use crate::gutters::split_at_gutters;
 use crate::layout::{LayoutFinder, Region};
 use crate::lines::{cut_line, LineFinder};
 use crate::reader::LineReader;
 use crate::Runtime;
 use alif_core::bidi::is_rtl;
+use alif_core::notes::starts_with_number;
 use alif_core::order::{block_order, reading_order, typical_height};
-use alif_core::{BBox, Line, Page, Role};
+use alif_core::verse::{find_poems, Verse};
+use alif_core::{Align, BBox, Line, Page, Role};
 use anyhow::Result;
 use image::GrayImage;
 use std::collections::BTreeMap;
@@ -43,7 +46,7 @@ pub(crate) struct Found {
 
 impl WaraqaEngine {
     pub(crate) fn find_lines(&mut self, image: &GrayImage) -> Result<Vec<Found>> {
-        let mut boxes = self.lines.find(image)?;
+        let mut boxes = split_at_gutters(image, self.lines.find(image)?);
         let mut cuts = Vec::with_capacity(boxes.len());
         let all = boxes.clone();
         boxes.retain(|b| cut_line(image, b, &all).map(|c| cuts.push(c)).is_some());
@@ -75,15 +78,10 @@ impl WaraqaEngine {
             .map(|f| {
                 let region = region_of(&f.bbox, &regions);
                 let line = Line {
-                    id: 0,
-                    bbox: f.bbox,
-                    ocr_text: f.text.clone(),
-                    text: f.text,
                     confidence: f.confidence,
                     doubts: f.doubts,
                     role: region.map_or(Role::Body, |i| regions[i].role),
-                    starts_paragraph: false,
-                    reviewed: false,
+                    ..Line::new(f.bbox, f.text)
                 };
                 (region, line)
             })
@@ -115,11 +113,27 @@ fn region_of(line: &BBox, regions: &[Region]) -> Option<usize> {
 }
 
 /// Puts lines in reading order: running header, text, footnotes, page number. Lines of one region
-/// stay together.
+/// stay together, and so do the verses of a poem.
 fn arrange(lines: Vec<(Option<usize>, Line)>) -> Vec<Line> {
     let height = typical_height(lines.iter().map(|(_, l)| &l.bbox));
+    let (regions, mut lines): (Vec<Option<usize>>, Vec<Line>) = lines.into_iter().unzip();
+    let poems = find_poems(&lines);
+    let areas: Vec<BBox> = poems.iter().map(|p| poem_area(p, &lines)).collect();
+    // Every line's poem, or the number of poems above it, which part the text around them.
+    let mut poem_of: Vec<Option<usize>> = vec![None; lines.len()];
+    for (k, poem) in poems.iter().enumerate() {
+        for &(first, second) in poem {
+            for i in [first, second] {
+                poem_of[i] = Some(k);
+                lines[i].role = Role::Verse;
+            }
+            lines[first].starts_paragraph = true;
+        }
+    }
+    let above =
+        |l: &Line| areas.iter().filter(|a| a.center_y() < l.bbox.center_y() && a.overlap_x(&l.bbox) > 0.0).count();
     let mut parts: [BTreeMap<(usize, usize), Vec<Line>>; 4] = Default::default();
-    for (n, (region, l)) in lines.into_iter().enumerate() {
+    for (n, (region, l)) in regions.into_iter().zip(lines).enumerate() {
         let part = match l.role {
             Role::Header => 0,
             Role::Footnote => 2,
@@ -127,12 +141,16 @@ fn arrange(lines: Vec<(Option<usize>, Line)>) -> Vec<Line> {
             _ => 1,
         };
         // A line outside every region is a block of its own.
-        let key = region.map_or((usize::MAX, n), |r| (r, 0));
+        let key = match (poem_of[n], region) {
+            (Some(k), _) => (POEMS + k, 0),
+            (None, Some(r)) => (r, above(&l)),
+            (None, None) => (LOOSE, n),
+        };
         parts[part].entry(key).or_default().push(l);
     }
     let mut out = Vec::new();
     for part in parts {
-        let is_loose: Vec<bool> = part.keys().map(|k| k.0 == usize::MAX).collect();
+        let is_loose: Vec<bool> = part.keys().map(|k| k.0 == LOOSE).collect();
         let mut blocks: Vec<Vec<Line>> = part.into_values().collect();
         let boxes: Vec<BBox> = blocks.iter().map(|b| around(b)).collect();
         // Lines outside every region that follow each other are treated as one block.
@@ -142,19 +160,83 @@ fn arrange(lines: Vec<(Option<usize>, Line)>) -> Vec<Line> {
                 loose.append(&mut blocks[i]);
                 continue;
             }
-            mark_paragraphs(&mut loose);
-            out.append(&mut loose);
+            out.append(&mut read_loose(&mut loose, height));
             let block = std::mem::take(&mut blocks[i]);
-            let order = block_order(&block.iter().map(|l| l.bbox).collect::<Vec<_>>(), height);
-            let mut block: Vec<Option<Line>> = block.into_iter().map(Some).collect();
-            let mut block: Vec<Line> = order.into_iter().filter_map(|k| block[k].take()).collect();
+            if block[0].role == Role::Verse {
+                out.append(&mut in_rows(block));
+                continue;
+            }
+            let mut block = in_order(block, height, block_order);
             mark_paragraphs(&mut block);
             out.extend(block);
         }
-        mark_paragraphs(&mut loose);
-        out.append(&mut loose);
+        out.append(&mut read_loose(&mut loose, height));
     }
+    mark_centered(&mut out);
     out
+}
+
+/// Puts the lines of a block in order. Arabic beside English is a translation, read one column
+/// after the other.
+fn in_order(block: Vec<Line>, height: f32, usual: fn(&[BBox], f32) -> Vec<usize>) -> Vec<Line> {
+    let boxes: Vec<BBox> = block.iter().map(|l| l.bbox).collect();
+    let rtl = block.iter().filter(|l| is_rtl(&l.text)).count();
+    let translation = rtl >= 2 && block.len() - rtl >= 2;
+    let order = if translation { reading_order(&boxes, height) } else { usual(&boxes, height) };
+    let mut block: Vec<Option<Line>> = block.into_iter().map(Some).collect();
+    order.into_iter().filter_map(|k| block[k].take()).collect()
+}
+
+/// Takes the lines gathered so far, which are in reading order already.
+fn read_loose(loose: &mut Vec<Line>, height: f32) -> Vec<Line> {
+    let mut lines = in_order(std::mem::take(loose), height, |boxes, _| (0..boxes.len()).collect());
+    mark_paragraphs(&mut lines);
+    lines
+}
+
+/// Block numbers that no region of the layout has.
+const LOOSE: usize = usize::MAX;
+const POEMS: usize = usize::MAX / 2;
+
+fn poem_area(poem: &[Verse], lines: &[Line]) -> BBox {
+    let boxes = poem.iter().map(|&(a, b)| lines[a].bbox.union(&lines[b].bbox));
+    boxes.reduce(|a, b| a.union(&b)).expect("a poem has verses")
+}
+
+/// Orders a poem verse by verse. Its lines come in pairs: each first half has one second half.
+fn in_rows(lines: Vec<Line>) -> Vec<Line> {
+    let (mut firsts, mut seconds): (Vec<Line>, Vec<Line>) = lines.into_iter().partition(|l| l.starts_paragraph);
+    for half in [&mut firsts, &mut seconds] {
+        half.sort_by(|a, b| a.bbox.center_y().total_cmp(&b.bbox.center_y()));
+    }
+    firsts.into_iter().zip(seconds).flat_map(|(a, b)| [a, b]).collect()
+}
+
+/// Marks headings and short lines that stand in the middle of the text's width.
+fn mark_centered(lines: &mut [Line]) {
+    let text = |l: &&Line| matches!(l.role, Role::Body | Role::Heading | Role::Verse | Role::Footnote);
+    let Some(area) = lines.iter().filter(text).map(|l| l.bbox).reduce(|a, b| a.union(&b)) else { return };
+    let alone = |i: usize| {
+        let b = &lines[i].bbox;
+        lines.iter().enumerate().all(|(k, l)| k == i || l.bbox.overlap_y(b) < 0.3 * b.height())
+    };
+    let centered: Vec<bool> = (0..lines.len())
+        .map(|i| {
+            let b = &lines[i].bbox;
+            let (right, left) = (area.x1 - b.x1, b.x0 - area.x0);
+            matches!(lines[i].role, Role::Body | Role::Heading)
+                && lines[i].starts_paragraph
+                && lines.get(i + 1).is_none_or(|n| n.starts_paragraph || n.role != lines[i].role)
+                && right.min(left) > 0.15 * area.width()
+                && (right - left).abs() < 0.06 * area.width()
+                && alone(i)
+        })
+        .collect();
+    for (l, centered) in lines.iter_mut().zip(centered) {
+        if centered {
+            l.align = Some(Align::Center);
+        }
+    }
 }
 
 fn around(lines: &[Line]) -> BBox {
@@ -173,6 +255,8 @@ fn mark_paragraphs(block: &mut [Line]) {
         .iter()
         .map(|l| if rtl { l.bbox } else { BBox::new(-l.bbox.x1, l.bbox.y0, -l.bbox.x0, l.bbox.y1) })
         .collect();
+    // The later lines of a numbered note are often set in from its number, not new paragraphs.
+    let numbered = block.iter().any(begins_with_number);
     let mut from = 0;
     for i in 1..=boxes.len() {
         if i < boxes.len() && !changes_column(&boxes, i) {
@@ -187,9 +271,9 @@ fn mark_paragraphs(block: &mut [Line]) {
                 || is_rtl(&block[k - 1].text) != is_rtl(&block[k].text) && a.overlap_x(b) < size
                 || a.overlap_y(b) <= 0.5 * size
                     && (b.y0 - a.y1 > 1.2 * size
-                        || b.x1 < edges.x1 - 0.9 * size
+                        || !numbered && b.x1 < edges.x1 - 0.9 * size
                         || a.x0 > edges.x0 + 2.5 * size
-                        || begins_with_marker(&block[k]));
+                        || begins_with_number(&block[k]));
         }
         from = i;
     }
@@ -207,14 +291,8 @@ fn changes_column(boxes: &[BBox], i: usize) -> bool {
 }
 
 /// A footnote such as `(1) ...` always starts its own paragraph.
-fn begins_with_marker(line: &Line) -> bool {
-    if line.role != Role::Footnote {
-        return false;
-    }
-    let rest = line.text.trim_start_matches(['(', '[', '«', ' ']);
-    let digits = rest.chars().take_while(|c| c.is_numeric()).count();
-    let after = rest.chars().nth(digits);
-    (1..=3).contains(&digits) && matches!(after, Some(')' | ']' | '-' | '–' | '.' | ' ' | 'ـ' | '»'))
+fn begins_with_number(line: &Line) -> bool {
+    line.role == Role::Footnote && starts_with_number(&line.text)
 }
 
 #[cfg(test)]
@@ -222,17 +300,7 @@ mod tests {
     use super::*;
 
     fn line(x0: f32, y0: f32, x1: f32, role: Role, text: &str) -> (Option<usize>, Line) {
-        let line = Line {
-            id: 0,
-            bbox: BBox::new(x0, y0, x1, y0 + 20.0),
-            ocr_text: text.into(),
-            text: text.into(),
-            confidence: 1.0,
-            doubts: Vec::new(),
-            role,
-            starts_paragraph: false,
-            reviewed: false,
-        };
+        let line = Line { role, ..Line::new(BBox::new(x0, y0, x1, y0 + 20.0), text) };
         (Some(role as usize), line)
     }
 
@@ -270,5 +338,38 @@ mod tests {
         ]);
         let starts: Vec<_> = out.iter().map(|l| l.starts_paragraph).collect();
         assert_eq!(starts, [true, false, true]);
+    }
+
+    #[test]
+    fn a_poem_is_read_verse_by_verse_between_its_text() {
+        let verse = |y: f32, region, x: f32, text: &str| {
+            let (_, l) = line(x, y, x + 180., Role::Body, text);
+            (Some(region), l)
+        };
+        // The text above and below is one region; the halves were taken for two columns.
+        let out = arrange(vec![
+            line(0., 0., 400., Role::Body, "وقال في صباه وهو يذكر أيام الشباب"),
+            verse(30., 90, 220., "محبي قيامي"),
+            verse(60., 90, 220., "أرى من فرندي"),
+            verse(30., 91, 0., "سليما من القتل"),
+            verse(60., 91, 0., "جودة الصقل"),
+            line(0., 90., 400., Role::Body, "ثم قال بعد ذلك في موضع آخر من الكتاب"),
+        ]);
+        let got: Vec<_> = out.iter().map(|l| (l.text.as_str(), l.role, l.starts_paragraph)).collect();
+        assert_eq!(got[1], ("محبي قيامي", Role::Verse, true));
+        assert_eq!(got[2], ("سليما من القتل", Role::Verse, false));
+        assert_eq!(got[3], ("أرى من فرندي", Role::Verse, true));
+        assert_eq!(got[4], ("جودة الصقل", Role::Verse, false));
+        assert_eq!((got[5].1, got[5].2), (Role::Body, true));
+    }
+
+    #[test]
+    fn a_lone_heading_in_the_middle_is_centered() {
+        let out = arrange(vec![
+            line(150., 0., 250., Role::Heading, "عنوان"),
+            line(0., 40., 400., Role::Body, "سطر طويل"),
+            line(300., 70., 400., Role::Body, "آخر"),
+        ]);
+        assert_eq!(out.iter().map(|l| l.align).collect::<Vec<_>>(), [Some(Align::Center), None, None]);
     }
 }

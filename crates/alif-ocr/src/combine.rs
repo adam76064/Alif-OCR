@@ -3,6 +3,8 @@
 
 use crate::lens::LensLine;
 use crate::page::Found;
+use alif_core::bidi::is_rtl;
+use alif_core::BBox;
 
 pub(crate) fn combine(online: Vec<LensLine>, offline: Vec<Found>) -> Vec<Found> {
     let mut used = vec![false; offline.len()];
@@ -16,9 +18,16 @@ pub(crate) fn combine(online: Vec<LensLine>, offline: Vec<Found>) -> Vec<Found> 
             .collect();
         beside.iter().for_each(|&i| used[i] = true);
         beside.sort_by(|&a, &b| offline[b].bbox.x1.total_cmp(&offline[a].bbox.x1));
-        let other: Vec<&str> = beside.iter().flat_map(|&i| offline[i].text.split_whitespace()).collect();
-        let (text, doubts) = compare(&line.text, &other);
-        out.push(Found { bbox: line.bbox, text, confidence: 1.0, doubts });
+        let halves: Vec<&Found> = beside.iter().map(|&i| &offline[i]).collect();
+        for (bbox, text) in part(&line, &halves) {
+            let other: Vec<&str> = halves
+                .iter()
+                .filter(|h| h.bbox.overlap_x(&bbox) > 0.3 * h.bbox.width().min(bbox.width()))
+                .flat_map(|h| h.text.split_whitespace())
+                .collect();
+            let (text, doubts) = compare(&text, &other);
+            out.push(Found { bbox, text, confidence: 1.0, doubts });
+        }
     }
     // Lens sometimes leaves out a line. Only clear ones are taken, as the rest are often stains.
     let missed = offline.into_iter().zip(used).filter(|(f, used)| !used && f.confidence > 0.8).map(|(mut f, _)| {
@@ -27,6 +36,32 @@ pub(crate) fn combine(online: Vec<LensLine>, offline: Vec<Found>) -> Vec<Found> 
     });
     out.extend(missed);
     out
+}
+
+/// Lens reads the two halves of a verse, or lines of two columns, as one line. When the built-in reader found a
+/// clear gap between them, the line is parted at the word where the second one begins.
+/// `beside` runs from right to left.
+fn part(line: &LensLine, beside: &[&Found]) -> Vec<(BBox, String)> {
+    let whole = || vec![(line.bbox, line.text.clone())];
+    let [right, left] = beside else { return whole() };
+    if right.bbox.x0 - left.bbox.x1 < 0.1 * right.bbox.height() || !is_rtl(&line.text) {
+        return whole();
+    }
+    let words: Vec<&str> = line.text.split_whitespace().collect();
+    let first = right.text.split_whitespace().count();
+    let a: Vec<String> = words.iter().map(|w| letters(w)).collect();
+    let b: Vec<String> = right.text.split_whitespace().chain(left.text.split_whitespace()).map(letters).collect();
+    let pairs: Vec<_> = common(&a, &b).into_iter().filter(|p| !a[p.0].is_empty()).collect();
+    let before = pairs.iter().rev().find(|p| p.1 < first);
+    let after = pairs.iter().find(|p| p.1 >= first);
+    let (Some(before), Some(after)) = (before, after) else { return whole() };
+    // Words only one reader saw stand between the last sure word on one side and the first on the other.
+    let at = (after.0.saturating_sub(after.1 - first)).max(before.0 + 1);
+    let b = &line.bbox;
+    vec![
+        (BBox::new(right.bbox.x0, b.y0, b.x1.max(right.bbox.x0), b.y1), words[..at].join(" ")),
+        (BBox::new(b.x0.min(left.bbox.x1), b.y0, left.bbox.x1, b.y1), words[at..].join(" ")),
+    ]
 }
 
 /// Returns the text of Lens and the words the other reader disagrees with. Lens often drops
@@ -138,7 +173,6 @@ fn common(a: &[String], b: &[String]) -> Vec<(usize, usize)> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use alif_core::BBox;
 
     #[test]
     fn different_words_are_doubtful_and_tashkeel_is_kept() {
@@ -160,5 +194,21 @@ mod tests {
         let out = combine(lens, vec![found(0., "سطر أول", 0.99), found(30., "سطر ثان", 0.95), found(60., "لل", 0.4)]);
         assert_eq!(out.len(), 2);
         assert_eq!((out[0].doubts.len(), out[1].text.as_str(), &out[1].doubts[..]), (0, "سطر ثان", &[0u32, 1][..]));
+    }
+
+    #[test]
+    fn a_verse_read_as_one_line_is_parted() {
+        let found = |x: f32, text: &str| Found {
+            bbox: BBox::new(x, 0., x + 180., 20.),
+            text: text.into(),
+            confidence: 0.99,
+            doubts: vec![],
+        };
+        let lens = LensLine {
+            bbox: BBox::new(2., 1., 398., 19.), text: "أرى من فرندي قطعة وجودة ضرب الهام".into()
+        };
+        let out = combine(vec![lens], vec![found(0., "وحوده ضرب الهام"), found(220., "أرى من فرندي قطعة")]);
+        let got: Vec<_> = out.iter().map(|f| (f.text.as_str(), f.bbox.x0, f.bbox.x1, f.doubts.len())).collect();
+        assert_eq!(got, [("أرى من فرندي قطعة", 220., 398., 0), ("وجودة ضرب الهام", 2., 180., 1)]);
     }
 }

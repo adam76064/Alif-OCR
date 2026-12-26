@@ -16,6 +16,8 @@ pub enum Role {
     Matn,
     Sharh,
     Marginalia,
+    /// Half of a verse. The first half starts a paragraph and the second half continues it.
+    Verse,
 }
 
 impl Role {
@@ -32,10 +34,36 @@ impl Role {
             Role::Matn => "matn",
             Role::Sharh => "sharh",
             Role::Marginalia => "marginalia",
+            Role::Verse => "verse",
         }
     }
 
     pub fn parse(s: &str) -> Option<Role> {
+        serde_json::from_value(serde_json::Value::String(s.to_owned())).ok()
+    }
+}
+
+/// Where a paragraph sits between the margins. `Start` is the right side for Arabic.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Align {
+    Start,
+    Center,
+    End,
+    Justify,
+}
+
+impl Align {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Align::Start => "start",
+            Align::Center => "center",
+            Align::End => "end",
+            Align::Justify => "justify",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Align> {
         serde_json::from_value(serde_json::Value::String(s.to_owned())).ok()
     }
 }
@@ -55,7 +83,32 @@ pub struct Line {
     pub doubts: Vec<u32>,
     pub role: Role,
     pub starts_paragraph: bool,
+    /// `None` leaves it to the kind of text. The first line decides for its paragraph.
+    #[serde(default)]
+    pub align: Option<Align>,
+    #[serde(default)]
+    pub bold: bool,
     pub reviewed: bool,
+}
+
+impl Line {
+    /// A plain line of text that nobody has looked at yet.
+    pub fn new(bbox: BBox, text: impl Into<String>) -> Self {
+        let text = text.into();
+        Self {
+            id: 0,
+            bbox,
+            ocr_text: text.clone(),
+            text,
+            confidence: 1.0,
+            doubts: Vec::new(),
+            role: Role::Body,
+            starts_paragraph: false,
+            align: None,
+            bold: false,
+            reviewed: false,
+        }
+    }
 }
 
 /// One page, with its lines in reading order.

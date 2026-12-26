@@ -3,6 +3,7 @@
 mod book;
 mod combine;
 mod english;
+mod gutters;
 mod image_ops;
 mod layout;
 mod lens;

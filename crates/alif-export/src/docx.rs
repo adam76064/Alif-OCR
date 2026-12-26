@@ -1,31 +1,47 @@
 //! A small Word file writer. Arabic is stored the way Word itself does it: right-to-left
 //! paragraphs, with every run marked by its direction.
 
-use crate::text::paragraphs;
 use alif_core::bidi::is_rtl;
-use alif_core::{Page, Role};
+use alif_core::notes::starts_with_number;
+use alif_core::{link_notes, paragraphs, Align, Note, Page, Paragraph, Role};
 use anyhow::{Context, Result};
 use std::fmt::Write as _;
 use std::fs::File;
 use std::io::{BufWriter, Write};
+use std::ops::Range;
 use std::path::Path;
 use zip::write::SimpleFileOptions;
 use zip::ZipWriter;
 
 const TYPES: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/></Types>"#;
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/><Override PartName="/word/settings.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml"/><Override PartName="/word/footnotes.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footnotes+xml"/></Types>"#;
 
 const RELS: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>"#;
 
 const DOCUMENT_RELS: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>"#;
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings" Target="settings.xml"/><Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/footnotes" Target="footnotes.xml"/></Relationships>"#;
+
+const SETTINGS: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:settings xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:footnotePr><w:numRestart w:val="eachPage"/><w:footnote w:id="-1"/><w:footnote w:id="0"/></w:footnotePr><w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/></w:compat></w:settings>"#;
+
+/// Word asks for these two: the line above the notes, and the one above a note that goes on.
+const SEPARATORS: &str = r#"<w:footnote w:type="separator" w:id="-1"><w:p><w:pPr><w:bidi/><w:spacing w:after="0" w:line="240" w:lineRule="auto"/></w:pPr><w:r><w:separator/></w:r></w:p></w:footnote><w:footnote w:type="continuationSeparator" w:id="0"><w:p><w:pPr><w:bidi/><w:spacing w:after="0" w:line="240" w:lineRule="auto"/></w:pPr><w:r><w:continuationSeparator/></w:r></w:p></w:footnote>"#;
+
+/// A table without lines: first half, a gap, second half.
+const VERSES: &str = r#"<w:tbl><w:tblPr><w:bidiVisual/><w:tblW w:w="5000" w:type="pct"/><w:jc w:val="center"/><w:tblLayout w:type="fixed"/></w:tblPr><w:tblGrid><w:gridCol w:w="4600"/><w:gridCol w:w="438"/><w:gridCol w:w="4600"/></w:tblGrid>"#;
+
+/// A paragraph too small to see, for where Word needs one.
+const TINY: &str = r#"<w:spacing w:before="0" w:after="0" w:line="20" w:lineRule="exact"/></w:pPr></w:p>"#;
 
 const STYLES: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman" w:cs="Times New Roman"/><w:sz w:val="26"/><w:szCs w:val="30"/><w:lang w:val="en-US" w:bidi="ar-SA"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:after="120" w:line="300" w:lineRule="auto"/></w:pPr></w:pPrDefault></w:docDefaults>
 <w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/></w:style>
 <w:style w:type="paragraph" w:styleId="Heading1"><w:name w:val="heading 1"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:pPr><w:keepNext/><w:spacing w:before="240"/><w:outlineLvl w:val="0"/></w:pPr><w:rPr><w:b/><w:bCs/><w:sz w:val="32"/><w:szCs w:val="36"/></w:rPr></w:style>
 <w:style w:type="paragraph" w:styleId="PageNote"><w:name w:val="Page Note"/><w:basedOn w:val="Normal"/><w:pPr><w:spacing w:after="40"/></w:pPr><w:rPr><w:sz w:val="20"/><w:szCs w:val="24"/></w:rPr></w:style>
+<w:style w:type="paragraph" w:styleId="FootnoteText"><w:name w:val="footnote text"/><w:basedOn w:val="Normal"/><w:pPr><w:spacing w:after="40"/></w:pPr><w:rPr><w:sz w:val="20"/><w:szCs w:val="24"/></w:rPr></w:style>
+<w:style w:type="character" w:styleId="FootnoteReference"><w:name w:val="footnote reference"/><w:rPr><w:vertAlign w:val="superscript"/></w:rPr></w:style>
+<w:style w:type="paragraph" w:styleId="Verse"><w:name w:val="Verse"/><w:basedOn w:val="Normal"/><w:pPr><w:spacing w:after="60"/></w:pPr></w:style>
 <w:style w:type="paragraph" w:styleId="Caption"><w:name w:val="caption"/><w:basedOn w:val="Normal"/><w:pPr><w:jc w:val="center"/></w:pPr><w:rPr><w:sz w:val="22"/><w:szCs w:val="26"/></w:rPr></w:style>
 </w:styles>"#;
 
@@ -35,12 +51,15 @@ pub fn write_docx(pages: &[Page], path: &Path) -> Result<()> {
     let part = path.with_extension("docx.part");
     let write = || -> Result<()> {
         let mut zip = ZipWriter::new(BufWriter::new(File::create(&part)?));
+        let (document, footnotes) = document(pages);
         let files = [
             ("[Content_Types].xml", TYPES),
             ("_rels/.rels", RELS),
             ("word/_rels/document.xml.rels", DOCUMENT_RELS),
             ("word/styles.xml", STYLES),
-            ("word/document.xml", &document(pages)),
+            ("word/settings.xml", SETTINGS),
+            ("word/footnotes.xml", &footnotes),
+            ("word/document.xml", &document),
         ];
         for (name, content) in files {
             zip.start_file(name, SimpleFileOptions::default())?;
@@ -55,45 +74,176 @@ pub fn write_docx(pages: &[Page], path: &Path) -> Result<()> {
         .with_context(|| format!("cannot save {}", path.display()))
 }
 
-fn document(pages: &[Page]) -> String {
-    let mut x = String::from(
-        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>"#,
-    );
+/// The text of the book and its footnotes.
+fn document(pages: &[Page]) -> (String, String) {
+    const OPEN: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+"#;
+    const SPACE: &str = r#"xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main""#;
+    let mut book = Book {
+        body: format!("{OPEN}<w:document {SPACE}><w:body>"),
+        notes: format!("{OPEN}<w:footnotes {SPACE}>{SEPARATORS}"),
+        count: 0,
+        numbered: true,
+    };
     for (n, page) in pages.iter().enumerate() {
-        let mut new_page = n > 0;
-        let mut in_notes = false;
-        let list = paragraphs(page);
-        if list.is_empty() {
-            let _ = write!(x, "<w:p>{}</w:p>", if new_page { "<w:pPr><w:pageBreakBefore/></w:pPr>" } else { "" });
+        book.page(page, n > 0);
+    }
+    book.body.push_str(r#"<w:sectPr><w:footnotePr><w:numRestart w:val="eachPage"/></w:footnotePr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1134" w:right="1134" w:bottom="1134" w:left="1134" w:header="567" w:footer="567" w:gutter="0"/><w:bidi/></w:sectPr></w:body></w:document>"#);
+    book.notes.push_str("</w:footnotes>");
+    (book.body, book.notes)
+}
+
+struct Book {
+    body: String,
+    notes: String,
+    count: usize,
+    /// Whether Word numbers the notes of this page itself.
+    numbered: bool,
+}
+
+impl Book {
+    fn page(&mut self, page: &Page, mut new_page: bool) {
+        let text = link_notes(paragraphs(page));
+        // Word's own numbers are used unless they could clash with a note that is still plain
+        // text, or the book marks its notes with stars. Then the book's marks are kept.
+        self.numbered = text.notes.iter().all(|n| !n.mark.contains('*'))
+            && !text.paragraphs.iter().any(|p| p.role == Role::Footnote && starts_with_number(&p.text));
+        if text.paragraphs.is_empty() {
+            let _ =
+                write!(self.body, "<w:p>{}</w:p>", if new_page { "<w:pPr><w:pageBreakBefore/></w:pPr>" } else { "" });
         }
-        for p in list {
-            let rtl = is_rtl(&p.text) || !p.text.contains(|c: char| c.is_alphabetic());
-            x.push_str("<w:p><w:pPr>");
-            match p.role {
-                Role::Heading => x.push_str(r#"<w:pStyle w:val="Heading1"/>"#),
-                Role::Footnote => x.push_str(r#"<w:pStyle w:val="PageNote"/>"#),
-                Role::Caption => x.push_str(r#"<w:pStyle w:val="Caption"/>"#),
-                _ => {}
+        let (mut in_notes, mut in_verses) = (false, false);
+        for (i, p) in text.paragraphs.iter().enumerate() {
+            let notes: Vec<&Note> = text.notes.iter().filter(|n| n.paragraph == i).collect();
+            let halves = p.text.split_once('\t').filter(|_| p.role == Role::Verse);
+            if in_verses && halves.is_none() {
+                self.body.push_str("</w:tbl>");
+                in_verses = false;
             }
+            if let Some((first, _)) = halves {
+                if !std::mem::replace(&mut in_verses, true) {
+                    if std::mem::take(&mut new_page) {
+                        let _ = write!(self.body, "<w:p><w:pPr><w:pageBreakBefore/>{TINY}");
+                    }
+                    self.body.push_str(VERSES);
+                }
+                self.verse(p, first.len(), &notes);
+                continue;
+            }
+            let mut extra = String::new();
             if std::mem::take(&mut new_page) {
-                x.push_str("<w:pageBreakBefore/>");
+                extra.push_str("<w:pageBreakBefore/>");
             }
             if p.role == Role::Footnote && !std::mem::replace(&mut in_notes, true) {
-                x.push_str(r#"<w:pBdr><w:top w:val="single" w:sz="4" w:space="4" w:color="auto"/></w:pBdr>"#);
+                extra.push_str(r#"<w:pBdr><w:top w:val="single" w:sz="4" w:space="4" w:color="auto"/></w:pBdr>"#);
             }
-            if rtl {
-                x.push_str("<w:bidi/>");
-            }
-            x.push_str("</w:pPr>");
-            for (run_rtl, text) in runs(&p.text, rtl) {
-                let mark = if run_rtl { "<w:rPr><w:rtl/></w:rPr>" } else { "" };
-                let _ = write!(x, r#"<w:r>{mark}<w:t xml:space="preserve">{}</w:t></w:r>"#, escape(&text));
-            }
-            x.push_str("</w:p>");
+            self.body.push_str(&opening(p, style(p.role), &extra));
+            self.pieces(p, 0..p.text.len(), &notes);
+            self.body.push_str("</w:p>");
+        }
+        if in_verses {
+            let _ = write!(self.body, "</w:tbl><w:p><w:pPr>{TINY}");
         }
     }
-    x.push_str(r#"<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1134" w:right="1134" w:bottom="1134" w:left="1134" w:header="567" w:footer="567" w:gutter="0"/><w:bidi/></w:sectPr></w:body></w:document>"#);
+
+    fn verse(&mut self, p: &Paragraph, half: usize, notes: &[&Note]) {
+        self.body.push_str("<w:tr>");
+        for (k, part) in [0..half, half..half, half + 1..p.text.len()].into_iter().enumerate() {
+            let width = if k == 1 { 438 } else { 4600 };
+            let _ = write!(self.body, r#"<w:tc><w:tcPr><w:tcW w:w="{width}" w:type="dxa"/></w:tcPr>"#);
+            self.body.push_str(&opening(p, Some("Verse"), ""));
+            self.pieces(p, part, notes);
+            self.body.push_str("</w:p></w:tc>");
+        }
+        self.body.push_str("</w:tr>");
+    }
+
+    /// Writes a part of a paragraph, with the marks of its notes turned into real ones.
+    fn pieces(&mut self, p: &Paragraph, part: Range<usize>, notes: &[&Note]) {
+        let rtl = right_to_left(&p.text);
+        let mut from = part.start;
+        for note in notes.iter().filter(|n| part.start <= n.place.start && n.place.end <= part.end) {
+            self.body.push_str(&text_runs(&p.text[from..note.place.start], rtl, p.bold));
+            self.note(note);
+            from = note.place.end;
+        }
+        self.body.push_str(&text_runs(&p.text[from..part.end], rtl, p.bold));
+    }
+
+    fn note(&mut self, note: &Note) {
+        self.count += 1;
+        let id = self.count;
+        let look = r#"<w:rPr><w:rStyle w:val="FootnoteReference"/><w:rtl/></w:rPr>"#;
+        let mark = escape(&note.mark);
+        let (link, mark) = if self.numbered {
+            (format!(r#"<w:footnoteReference w:id="{id}"/>"#), "<w:footnoteRef/>".to_owned())
+        } else {
+            let mark = format!("<w:t>{mark}</w:t>");
+            (format!(r#"<w:footnoteReference w:customMarkFollows="1" w:id="{id}"/>{mark}"#), mark)
+        };
+        let _ = write!(self.body, "<w:r>{look}{link}</w:r>");
+        let _ = write!(self.notes, r#"<w:footnote w:id="{id}">"#);
+        for (k, p) in note.text.iter().enumerate() {
+            self.notes.push_str(&opening(p, Some("FootnoteText"), ""));
+            let rtl = right_to_left(&p.text);
+            if k == 0 {
+                let _ = write!(self.notes, r#"<w:r>{look}{mark}</w:r>{}"#, text_runs(" ", rtl, false));
+            }
+            self.notes.push_str(&text_runs(&p.text, rtl, p.bold));
+            self.notes.push_str("</w:p>");
+        }
+        self.notes.push_str("</w:footnote>");
+    }
+}
+
+fn right_to_left(text: &str) -> bool {
+    is_rtl(text) || !text.contains(|c: char| c.is_alphabetic())
+}
+
+fn style(role: Role) -> Option<&'static str> {
+    match role {
+        Role::Heading => Some("Heading1"),
+        Role::Footnote => Some("PageNote"),
+        Role::Caption => Some("Caption"),
+        Role::Verse => Some("Verse"),
+        _ => None,
+    }
+}
+
+/// Starts a paragraph. Word wants these settings in exactly this order.
+fn opening(p: &Paragraph, style: Option<&str>, extra: &str) -> String {
+    let mut x = String::from("<w:p><w:pPr>");
+    if let Some(style) = style {
+        let _ = write!(x, r#"<w:pStyle w:val="{style}"/>"#);
+    }
+    x.push_str(extra);
+    if right_to_left(&p.text) {
+        x.push_str("<w:bidi/>");
+    }
+    // In a right-to-left paragraph Word calls the right side "left".
+    let side = match p.align {
+        Some(Align::Start) => Some("left"),
+        Some(Align::Center) => Some("center"),
+        Some(Align::End) => Some("right"),
+        Some(Align::Justify) => Some("both"),
+        None if matches!(p.role, Role::Body | Role::Footnote) => Some("both"),
+        None => None,
+    };
+    if let Some(side) = side {
+        let _ = write!(x, r#"<w:jc w:val="{side}"/>"#);
+    }
+    x.push_str("</w:pPr>");
+    x
+}
+
+fn text_runs(text: &str, rtl: bool, bold: bool) -> String {
+    let mut x = String::new();
+    let bold = if bold { "<w:b/><w:bCs/>" } else { "" };
+    for (run_rtl, text) in runs(text, rtl) {
+        let look = format!("{bold}{}", if run_rtl { "<w:rtl/>" } else { "" });
+        let look = if look.is_empty() { look } else { format!("<w:rPr>{look}</w:rPr>") };
+        let _ = write!(x, r#"<w:r>{look}<w:t xml:space="preserve">{}</w:t></w:r>"#, escape(&text));
+    }
     x
 }
 
@@ -164,15 +314,24 @@ fn escape(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::text::tests::page;
+    use alif_core::{BBox, Line};
+
+    fn page(lines: &[(Role, bool, &str)]) -> Page {
+        let line = |&(role, starts_paragraph, text): &(Role, bool, &str)| Line {
+            role,
+            starts_paragraph,
+            ..Line::new(BBox::new(0., 0., 1., 1.), text)
+        };
+        Page { index: 0, width: 1, height: 1, lines: lines.iter().map(line).collect() }
+    }
 
     #[test]
     fn directions_are_marked() {
-        let x =
+        let (x, _) =
             document(&[page(&[(Role::Body, true, "قال word ثم <قام> & جلس"), (Role::Body, true, "English only 12")])]);
-        assert!(x.contains(r#"<w:bidi/></w:pPr><w:r><w:rPr><w:rtl/></w:rPr><w:t xml:space="preserve">قال </w:t></w:r><w:r><w:t xml:space="preserve">word</w:t></w:r>"#), "{x}");
+        assert!(x.contains(r#"<w:bidi/><w:jc w:val="both"/></w:pPr><w:r><w:rPr><w:rtl/></w:rPr><w:t xml:space="preserve">قال </w:t></w:r><w:r><w:t xml:space="preserve">word</w:t></w:r>"#), "{x}");
         assert!(x.contains("&lt;قام&gt; &amp; جلس"));
-        assert!(x.contains(r#"<w:p><w:pPr></w:pPr><w:r><w:t xml:space="preserve">English only 12</w:t></w:r></w:p>"#));
+        assert!(x.contains(r#"<w:p><w:pPr><w:jc w:val="both"/></w:pPr><w:r><w:t xml:space="preserve">English only 12</w:t></w:r></w:p>"#));
     }
 
     #[test]
@@ -186,7 +345,27 @@ mod tests {
 
     #[test]
     fn empty_pages_and_control_characters_are_fine() {
-        let x = document(&[page(&[]), page(&[(Role::Body, true, "a\u{1}b")])]);
+        let (x, _) = document(&[page(&[]), page(&[(Role::Body, true, "a\u{1}b")])]);
         assert!(x.contains("ab") && x.contains("pageBreakBefore"));
+    }
+
+    #[test]
+    fn verses_and_notes() {
+        let verse = [
+            (Role::Verse, true, "أرى من فرندي"),
+            (Role::Verse, false, "جودة الصقل١"),
+            (Role::Footnote, true, "١ الفرند : جوهر"),
+            (Role::Footnote, true, "٢ بلا موضع"),
+        ];
+        let (x, _) = document(&[page(&verse[..3])]);
+        assert!(x.contains(r#"جودة الصقل</w:t></w:r><w:r><w:rPr><w:rStyle w:val="FootnoteReference"/><w:rtl/></w:rPr><w:footnoteReference w:id="1"/></w:r>"#), "{x}");
+        // The second note has no place in the text, so the book's own numbers are kept.
+        let (x, notes) = document(&[page(&verse), page(&verse[..2])]);
+        assert_eq!((x.matches("<w:tbl>").count(), x.matches("</w:tbl>").count()), (2, 2));
+        assert!(x.contains(r#"جودة الصقل</w:t></w:r><w:r><w:rPr><w:rStyle w:val="FootnoteReference"/><w:rtl/></w:rPr><w:footnoteReference w:customMarkFollows="1" w:id="1"/><w:t>١</w:t></w:r>"#), "{x}");
+        assert!(notes.contains("الفرند : جوهر") && !x.contains("جوهر"));
+        assert!(x.contains("٢ بلا موضع") && !notes.contains("بلا موضع"));
+        // Word calls a file broken when a table is the last thing before the page settings.
+        assert!(!x.contains("</w:tbl><w:sectPr>"));
     }
 }

@@ -4,9 +4,14 @@
 pub mod bidi;
 pub mod geom;
 pub mod model;
+pub mod notes;
 pub mod order;
+pub mod paragraphs;
 pub mod project;
+pub mod verse;
 
 pub use geom::BBox;
-pub use model::{Line, Page, Role};
+pub use model::{Align, Line, Page, Role};
+pub use notes::{link_notes, Note, PageText};
+pub use paragraphs::{paragraphs, Paragraph};
 pub use project::Project;

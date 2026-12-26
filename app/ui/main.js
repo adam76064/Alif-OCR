@@ -190,6 +190,8 @@ async function showBook(fromFile = false) {
   $("save").disabled = $("undo").disabled = false;
   $("title").textContent = book.title;
   $("lines").replaceChildren();
+  $("boxes").replaceChildren();
+  $("image").removeAttribute("src");
   showPages();
   if (book.pages.length) await showPage(book.pages[0].id);
 }
@@ -272,7 +274,8 @@ async function showPage(id, line) {
   const moved = current?.id !== id;
   current = { id, page };
   if (moved) {
-    $("image").src = convertFileSrc(String(id), "page");
+    // Every book numbers its pages from 1, so the book is part of the address.
+    $("image").src = `${convertFileSrc(String(id), "page")}?${encodeURIComponent(book.path)}`;
     $("scroll").scrollTop = 0;
     $("text-side").scrollTop = 0;
   }

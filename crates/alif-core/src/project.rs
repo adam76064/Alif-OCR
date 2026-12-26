@@ -1,14 +1,15 @@
 //! A book is one SQLite file. Every edit is saved at once, the original OCR text is kept, and
 //! undo survives closing the app.
 
-use crate::{BBox, Line, Page, Role};
+use crate::verse::verse_starts;
+use crate::{Align, BBox, Line, Page, Role};
 use anyhow::{bail, Context, Result};
 use rusqlite::{params, Connection, OptionalExtension};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::path::Path;
 
-/// 2 added `line.doubts`, 3 added `page.wanted`.
-const FORMAT: i64 = 3;
+/// 2 added `line.doubts`, 3 added `page.wanted`, 4 added `line.align`, `line.bold` and undo for them.
+const FORMAT: i64 = 4;
 
 const SCHEMA: &str = "
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -33,14 +34,18 @@ CREATE TABLE line (
     doubts TEXT NOT NULL DEFAULT '[]',
     role TEXT NOT NULL,
     starts_paragraph INTEGER NOT NULL,
-    reviewed INTEGER NOT NULL DEFAULT 0
+    reviewed INTEGER NOT NULL DEFAULT 0,
+    align TEXT,
+    bold INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX line_page ON line(page_id, position);
 CREATE TABLE edit (
     id INTEGER PRIMARY KEY,
     line_id INTEGER NOT NULL REFERENCES line(id) ON DELETE CASCADE,
     old_text TEXT NOT NULL,
-    old_reviewed INTEGER NOT NULL
+    old_reviewed INTEGER NOT NULL,
+    old_format TEXT,
+    batch INTEGER
 );
 ";
 
@@ -64,13 +69,24 @@ pub struct PageInfo {
 }
 
 /// How a page is to be read.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Reader {
     /// The built-in models, on this computer.
     Offline,
     /// Google Lens. The page picture is sent to Google.
     Lens,
+}
+
+/// A change to how lines look or what they are.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Format {
+    Role(Role),
+    Align(Option<Align>),
+    Bold(bool),
+    /// Whether the line starts a paragraph or goes on with the one before it.
+    Starts(bool),
 }
 
 impl Reader {
@@ -186,12 +202,12 @@ impl Project {
         tx.execute("DELETE FROM line WHERE page_id = ?1", [page_id])?;
         for (k, l) in lines.iter().enumerate() {
             tx.execute(
-                "INSERT INTO line (page_id, position, x0, y0, x1, y1, ocr_text, text, confidence, role, starts_paragraph, reviewed, doubts)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+                "INSERT INTO line (page_id, position, x0, y0, x1, y1, ocr_text, text, confidence, role, starts_paragraph, reviewed, doubts, align, bold)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
                 params![
                     page_id, k as i64, l.bbox.x0, l.bbox.y0, l.bbox.x1, l.bbox.y1, l.ocr_text, l.text,
                     l.confidence, l.role.as_str(), l.starts_paragraph, l.reviewed,
-                    serde_json::to_string(&l.doubts)?
+                    serde_json::to_string(&l.doubts)?, l.align.map(Align::as_str), l.bold
                 ],
             )?;
         }
@@ -217,7 +233,7 @@ impl Project {
                 Ok((r.get(0)?, r.get(1)?, r.get(2)?))
             })?;
         let mut q = self.db.prepare(
-            "SELECT id, x0, y0, x1, y1, ocr_text, text, confidence, role, starts_paragraph, reviewed, doubts
+            "SELECT id, x0, y0, x1, y1, ocr_text, text, confidence, role, starts_paragraph, reviewed, doubts, align, bold
              FROM line WHERE page_id = ?1 ORDER BY position",
         )?;
         let lines = q
@@ -234,6 +250,8 @@ impl Project {
                     role: Role::parse(&role).unwrap_or(Role::Body),
                     starts_paragraph: r.get(9)?,
                     reviewed: r.get(10)?,
+                    align: r.get::<_, Option<String>>(12)?.and_then(|a| Align::parse(&a)),
+                    bold: r.get(13)?,
                 })
             })?
             .collect::<rusqlite::Result<_>>()?;
@@ -260,19 +278,72 @@ impl Project {
         Ok(())
     }
 
-    /// Takes back the latest edit and returns the line it belonged to.
+    /// Changes how lines look, in one step that undo takes back whole.
+    pub fn format_lines(&mut self, ids: &[i64], format: Format) -> Result<()> {
+        let tx = self.db.transaction()?;
+        let batch: i64 = tx.query_row("SELECT COALESCE(MAX(id), 0) + 1 FROM edit", [], |r| r.get(0))?;
+        for id in ids {
+            tx.execute(
+                "INSERT INTO edit (line_id, old_text, old_reviewed, batch, old_format)
+                 SELECT id, text, reviewed, ?2, json_array(role, starts_paragraph, align, bold) FROM line WHERE id = ?1",
+                params![id, batch],
+            )?;
+            match format {
+                Format::Role(role) => {
+                    tx.execute("UPDATE line SET role = ?2 WHERE id = ?1", params![id, role.as_str()])?
+                }
+                Format::Align(align) => {
+                    tx.execute("UPDATE line SET align = ?2 WHERE id = ?1", params![id, align.map(Align::as_str)])?
+                }
+                Format::Bold(bold) => tx.execute("UPDATE line SET bold = ?2 WHERE id = ?1", params![id, bold])?,
+                Format::Starts(starts) => {
+                    tx.execute("UPDATE line SET starts_paragraph = ?2 WHERE id = ?1", params![id, starts])?
+                }
+            };
+        }
+        if format == Format::Role(Role::Verse) {
+            let lines = ids
+                .iter()
+                .map(|id| {
+                    tx.query_row("SELECT x0, y0, x1, y1 FROM line WHERE id = ?1", [id], |r| {
+                        Ok(Line::new(BBox::new(r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?), ""))
+                    })
+                })
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            for (id, starts) in ids.iter().zip(verse_starts(&lines)) {
+                tx.execute("UPDATE line SET starts_paragraph = ?2 WHERE id = ?1", params![id, starts])?;
+            }
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Takes back the latest change and returns the first line it was on.
     pub fn undo(&mut self) -> Result<Option<i64>> {
         let tx = self.db.transaction()?;
-        let last: Option<(i64, i64, String, bool)> = tx
-            .query_row("SELECT id, line_id, old_text, old_reviewed FROM edit ORDER BY id DESC LIMIT 1", [], |r| {
-                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
-            })
+        let last: Option<(i64, Option<i64>)> = tx
+            .query_row("SELECT id, batch FROM edit ORDER BY id DESC LIMIT 1", [], |r| Ok((r.get(0)?, r.get(1)?)))
             .optional()?;
-        let Some((edit, line, text, reviewed)) = last else { return Ok(None) };
-        tx.execute("UPDATE line SET text = ?2, reviewed = ?3 WHERE id = ?1", params![line, text, reviewed])?;
-        tx.execute("DELETE FROM edit WHERE id = ?1", [edit])?;
+        let Some((edit, batch)) = last else { return Ok(None) };
+        let first = batch.unwrap_or(edit);
+        // Newest first, so a line changed twice ends as it was before both.
+        let edits = tx
+            .prepare("SELECT line_id, old_text, old_reviewed, old_format FROM edit WHERE id >= ?1 ORDER BY id DESC")?
+            .query_map([first], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
+            .collect::<rusqlite::Result<Vec<(i64, String, bool, Option<String>)>>>()?;
+        for (line, text, reviewed, format) in &edits {
+            tx.execute("UPDATE line SET text = ?2, reviewed = ?3 WHERE id = ?1", params![line, text, reviewed])?;
+            if let Some(format) = format {
+                tx.execute(
+                    "UPDATE line SET role = ?2 ->> 0, starts_paragraph = ?2 ->> 1, align = ?2 ->> 2, bold = ?2 ->> 3
+                     WHERE id = ?1",
+                    params![line, format],
+                )?;
+            }
+        }
+        tx.execute("DELETE FROM edit WHERE id >= ?1", [first])?;
         tx.commit()?;
-        Ok(Some(line))
+        Ok(edits.last().map(|e| e.0))
     }
 }
 
@@ -287,6 +358,14 @@ fn upgrade(db: &mut Connection) -> Result<()> {
         tx.execute_batch(
             "ALTER TABLE page ADD COLUMN wanted TEXT;
              UPDATE page SET wanted = 'offline' WHERE engine IS NULL AND error IS NULL;",
+        )?;
+    }
+    if format < 4 {
+        tx.execute_batch(
+            "ALTER TABLE line ADD COLUMN align TEXT;
+             ALTER TABLE line ADD COLUMN bold INTEGER NOT NULL DEFAULT 0;
+             ALTER TABLE edit ADD COLUMN old_format TEXT;
+             ALTER TABLE edit ADD COLUMN batch INTEGER;",
         )?;
     }
     tx.pragma_update(None, "user_version", FORMAT)?;
@@ -306,16 +385,37 @@ mod tests {
 
     fn line(text: &str) -> Line {
         Line {
-            id: 0,
-            bbox: BBox::new(1., 2., 30., 14.),
-            ocr_text: text.into(),
-            text: text.into(),
             confidence: 0.9,
-            doubts: Vec::new(),
             role: Role::Footnote,
             starts_paragraph: true,
-            reviewed: false,
+            ..Line::new(BBox::new(1., 2., 30., 14.), text)
         }
+    }
+
+    #[test]
+    fn formatting_is_undone_in_one_step() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut p = Project::create(&dir.path().join("a.alif"), "t").unwrap();
+        let page = p.add_page(b"1", 1, 1, Reader::Offline).unwrap();
+        let left = Line { bbox: BBox::new(1., 2., 14., 14.), ..line("ب") };
+        let right = Line { bbox: BBox::new(16., 2., 30., 14.), ..line("أ") };
+        p.set_page_result(page, "test", &[right, left, line("ج")]).unwrap();
+        let before = p.page(page).unwrap().lines;
+        let ids: Vec<i64> = before.iter().map(|l| l.id).collect();
+        p.edit_line(ids[1], "بب").unwrap();
+        p.format_lines(&ids[..2], Format::Role(Role::Verse)).unwrap();
+        p.format_lines(&ids[2..], Format::Align(Some(Align::Center))).unwrap();
+        p.format_lines(&ids[2..], Format::Bold(true)).unwrap();
+        let l = p.page(page).unwrap().lines;
+        assert_eq!((l[0].role, l[0].starts_paragraph), (Role::Verse, true));
+        assert_eq!((l[1].role, l[1].starts_paragraph), (Role::Verse, false));
+        assert_eq!((l[2].align, l[2].bold, l[2].role), (Some(Align::Center), true, Role::Footnote));
+        assert_eq!(p.undo().unwrap(), Some(ids[2]));
+        assert_eq!(p.undo().unwrap(), Some(ids[2]));
+        assert_eq!(p.undo().unwrap(), Some(ids[0]));
+        assert_eq!(p.page(page).unwrap().lines[1].text, "بب");
+        assert_eq!(p.undo().unwrap(), Some(ids[1]));
+        assert_eq!(p.page(page).unwrap().lines, before);
     }
 
     #[test]
@@ -396,7 +496,9 @@ mod tests {
         p.set_page_result(page, "test", &[line("أ")]).unwrap();
         p.add_page(b"2", 1, 1, Reader::Lens).unwrap();
         p.db.execute_batch(
-            "ALTER TABLE line DROP COLUMN doubts; ALTER TABLE page DROP COLUMN wanted; PRAGMA user_version = 1;",
+            "ALTER TABLE line DROP COLUMN doubts; ALTER TABLE page DROP COLUMN wanted;
+             ALTER TABLE line DROP COLUMN align; ALTER TABLE line DROP COLUMN bold;
+             ALTER TABLE edit DROP COLUMN old_format; ALTER TABLE edit DROP COLUMN batch; PRAGMA user_version = 1;",
         )
         .unwrap();
         drop(p);

@@ -50,12 +50,12 @@ struct Rule {
 pub(crate) fn ruled_grids(page: &GrayImage, size: f32) -> Vec<Grid> {
     let ink = ((percentile(page, 2.0) + percentile(page, 95.0)) / 2.0) as u8;
     let (w, h) = (page.width() as usize, page.height() as usize);
-    let pixels = page.as_raw();
-    let across = rules(h, w, |y, x| pixels[y * w + x] < ink, 3.0 * size, size);
+    let dark = without_blocks(page.as_raw().iter().map(|&p| p < ink).collect(), w, (0.4 * size) as usize);
+    let across = rules(h, w, |y, x| dark[y * w + x], 3.0 * size, size);
     if across.len() < 2 {
         return Vec::new();
     }
-    let down = rules(w, h, |x, y| pixels[y * w + x] < ink, 1.2 * size, size);
+    let down = rules(w, h, |x, y| dark[y * w + x], 1.2 * size, size);
     // Lines that touch belong to one table.
     let near = 0.5 * size;
     let touch = |a: &Rule, d: &Rule| {
@@ -87,6 +87,44 @@ pub(crate) fn ruled_grids(page: &GrayImage, size: f32) -> Vec<Grid> {
         grids.extend(grid(&a, &d, size));
     }
     grids
+}
+
+/// Leaves out dark areas that hold a full square of this side, such as a coloured box. The lines of a table that
+/// touches one would otherwise be taken for a part of it.
+fn without_blocks(mut dark: Vec<bool>, w: usize, side: usize) -> Vec<bool> {
+    if side < 2 || w < side {
+        return dark;
+    }
+    // How many dark pixels end here, going right, in this many rows on end.
+    let mut deep = vec![0usize; w];
+    let mut corners = Vec::new();
+    for y in 0..dark.len() / w {
+        let mut run = 0;
+        for x in 0..w {
+            deep[x] = if dark[y * w + x] { deep[x] + 1 } else { 0 };
+            run = if deep[x] >= side { run + 1 } else { 0 };
+            if run >= side {
+                corners.push((x, y));
+            }
+        }
+    }
+    // Each corner is the lower right one of a dark square.
+    let mut left = vec![0usize; w + 1];
+    let mut corners = corners.into_iter().rev().peekable();
+    for y in (0..dark.len() / w).rev() {
+        while let Some((x, _)) = corners.next_if(|c| c.1 == y) {
+            left[x] = side;
+        }
+        let mut reach = 0;
+        for x in (0..w).rev() {
+            reach = if left[x] > 0 { side } else { reach.max(1) - 1 };
+            if reach > 0 {
+                dark[y * w + x] = false;
+            }
+            left[x] = left[x].max(1) - 1;
+        }
+    }
+    dark
 }
 
 /// The lines among `rows` rows of `len` pixels that are at least `least` long and thinner than text.
@@ -408,6 +446,15 @@ mod tests {
         // Only the crossings may stay.
         assert!(clean.iter().filter(|p| **p == 0).count() < 150);
         assert_eq!(g.cell_of(&cut[1]).map(|c| (c.row, c.col)), Some((1, 2)));
+    }
+
+    #[test]
+    fn a_dark_box_above_a_table_hides_none_of_its_lines() {
+        let mut page = table();
+        draw(&mut page, 50, 5, 351, 50);
+        let grids = ruled_grids(&page, 20.0);
+        assert_eq!(grids.len(), 1);
+        assert_eq!(places(&grids[0]).len(), 6);
     }
 
     #[test]

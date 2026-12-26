@@ -41,6 +41,9 @@ impl WaraqaEngine {
     }
 }
 
+/// No cover has as many lines of text.
+const MANY_LINES: usize = 15;
+
 /// A line before its place on the page is known.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Found {
@@ -121,7 +124,8 @@ impl WaraqaEngine {
             })
             .collect();
         let mut lines = into_tables(in_plain_columns(in_likely_tables(lines, &regions), &grids), grids);
-        let cover = is_picture(image);
+        // A page with many lines is there to be read, whatever is around it, such as the table it lies on.
+        let cover = lines.len() < MANY_LINES && is_picture(image);
         if cover {
             // Its words are read, too: they are often the title.
             lines.iter_mut().filter(|(_, l)| l.role == Role::Figure).for_each(|(_, l)| l.role = Role::Body);
@@ -168,12 +172,19 @@ fn add_pictures(lines: &mut Vec<(Option<usize>, Line)>, regions: &[Region], imag
 
 /// Puts a picture that stands beside a paragraph after its end, with its caption, and not between its lines.
 fn after_paragraphs(lines: Vec<Line>) -> Vec<Line> {
+    let places: Vec<BBox> = lines.iter().filter(|l| l.is_picture()).map(|l| l.bbox).collect();
+    let beside = |l: &Line| places.iter().any(|p| p.overlap_y(&l.bbox) > 0.5 * l.bbox.height());
     let mut out: Vec<Line> = Vec::with_capacity(lines.len());
     // Pictures that wait for the end of the paragraph.
     let mut waiting: Vec<Line> = Vec::new();
     let mut lines = lines.into_iter().peekable();
-    while let Some(line) = lines.next() {
+    while let Some(mut line) = lines.next() {
         if !line.is_picture() {
+            // Lines get longer or shorter where a picture begins or ends, also in the middle of a sentence.
+            let turns = line.starts_paragraph && out.last().is_some_and(|l| beside(l) != beside(&line));
+            if turns && is_cut_off(&out, &line, beside) {
+                line.starts_paragraph = false;
+            }
             if line.starts_paragraph || line.role != Role::Body {
                 out.append(&mut waiting);
             }
@@ -184,7 +195,7 @@ fn after_paragraphs(lines: Vec<Line>) -> Vec<Line> {
         while let Some(l) = lines.next_if(|l| l.is_picture() || l.role == Role::Caption) {
             pictures.push(l);
         }
-        let goes_on = waiting.is_empty() && lines.peek().is_some_and(|next| is_cut_off(&out, next));
+        let goes_on = waiting.is_empty() && lines.peek().is_some_and(|next| is_cut_off(&out, next, beside));
         if goes_on {
             lines.peek_mut().expect("just seen").starts_paragraph = false;
             waiting = pictures;
@@ -198,10 +209,11 @@ fn after_paragraphs(lines: Vec<Line>) -> Vec<Line> {
 }
 
 /// Whether the text stops in the middle of a sentence, at the end of a full line, and `next` can go on with it.
-fn is_cut_off(text: &[Line], next: &Line) -> bool {
+fn is_cut_off(text: &[Line], next: &Line, beside: impl Fn(&Line) -> bool) -> bool {
     let Some(last) = text.last().filter(|l| l.role == Role::Body && next.role == Role::Body) else { return false };
     let size = last.bbox.height();
-    let full = text.iter().rev().take(4).filter(|l| l.role == Role::Body).all(|l| {
+    let like_last = |l: &&Line| l.role == Role::Body && beside(l) == beside(last);
+    let full = text.iter().rev().take(4).filter(like_last).all(|l| {
         if is_rtl(&last.text) {
             last.bbox.x0 < l.bbox.x0 + 1.5 * size
         } else {
@@ -658,6 +670,21 @@ mod tests {
     fn line(x0: f32, y0: f32, x1: f32, role: Role, text: &str) -> (Option<usize>, Line) {
         let line = Line { role, ..Line::new(BBox::new(x0, y0, x1, y0 + 20.0), text) };
         (Some(role as usize), line)
+    }
+
+    #[test]
+    fn a_sentence_goes_on_under_a_picture_at_its_right() {
+        let new = |x1: f32, y: f32, text: &str| {
+            let (_, l) = line(0., y, x1, Role::Body, text);
+            Line { starts_paragraph: true, ..l }
+        };
+        let picture = Line { role: Role::Figure, ..Line::new(BBox::new(300., 0., 500., 50.), "") };
+        let lines = |end: &str| {
+            vec![picture.clone(), new(280., 0., "خرج الرجل"), new(280., 25., end), new(500., 60., "الباكر")]
+        };
+        let starts = |end: &str| after_paragraphs(lines(end)).last().unwrap().starts_paragraph;
+        assert!(!starts("في الصباح"));
+        assert!(starts("في الصباح."));
     }
 
     #[test]

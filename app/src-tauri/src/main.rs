@@ -622,7 +622,7 @@ fn better_picture(app: State<App>, id: i64, file: Option<PathBuf>) -> Answer<()>
 
 fn copied_picture() -> Result<NewPage> {
     let copied = arboard::Clipboard::new().and_then(|mut c| c.get_image());
-    let copied = copied.map_err(|e| anyhow!("there is no copied picture: {e}"))?;
+    let copied = copied.map_err(|_| anyhow!("there is no copied picture"))?;
     alif_ocr::better_copied(copied.width as u32, copied.height as u32, copied.bytes.into_owned())
 }
 

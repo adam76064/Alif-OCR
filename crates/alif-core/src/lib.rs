@@ -9,6 +9,7 @@ pub mod notes;
 pub mod order;
 pub mod paragraphs;
 pub mod project;
+pub mod quran;
 pub mod verse;
 
 pub use geom::BBox;

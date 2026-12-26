@@ -2,11 +2,12 @@
 //! The Alif-OCR window. Screens are in `app/ui`; the work is done by the crates.
 
 use alif_core::project::{Format, PageInfo};
+use alif_core::quran::{correct, find_verses, Verse};
 use alif_core::{link_notes, paragraphs, Page, Project};
 use alif_export::{save_book, Kind};
 use alif_ocr::{
     add_planned, clean_files, find_folder, plan_files, read_offline, read_waiting, turn_page, unopened, Reader,
-    Readers, Runtime, Steps,
+    Readers, Runtime, Steps, CORRECT_VERSES,
 };
 use anyhow::{bail, Context, Result};
 use serde::Serialize;
@@ -113,9 +114,17 @@ enum Work {
 
 /// Starts a new book from PDFs and pictures. With `save_to`, the Word file is written by itself
 /// once every page is read. `fix` corrects the shape of the pages first. With `lens`,
-/// every page is sent to Google; the window has asked the person before this is called.
+/// every page is sent to Google; the window has asked the person before this is called. With `verses`,
+/// clear verses of the Quran are corrected as the pages are read.
 #[tauri::command]
-fn new_book(app: AppHandle, files: Vec<PathBuf>, save_to: Option<PathBuf>, fix: bool, lens: bool) -> Answer<()> {
+fn new_book(
+    app: AppHandle,
+    files: Vec<PathBuf>,
+    save_to: Option<PathBuf>,
+    fix: bool,
+    lens: bool,
+    verses: bool,
+) -> Answer<()> {
     let start = || -> Result<()> {
         if let Some(to) = &save_to {
             Kind::of(to)?;
@@ -127,6 +136,7 @@ fn new_book(app: AppHandle, files: Vec<PathBuf>, save_to: Option<PathBuf>, fix: 
         let mut project = Project::create(&path, &title)?;
         let reader = if lens { Reader::Lens } else { Reader::Offline };
         plan_files(&mut project, &files, fix.then(Steps::for_reading), reader)?;
+        project.set_note(CORRECT_VERSES, verses.then_some("yes"))?;
         project.set_note(SAVE_TO, save_to.as_deref().and_then(Path::to_str))?;
         app.state::<App>().set_cleaning(None);
         *app.state::<App>().lock() = Some(Book::new(project, path));
@@ -388,6 +398,39 @@ fn untied_notes(app: State<App>, id: i64) -> Answer<Vec<i64>> {
     app.with(|b| Ok(link_notes(paragraphs(&b.project.page(id)?)).untied()))
 }
 
+/// The verses of the Quran on a page.
+#[tauri::command(async)]
+fn verses(app: State<App>, id: i64) -> Answer<Vec<Verse>> {
+    // Not while holding the book: the first search takes a moment.
+    let page = app.with(|b| b.project.page(id))?;
+    Ok(find_verses(&page.lines))
+}
+
+/// Corrects the verses that touch some lines of a page, given by their places on it.
+#[tauri::command(async)]
+fn correct_verses(app: State<App>, id: i64, lines: Vec<usize>) -> Answer<()> {
+    app.with(|b| {
+        let mut page = b.project.page(id)?;
+        let found = find_verses(&page.lines);
+        let changed = correct(&mut page.lines, found.iter().filter(|v| v.lines.iter().any(|l| lines.contains(l))));
+        b.project.correct_lines(&changed.iter().map(|&i| &page.lines[i]).collect::<Vec<_>>())
+    })
+}
+
+/// Goes back to what was read in some lines of a page, and takes that as checked by the person.
+#[tauri::command]
+fn verses_as_read(app: State<App>, id: i64, lines: Vec<usize>) -> Answer<()> {
+    app.with(|b| {
+        let mut page = b.project.page(id)?;
+        for &i in &lines {
+            let line = page.lines.get_mut(i).context("the page has changed")?;
+            line.text = line.ocr_text.clone();
+            line.reviewed = true;
+        }
+        b.project.correct_lines(&lines.iter().map(|&i| &page.lines[i]).collect::<Vec<_>>())
+    })
+}
+
 /// Takes back the last edit and returns the page and line it was on.
 #[tauri::command]
 fn undo(app: State<App>) -> Answer<Option<(i64, i64)>> {
@@ -423,7 +466,7 @@ fn main() {
             let app = app.handle().clone();
             let opened = match files.first() {
                 Some(f) if f.extension().is_some_and(|e| e == "alif") => open_book(app, f.clone()),
-                Some(_) => new_book(app, files, None, true, false),
+                Some(_) => new_book(app, files, None, true, false, true),
                 None => Ok(()),
             };
             if let Err(e) = opened {
@@ -458,6 +501,9 @@ fn main() {
             edit_line,
             format_lines,
             untied_notes,
+            verses,
+            correct_verses,
+            verses_as_read,
             undo,
             export
         ])

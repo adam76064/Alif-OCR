@@ -1,5 +1,16 @@
 "use strict";
 // Every word the interface shows, in both languages.
+const SURAHS = (
+  "الفاتحة البقرة آل_عمران النساء المائدة الأنعام الأعراف الأنفال التوبة يونس هود يوسف الرعد إبراهيم " +
+  "الحجر النحل الإسراء الكهف مريم طه الأنبياء الحج المؤمنون النور الفرقان الشعراء النمل القصص العنكبوت " +
+  "الروم لقمان السجدة الأحزاب سبأ فاطر يس الصافات ص الزمر غافر فصلت الشورى الزخرف الدخان الجاثية الأحقاف " +
+  "محمد الفتح الحجرات ق الذاريات الطور النجم القمر الرحمن الواقعة الحديد المجادلة الحشر الممتحنة الصف " +
+  "الجمعة المنافقون التغابن الطلاق التحريم الملك القلم الحاقة المعارج نوح الجن المزمل المدثر القيامة " +
+  "الإنسان المرسلات النبأ النازعات عبس التكوير الانفطار المطففين الانشقاق البروج الطارق الأعلى الغاشية " +
+  "الفجر البلد الشمس الليل الضحى الشرح التين العلق القدر البينة الزلزلة العاديات القارعة التكاثر العصر " +
+  "الهمزة الفيل قريش الماعون الكوثر الكافرون النصر المسد الإخلاص الفلق الناس"
+).split(" ").map((name) => name.replace("_", " "));
+
 const WORDS = {
   ar: {
     otherLanguage: "English",
@@ -68,6 +79,14 @@ const WORDS = {
     alignEnd: "محاذاة إلى النهاية",
     starts: "فقرة جديدة",
     leftOut: "لن يُحفظ هذا السطر في ملف وورد",
+    quran: (surah, first, last) => {
+      const n = (x) => x.toLocaleString("ar-EG");
+      return `القرآن الكريم، ${SURAHS[surah - 1]} ${n(first)}${last === first ? "" : `–${n(last)}`}`;
+    },
+    comma: "، ",
+    verseFix: "صحّح الآية",
+    verseFixed: "صُحّحت",
+    verseBack: "أعد النص كما قُرئ",
     noPlace: "لم يُعثر على رقم هذه الحاشية في النص، لذلك ستبقى في آخر الصفحة",
     turn: "تدوير",
     wrongWay: "يصعب قراءة هذه الصفحة، وربما كانت مقلوبة أو على جنبها. إن كانت كذلك فاضغط «تدوير» فوق صورتها.",
@@ -112,6 +131,7 @@ const WORDS = {
     startClean: "تنظيف الصفحات فقط",
     startCleanMore: "احصل على نسخة أنظف من ملفك دون قراءة النص.",
     fix: "عدّل الصفحات قبل القراءة: فصل الصفحتين المتقابلتين، وتعديل الميل، وقص الحواف. ألغِ الاختيار إن كانت صفحاتك جاهزة.",
+    fixVerses: "صحّح آيات القرآن الواضحة تلقائيًا (برواية حفص، من نص مشروع تنزيل).",
     steps: "خطوات التنظيف",
     split: "فصل الصفحتين المتقابلتين",
     straighten: "تعديل ميل الصفحة",
@@ -196,6 +216,11 @@ const WORDS = {
     alignEnd: "Align to the end",
     starts: "New paragraph",
     leftOut: "This line is left out of the Word file",
+    quran: (surah, first, last) => `Quran ${surah}:${first}${last === first ? "" : `–${last}`}`,
+    comma: ", ",
+    verseFix: "Correct the verse",
+    verseFixed: "corrected",
+    verseBack: "Put back what was read",
     noPlace: "The number of this footnote was not found in the text, so it stays at the end of the page",
     turn: "Turn",
     wrongWay: "This page is hard to read. If it is upside down or on its side, press Turn above its picture.",
@@ -224,6 +249,7 @@ const WORDS = {
     startClean: "Clean pages only",
     startCleanMore: "Get a cleaner copy of your file without reading the text.",
     fix: "Fix the pages before reading: split facing pages, straighten, and cut dark edges. Turn this off if your pages are ready.",
+    fixVerses: "Correct clear Quran verses by itself (Hafs reading, text from the Tanzil Project).",
     steps: "Cleaning steps",
     split: "Split facing pages",
     straighten: "Straighten tilted pages",

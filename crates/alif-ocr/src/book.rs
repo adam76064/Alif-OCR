@@ -5,6 +5,7 @@ use crate::pdf::{Detail, PdfFile};
 use crate::picture::{open_picture, page_count};
 use alif_clean::Steps;
 use alif_core::project::Reader;
+use alif_core::quran::correct_sure;
 use alif_core::{NewPage, Page, Project};
 use alif_export::{write_picture, PicturePdf};
 use anyhow::{anyhow, bail, Context, Result};
@@ -131,6 +132,9 @@ pub struct Plan {
 
 const PLAN: &str = "plan";
 
+/// The note in a book that asks for Quran verses to be corrected as pages are read.
+pub const CORRECT_VERSES: &str = "correct_verses";
+
 /// Writes down what a new book is made from. [`add_planned`] does the work.
 pub fn plan_files(project: &mut Project, files: &[PathBuf], steps: Option<Steps>, reader: Reader) -> Result<()> {
     // Full paths, so the files are still found when the app is started from another folder.
@@ -225,7 +229,12 @@ pub fn read_waiting(
     for (id, reader) in waiting {
         let image = image::load_from_memory(&project.image(id)?).context("a saved page image is damaged");
         match image.and_then(|i| read(reader, &i.into_luma8())) {
-            Ok((engine, page)) => project.set_page_result(id, engine, &page.lines)?,
+            Ok((engine, mut page)) => {
+                if project.note(CORRECT_VERSES)?.is_some() {
+                    correct_sure(&mut page.lines);
+                }
+                project.set_page_result(id, engine, &page.lines)?
+            }
             Err(e) if e.is::<Unavailable>() => return Err(e),
             Err(e) => {
                 // An app that is closing can break off a page. That page is not at fault, and waits.

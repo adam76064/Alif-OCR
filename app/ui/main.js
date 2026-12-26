@@ -80,7 +80,7 @@ async function start(files, saveTo) {
   await saveTyping();
   const lens = document.querySelector("[name=reader]:checked").value === "lens";
   if (lens && !(await agreeToSend())) return;
-  await openAndShow("new_book", { files, saveTo, fix: $("fix").checked, lens });
+  await openAndShow("new_book", { files, saveTo, fix: $("fix").checked, lens, verses: $("fix-verses").checked });
 }
 
 /** Shows a dialog and waits for the person. */
@@ -461,7 +461,9 @@ function showLines() {
     const hint = document.createElement("div");
     hint.className = "hint";
     hint.textContent = ["header", "page_number"].includes(line.role) ? w("leftOut") : "";
-    row.append(back, f, hint);
+    const quran = document.createElement("div");
+    quran.className = "hint quran";
+    row.append(back, f, hint, quran);
     if (line.bold) row.classList.add("bold");
     if (line.align) row.classList.add(line.align);
     // The halves of a verse stand side by side, as in the book.
@@ -487,6 +489,7 @@ function showLines() {
   choose(cursor === null ? [] : paragraphOf(cursor));
   growAll();
   guard(showNotes)();
+  guard(showVerses)();
 }
 
 /** Tells which footnotes could not be tied to the text. */
@@ -499,6 +502,42 @@ async function showNotes() {
   for (const { id: line } of notes) {
     const hint = field(line)?.parentElement.querySelector(".hint");
     if (hint) hint.textContent = untied.includes(line) ? w("noPlace") : "";
+  }
+}
+
+/** Tells which verses of the Quran are on the page, and offers to correct them. */
+async function showVerses() {
+  const { id } = current;
+  const found = await invoke("verses", { id });
+  if (current?.id !== id) return;
+  const { lines } = current.page;
+  for (const el of $("lines").querySelectorAll(".quran")) el.replaceChildren();
+  for (const first of new Set(found.map((v) => v.lines[0]))) {
+    const here = found.filter((v) => v.lines[0] === first);
+    const touched = [...new Set(here.flatMap((v) => v.lines))];
+    const el = field(lines[first]?.id)?.parentElement.querySelector(".quran");
+    if (!el) continue;
+    const names = new Set(here.map((v) => w("quran", v.surah, v.first, v.last)));
+    el.textContent = [...names].join(w("comma"));
+    const button = (label, command) => {
+      const b = document.createElement("button");
+      b.textContent = w(label);
+      b.onclick = guard(async () => {
+        await saveTyping();
+        await invoke(command, { id, lines: touched });
+        const { scrollTop } = $("text-side");
+        book = await invoke("book");
+        await showPage(id);
+        $("text-side").scrollTop = scrollTop;
+      });
+      el.append(b);
+    };
+    const changed = touched.filter((i) => !lines[i].reviewed && lines[i].text !== lines[i].ocr_text);
+    if (here.some((v) => v.wrong)) button("verseFix", "correct_verses");
+    else if (changed.length) {
+      el.append(w("comma"), w("verseFixed"));
+      button("verseBack", "verses_as_read");
+    }
   }
 }
 
@@ -588,6 +627,7 @@ async function saveLine(id, text) {
   showPages();
   if (field(id)) mark(line, place + 1);
   await showNotes();
+  await showVerses();
 }
 
 $("lines").addEventListener("input", (e) => {

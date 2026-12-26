@@ -346,6 +346,26 @@ impl Project {
         Ok(())
     }
 
+    /// Saves lines whose text was corrected by the app, in one step that undo takes back whole.
+    pub fn correct_lines(&mut self, lines: &[&Line]) -> Result<()> {
+        let tx = self.db.transaction()?;
+        let batch: i64 = tx.query_row("SELECT COALESCE(MAX(id), 0) + 1 FROM edit", [], |r| r.get(0))?;
+        for l in lines {
+            tx.execute(
+                "INSERT INTO edit (line_id, old_text, old_reviewed, batch, old_format)
+                 SELECT id, text, reviewed, ?2, json_array(role, starts_paragraph, align, bold, doubts, confidence)
+                 FROM line WHERE id = ?1",
+                params![l.id, batch],
+            )?;
+            tx.execute(
+                "UPDATE line SET text = ?2, doubts = ?3, confidence = ?4, reviewed = ?5 WHERE id = ?1",
+                params![l.id, l.text, serde_json::to_string(&l.doubts)?, l.confidence, l.reviewed],
+            )?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
     /// Changes how lines look, in one step that undo takes back whole.
     pub fn format_lines(&mut self, ids: &[i64], format: Format) -> Result<()> {
         let tx = self.db.transaction()?;
@@ -403,7 +423,8 @@ impl Project {
             tx.execute("UPDATE line SET text = ?2, reviewed = ?3 WHERE id = ?1", params![line, text, reviewed])?;
             if let Some(format) = format {
                 tx.execute(
-                    "UPDATE line SET role = ?2 ->> 0, starts_paragraph = ?2 ->> 1, align = ?2 ->> 2, bold = ?2 ->> 3
+                    "UPDATE line SET role = ?2 ->> 0, starts_paragraph = ?2 ->> 1, align = ?2 ->> 2, bold = ?2 ->> 3,
+                     doubts = COALESCE(?2 ->> 4, doubts), confidence = COALESCE(?2 ->> 5, confidence)
                      WHERE id = ?1",
                     params![line, format],
                 )?;
@@ -483,6 +504,20 @@ mod tests {
         assert_eq!(p.undo().unwrap(), Some(ids[0]));
         assert_eq!(p.page(page).unwrap().lines[1].text, "بب");
         assert_eq!(p.undo().unwrap(), Some(ids[1]));
+        assert_eq!(p.page(page).unwrap().lines, before);
+    }
+
+    #[test]
+    fn a_correction_is_undone_with_its_doubts() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut p = Project::create(&dir.path().join("a.alif"), "t").unwrap();
+        let page = p.add_page(b"1", 1, 1, Reader::Offline).unwrap();
+        p.set_page_result(page, "test", &[Line { doubts: vec![1], ..line("قال الشاعز") }, line("ب")]).unwrap();
+        let before = p.page(page).unwrap().lines;
+        let new = Line { text: "قال الشاعر".into(), doubts: vec![], confidence: 1.0, ..before[0].clone() };
+        p.correct_lines(&[&new]).unwrap();
+        assert_eq!(p.page(page).unwrap().lines[0], new);
+        assert_eq!(p.undo().unwrap(), Some(new.id));
         assert_eq!(p.page(page).unwrap().lines, before);
     }
 

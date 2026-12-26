@@ -15,3 +15,8 @@ chrome-lens-py (https://github.com/bropines/chrome-lens-py), MIT License
   Showed how to ask Google Lens. crates/alif-ocr/src/lens.rs follows it.
 Amiri (https://github.com/aliftype/amiri), SIL Open Font License 1.1
   Draws Arabic text in PDFs that came without their fonts. The licence is in crates/alif-ocr/fonts.
+quran-detect (https://github.com/ieasybooks/quran-detect-rs), MIT License
+  Finds verses of the Quran in the text.
+Tanzil Quran Text (Simple Plain, version 1.1), Creative Commons Attribution 3.0
+  Copyright (C) 2007-2026 Tanzil Project, https://tanzil.net. Verses are corrected from it. The
+  unchanged text with its terms is in crates/alif-core/data.

@@ -1,6 +1,6 @@
 use alif_core::Project;
 use alif_export::{save_book, Kind};
-use alif_ocr::{add_files, clean_files, find_folder, read_waiting, Reader, Readers, Runtime, Steps};
+use alif_ocr::{add_files, clean_files, find_folder, read_waiting, Reader, Readers, Runtime, Steps, CORRECT_VERSES};
 use anyhow::Result;
 use clap::{Parser, Subcommand};
 use std::io::Write;
@@ -37,6 +37,9 @@ enum Command {
         /// leaves your computer. It is not an official Google service and can stop working.
         #[arg(long)]
         google_lens: bool,
+        /// Leave verses of the Quran as they were read. Otherwise clear ones are corrected (Hafs).
+        #[arg(long)]
+        keep_verses: bool,
     },
     /// Clean PDFs or pictures and save them, without reading any text.
     Clean {
@@ -69,9 +72,9 @@ enum Command {
 
 fn main() -> Result<()> {
     match Args::parse().command {
-        Command::Read { files, output, project, threads, as_is, google_lens } => {
+        Command::Read { files, output, project, threads, as_is, google_lens, keep_verses } => {
             let reader = if google_lens { Reader::Lens } else { Reader::Offline };
-            read(files, output, project, threads, as_is, reader)
+            read(files, output, project, threads, as_is, reader, keep_verses)
         }
         Command::Clean { files, output, no_split, no_straighten, no_trim, no_whiten, no_specks, black_white } => {
             let steps = Steps {
@@ -96,6 +99,7 @@ fn read(
     threads: usize,
     as_is: bool,
     reader: Reader,
+    keep_verses: bool,
 ) -> Result<()> {
     // Known before hours of reading, not after.
     Kind::of(&output)?;
@@ -106,6 +110,7 @@ fn read(
     let title = files[0].file_stem().map_or_else(String::new, |s| s.to_string_lossy().into_owned());
 
     let mut project = Project::create(&path, &title)?;
+    project.set_note(CORRECT_VERSES, (!keep_verses).then_some("yes"))?;
     let steps = (!as_is).then(Steps::for_reading);
     add_files(&mut project, &files, &runtime, steps, reader, &mut show("Opening"))?;
     let mut readers = Readers::load(&Runtime::load(&runtime, threads)?, &models)?;

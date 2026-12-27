@@ -478,6 +478,32 @@ mod tests {
     }
 
     #[test]
+    fn nothing_is_sent_beyond_the_limit() {
+        struct Limit(std::sync::Mutex<f64>);
+        impl Purse for Limit {
+            fn is_empty(&self) -> bool {
+                *self.0.lock().unwrap() <= 0.0
+            }
+            fn pay(&self, dollars: f64) {
+                *self.0.lock().unwrap() -= dollars;
+            }
+        }
+        let price = PRICES.iter().find(|p| p.service == Service::Claude).unwrap();
+        let settings = AiSettings { service: price.service, model: price.model.into(), key: "k".into(), ..Default::default() };
+        let mut ai = Ai::new(settings).unwrap();
+        let cost = ai.cost_of(&json!({"input_tokens": 1_000_000, "output_tokens": 1_000_000})).unwrap();
+        assert_eq!(cost, price.input + price.output);
+        assert!(Ai::new(other("http://localhost/v1")).unwrap().cost_of(&json!({})).is_none());
+
+        let purse = Arc::new(Limit(cost.into()));
+        ai.purse = Some(purse.clone());
+        purse.pay(cost);
+        let error = ai.read_waiting(&page(), &[]).unwrap_err();
+        assert!(error.is::<Unavailable>());
+        assert_eq!(error.to_string(), "your limit for AI this month is reached");
+    }
+
+    #[test]
     fn half_an_answer_is_not_a_page() {
         let cut = json!({"stop_reason": "max_tokens", "content": [{"type": "text", "text": "نص"}]});
         assert!(claude_text(&cut).is_err());

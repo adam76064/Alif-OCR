@@ -48,17 +48,12 @@ impl LineFinder {
     }
 }
 
-/// The height most of the lines have.
-fn usual_height(boxes: &[BBox]) -> f32 {
-    let mut heights: Vec<f32> = boxes.iter().filter(|b| b.width() > 4.0 * b.height()).map(BBox::height).collect();
-    heights.sort_by(f32::total_cmp);
-    heights.get(heights.len() / 2).copied().unwrap_or(0.0)
-}
-
 /// Joins rows of tashkeel, which can be found as lines of their own, with the line they belong to. A line does not
 /// grow beyond the usual height of the page's lines this way.
 fn without_marks(boxes: Vec<BBox>) -> Vec<BBox> {
-    let usual = usual_height(&boxes);
+    let mut heights: Vec<f32> = boxes.iter().filter(|b| b.width() > 4.0 * b.height()).map(BBox::height).collect();
+    heights.sort_by(f32::total_cmp);
+    let usual = heights.get(heights.len() / 2).copied().unwrap_or(0.0);
     let line_of = |b: &BBox| {
         boxes.iter().position(|line| {
             b.height() < 0.5 * line.height().max(usual.min(1.5 * line.height()))
@@ -114,37 +109,32 @@ fn part_rows(map: &mut [f32], w: usize, h: usize) {
 
 fn boxes_from_map(map: &[f32], w: usize, h: usize, page_w: f32, page_h: f32) -> Vec<BBox> {
     let (sx, sy) = (page_w / w as f32, page_h / h as f32);
-    let sure = |r: &Rect| r.short() >= MIN_SIZE && r.mean(map, w, h) >= SURE;
-    let fit = |v: f32, max: f32| v.round().clamp(0.0, max);
-    let grown = |rect: Rect| {
+    let mut out = Vec::new();
+    for blob in blobs(map, w, h) {
+        let sure = |r: &Rect| r.short() >= MIN_SIZE && r.mean(map, w, h) >= SURE;
+        let Some(rect) = Rect::around(&blob) else { continue };
+        let rect = if sure(&rect) {
+            rect
+        } else {
+            // One mark or tail that sticks out can make the box of a clear line mostly empty.
+            let Some(rect) = Rect::around(&without_tails(&blob, map, w)).filter(sure) else { continue };
+            rect
+        };
         let grow = rect.a * rect.b * GROW / (2.0 * (rect.a + rect.b));
         let rect = Rect { a: rect.a + 2.0 * grow, b: rect.b + 2.0 * grow, ..rect };
+        if rect.short() < MIN_SIZE + 2.0 {
+            continue;
+        }
         let (ex, ey) = rect.half_extent();
+        let fit = |v: f32, max: f32| v.round().clamp(0.0, max);
         let b = BBox::new(
             fit((rect.cx - ex) * sx, page_w),
             fit((rect.cy - ey) * sy, page_h),
             fit((rect.cx + ex) * sx, page_w),
             fit((rect.cy + ey) * sy, page_h),
         );
-        (rect.short() >= MIN_SIZE + 2.0 && b.width() >= 2.0 && b.height() >= 2.0).then_some(b)
-    };
-    let mut out = Vec::new();
-    let mut trimmed = Vec::new();
-    for blob in blobs(map, w, h) {
-        let Some(whole) = Rect::around(&blob) else { continue };
-        // One mark or tail that sticks out can make the box of a clear line mostly empty.
-        let middle = Rect::around(&without_tails(&blob, map, w)).filter(sure).and_then(grown);
-        let whole = if sure(&whole) { grown(whole) } else { middle };
-        if let Some(b) = whole {
+        if b.width() >= 2.0 && b.height() >= 2.0 {
             out.push(b);
-            trimmed.push(middle);
-        }
-    }
-    // A line much taller than the others holds marks of the lines around it, and cannot be read like that.
-    let usual = usual_height(&out);
-    for (b, middle) in out.iter_mut().zip(trimmed) {
-        if let Some(m) = middle.filter(|m| b.height() > 1.5 * usual && (0.75..1.25).contains(&(m.height() / usual))) {
-            *b = m;
         }
     }
     out

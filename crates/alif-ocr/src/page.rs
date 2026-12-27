@@ -78,6 +78,9 @@ pub(crate) struct Found {
     pub role: Option<Role>,
 }
 
+/// Lines the reader was less sure of than this, on the whole, came out as nonsense.
+const UNREADABLE: f32 = 0.75;
+
 /// An error once `stop` is set.
 pub(crate) fn go_on(stop: &AtomicBool) -> Result<()> {
     ensure!(!stop.load(Ordering::Relaxed), "stopped");
@@ -116,6 +119,20 @@ impl WaraqaEngine {
         // The dictionary is an Arabic one.
         let speller = (self.tongue != Tongue::Persian).then_some(&self.speller);
         let mut readings = self.reader.read(&cuts, speller, &|| go_on(&self.stop))?;
+        // A box much taller than the others can hold tashkeel of the lines around it, which spoils the reading.
+        for i in 0..boxes.len() {
+            let b = boxes[i];
+            if b.height() < 1.4 * size || readings[i].confidence > UNREADABLE {
+                continue;
+            }
+            let spare = (b.height() - size) / 2.0;
+            let middle = BBox::new(b.x0, b.y0 + spare, b.x1, b.y1 - spare);
+            let Some(cut) = cut_line(image, &middle, &all) else { continue };
+            let again = self.reader.read(&[cut.clone()], speller, &|| go_on(&self.stop))?.remove(0);
+            if again.confidence > readings[i].confidence {
+                (boxes[i], cuts[i], readings[i]) = (middle, cut, again);
+            }
+        }
         let mut places: Vec<Vec<Span>> = Vec::with_capacity(readings.len());
         for ((reading, cut), b) in readings.iter_mut().zip(cuts).zip(&boxes) {
             let left = line_left(b) as f32;

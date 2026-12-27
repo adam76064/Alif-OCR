@@ -86,7 +86,7 @@ legend { padding: 0 0 .2rem; color: var(--soft); font-size: .88rem; }
 .strip > span { flex: 1; overflow-wrap: anywhere; min-width: 0; }
 .strip progress { flex: 0 1 20rem; }
 #toast { position: fixed; z-index: 9; bottom: 1.5rem; left: 50%; translate: -50% 0; display: flex; align-items: center; gap: .8rem; background: var(--ink); color: var(--ground); padding: .7rem 1.1rem; border-radius: .4rem; max-width: min(40rem, 92vw); width: max-content; overflow-wrap: anywhere; pointer-events: none; }
-#tour { position: fixed; margin: 0; padding: 0; border: 0; background: none; box-shadow: none; overflow: visible; width: min(25rem, 94vw); }
+#tour { position: fixed; inset: auto; margin: 0; padding: 0; border: 0; background: none; box-shadow: none; overflow: visible; width: min(25rem, 94vw); }
 #tour::backdrop { background: none; }
 #tour .light { position: fixed; border-radius: .6rem; box-shadow: 0 0 0 300vmax #000a, 0 0 0 3px #f2c25c; pointer-events: none; transition: all .2s; }
 #tour .card { position: relative; background: var(--panel); border-radius: .6rem; padding: 1.1rem 1.3rem; }

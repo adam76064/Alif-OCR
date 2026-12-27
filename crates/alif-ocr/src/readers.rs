@@ -6,7 +6,7 @@ use crate::place::place;
 use crate::screen_ai::{join_pieces, mend, Screen};
 use crate::{Runtime, Strictness};
 use alif_core::project::Reader;
-use alif_core::{BBox, Line, Page};
+use alif_core::{BBox, Line, Page, Tongue};
 use anyhow::{anyhow, Result};
 use image::GrayImage;
 use std::path::Path;
@@ -36,6 +36,11 @@ impl Readers {
     /// How soon words are marked as doubtful in the pages read from now on.
     pub fn mark(&mut self, strictness: Strictness) {
         self.offline.mark(strictness);
+    }
+
+    /// The language of the pages read from now on.
+    pub fn speak(&mut self, tongue: Tongue) -> Result<()> {
+        self.offline.speak(tongue)
     }
 
     /// Says which AI service reads the pages that ask for one.

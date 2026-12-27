@@ -1,4 +1,4 @@
-use alif_core::Project;
+use alif_core::{Project, Tongue};
 use alif_export::{save_book, Kind, Options};
 use alif_ocr::{
     add_files, book_font, choose_font, clean_files, find_folder, read_waiting, AiSettings, Fonts, Reader, Readers,
@@ -57,6 +57,9 @@ enum Command {
         /// Leave verses of the Quran as they were read. Otherwise clear ones are corrected (Hafs).
         #[arg(long)]
         keep_verses: bool,
+        /// The language of the text. English is read beside each of them.
+        #[arg(long, value_enum, default_value = "arabic")]
+        language: Language,
         /// Add tashkeel to all Arabic words. The app guesses it: about 6 words in 100 come out wrong.
         #[arg(long)]
         tashkeel: bool,
@@ -100,6 +103,14 @@ enum Command {
 }
 
 #[derive(Clone, Copy, ValueEnum)]
+enum Language {
+    Arabic,
+    Persian,
+    /// Also for books in Arabic and French.
+    French,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
 enum AiService {
     Gemini,
     Claude,
@@ -140,6 +151,7 @@ fn main() -> Result<()> {
             ai_model,
             ai_address,
             keep_verses,
+            language,
             tashkeel,
             font,
             same_pages,
@@ -151,9 +163,19 @@ fn main() -> Result<()> {
                 (None, true) => Reader::Lens,
                 (None, false) => Reader::Offline,
             };
-            read(files, output, project, threads, as_is, reader, ai, keep_verses, tashkeel, font, same_pages)
+            read(files, output, project, threads, as_is, reader, ai, keep_verses, language, tashkeel, font, same_pages)
         }
-        Command::Clean { files, output, flatten, no_split, no_straighten, no_trim, no_whiten, no_specks, black_white } => {
+        Command::Clean {
+            files,
+            output,
+            flatten,
+            no_split,
+            no_straighten,
+            no_trim,
+            no_whiten,
+            no_specks,
+            black_white,
+        } => {
             let steps = Steps {
                 split: !no_split,
                 flatten,
@@ -180,6 +202,7 @@ fn read(
     reader: Reader,
     ai: Option<AiSettings>,
     keep_verses: bool,
+    language: Language,
     tashkeel: bool,
     font: Option<String>,
     same_pages: bool,
@@ -198,11 +221,17 @@ fn read(
 
     let mut project = Project::create(&path, &title)?;
     project.set_note(CORRECT_VERSES, (!keep_verses).then_some("yes"))?;
+    project.set_tongue(match language {
+        Language::Arabic => Tongue::Arabic,
+        Language::Persian => Tongue::Persian,
+        Language::French => Tongue::French,
+    })?;
     let steps = (!as_is).then(Steps::for_reading);
     add_files(&mut project, &files, &runtime, steps, reader, &mut show("Opening"))?;
     let runtime = Runtime::load(&runtime, threads)?;
     let mut vowels = tashkeel.then(|| Vowels::load(&runtime, &models)).transpose()?;
     let mut readers = Readers::load(&runtime, &models)?;
+    readers.speak(project.tongue()?)?;
     if let Some(ai) = ai {
         readers.use_ai(ai)?;
     }

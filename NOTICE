@@ -6,7 +6,7 @@ Waraqa (https://github.com/ieasybooks/waraqa), Apache License 2.0
 Ketab OCR (https://huggingface.co/iw4p/ketab-ocr), Apache License 2.0
   Waraqa's reader and helper models are built on it.
 PaddleOCR (https://github.com/PaddlePaddle/PaddleOCR), Apache License 2.0
-  The PP-OCRv5 line finder and English reader.
+  The PP-OCRv5 line finder, and the readers for English, French and Persian.
 UVDoc (https://github.com/tanguymagne/UVDoc), MIT License, as converted by PaddlePaddle, Apache License 2.0
   The model that makes curved pages flat.
 Docling Heron (https://huggingface.co/docling-project), Apache License 2.0

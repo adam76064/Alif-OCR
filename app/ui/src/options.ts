@@ -31,6 +31,9 @@ export type Group = { id: string; name: string; icon: Component; note?: string; 
 
 export const FONTS = ["Amiri", "Noto Naskh Arabic", "Scheherazade New", "Traditional Arabic"];
 
+/** The languages a book can be in. */
+export const TONGUES: [string, string][] = [["arabic", "tongueArabic"], ["persian", "tonguePersian"], ["french", "tongueFrench"]];
+
 export const GROUPS: Group[] = [
   { id: "general", name: "general", icon: Settings, options: [
     { key: "language", name: "setLanguage", note: "setLanguageMore", choices: [["ar", "arabic"], ["en", "english"]] },
@@ -45,6 +48,7 @@ export const GROUPS: Group[] = [
   ] },
   { id: "reading", name: "readingGroup", icon: ScanText, options: [
     { key: "reader", name: "setReader", special: "reader" },
+    { key: "tongue", name: "setTongue", note: "setTongueMore", choices: TONGUES },
     { key: "offer", name: "setOffer" },
     { key: "quiet", name: "setQuiet", note: "setQuietMore" },
   ] },

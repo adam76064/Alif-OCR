@@ -16,12 +16,12 @@ use alif_core::hadith::{Found, Hadiths};
 use alif_core::project::{Format, PageInfo};
 use alif_core::quran::{correct, find_verses};
 use alif_core::table::{cell_of, change_table, shape, Shape, TableChange};
-use alif_core::{BBox, NewPage, Page, Project};
+use alif_core::{BBox, NewPage, Page, Project, Tongue};
 use alif_export::Kind;
 use alif_ocr::{
-    chosen_font, clean_files, count_pages, fetch_hadiths, find_folder, has_screen_ai, make_picture,
-    make_table, plan_files, read_offline, redraw_all, unopened, AiSettings, Fonts, PageRange, Reader, Runtime, Service,
-    Steps, Vowels, CORRECT_VERSES, PRICES,
+    chosen_font, clean_files, count_pages, fetch_hadiths, find_folder, has_screen_ai, make_picture, make_table,
+    plan_files, read_offline, unopened, AiSettings, Fonts, PageRange, Reader, Runtime, Service, Steps, Vowels,
+    CORRECT_VERSES, PRICES,
 };
 use anyhow::{anyhow, bail, ensure, Context, Result};
 use serde::{Deserialize, Serialize};
@@ -116,6 +116,8 @@ struct NewBook {
     reader: Reader,
     /// Correct clear verses of the Quran as the pages are read.
     verses: bool,
+    #[serde(default)]
+    tongue: Tongue,
 }
 
 /// Makes a book from PDFs and pictures and puts it at the end of the queue.
@@ -133,6 +135,7 @@ fn new_book(app: AppHandle, new: NewBook) -> Answer<PathBuf> {
         let mut project = Project::create(&path, &title)?;
         plan_files(&mut project, &new.files, &new.only, new.steps, new.reader)?;
         project.set_note(CORRECT_VERSES, new.verses.then_some("yes"))?;
+        project.set_tongue(new.tongue)?;
         project.set_note(SAVE_TO, new.save_to.as_deref().and_then(Path::to_str))?;
         reading::change(&app, |q| q.add(&path));
         Ok(path)
@@ -696,7 +699,7 @@ fn main() {
             let files: Vec<PathBuf> = std::env::args_os().skip(1).map(PathBuf::from).filter(|p| p.is_file()).collect();
             let app = app.handle().clone();
             library::go_on(&app);
-            let Settings { steps, verses, .. } = settings::load(&app);
+            let Settings { steps, verses, tongue, .. } = settings::load(&app);
             let opened = match files.first() {
                 Some(f) if f.extension().is_some_and(|e| e == "alif") => open_book(app, f.clone()),
                 Some(_) => {
@@ -707,6 +710,7 @@ fn main() {
                         steps: Some(steps),
                         reader: Reader::Offline,
                         verses,
+                        tongue,
                     };
                     new_book(app, new).map(drop)
                 }

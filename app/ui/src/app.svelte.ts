@@ -14,6 +14,7 @@ export type Settings = {
   text_size: number;
   folder: string | null;
   reader: Reader;
+  tongue: string;
   offer: boolean;
   quiet: boolean;
   steps: Steps;

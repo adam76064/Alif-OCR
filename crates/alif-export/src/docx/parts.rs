@@ -3,6 +3,7 @@
 use super::{color, escape, quoted, right_to_left, side, sizes, text_runs, TWIPS};
 use crate::book::Book;
 use alif_core::flow::{List, StyleLook};
+use alif_core::Tongue;
 use std::fmt::Write as _;
 
 pub const TYPES: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
@@ -93,9 +94,11 @@ pub fn verses(room: f32) -> String {
 pub fn styles(book: &Book) -> String {
     let styles = &book.look.styles;
     let font = styles.body.font.as_deref().or(book.font.as_deref()).unwrap_or("Times New Roman");
+    let latin = if book.tongue == Tongue::French { "fr-FR" } else { "en-US" };
+    let rtl = if book.tongue == Tongue::Persian { "fa-IR" } else { "ar-SA" };
     let mut x = format!(
         r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman" w:cs="{}"/><w:lang w:val="en-US" w:bidi="ar-SA"/></w:rPr></w:rPrDefault><w:pPrDefault/></w:docDefaults>
+<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman" w:cs="{}"/><w:lang w:val="{latin}" w:bidi="{rtl}"/></w:rPr></w:rPrDefault><w:pPrDefault/></w:docDefaults>
 "#,
         quoted(font)
     );

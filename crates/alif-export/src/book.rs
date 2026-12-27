@@ -1,7 +1,7 @@
 //! What a book is saved with: its text, its look, who made it, and what the person chose for the file.
 
 use alif_core::flow::{BookLook, Flow, PictureLook};
-use alif_core::Project;
+use alif_core::{Project, Tongue};
 use anyhow::Result;
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 
@@ -145,6 +145,7 @@ pub(crate) struct Book {
     pub details: Details,
     pub look: BookLook,
     pub options: Options,
+    pub tongue: Tongue,
     /// The font of the text that has no font of its own.
     pub font: Option<String>,
     /// With the choices about tashkeel, digits and pages already carried out.
@@ -158,6 +159,7 @@ impl Book {
             details: details(project)?,
             look: look(project)?,
             options: options.clone(),
+            tongue: project.tongue()?,
             font: font.map(str::to_owned),
             flow: ready(project.flow()?, options),
         })
@@ -202,6 +204,7 @@ pub(crate) mod tests {
             details: Details::default(),
             look: BookLook::default(),
             options: Options { contents: false, ..Options::default() },
+            tongue: Tongue::Arabic,
             font: None,
             flow: build(pages.iter().enumerate().map(|(i, p)| (i as i64 + 1, p))),
         }

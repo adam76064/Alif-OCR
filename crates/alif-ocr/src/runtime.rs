@@ -6,6 +6,7 @@ use ort::session::Session;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
+#[derive(Clone)]
 pub struct Runtime {
     env: &'static Environment,
     threads: usize,

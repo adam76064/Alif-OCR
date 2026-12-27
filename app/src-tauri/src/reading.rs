@@ -155,6 +155,10 @@ pub fn with_readers<T>(app: &AppHandle, work: impl FnOnce(&mut Readers) -> Resul
     wait(|| idle(app));
     let work = || -> Result<T> {
         let mut readers = load(app, settings::load(app).quiet)?;
+        // What the person waits for is about the open book.
+        if let Some(book) = app.state::<App>().lock().as_ref() {
+            readers.speak(book.project.tongue()?)?;
+        }
         if app.path().app_config_dir().is_ok_and(|d| d.join("ai.json").is_file()) {
             // Only used when the person chose it.
             let _ = readers.use_ai(ai_settings(app)?);
@@ -277,6 +281,7 @@ impl Job {
             };
             let readers = &mut readers.1;
             readers.mark(strict);
+            readers.speak(project.tongue()?)?;
             readers.stop_with(self.stop.clone());
             if waits_for(&project)?.contains(&Reader::Ai) {
                 readers.use_ai(ai_settings(&self.app)?)?;

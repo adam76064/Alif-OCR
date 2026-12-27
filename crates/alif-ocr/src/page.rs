@@ -1,10 +1,11 @@
 //! Reads a whole page: lines, their text, their role, their order and where paragraphs start.
 
-use crate::english::{looks_english, EnglishReader};
 use crate::gutters::split_at_gutters;
 use crate::layout::{LayoutFinder, Region};
 use crate::lines::{cut_line, line_left, LineFinder};
+use crate::persian::mix;
 use crate::reader::{LineReader, Reading, Strictness};
+use crate::small::{looks_english, SmallReader};
 use crate::tables::{grid_from_text, ruled_grids, split_at_rules, without_rules, Grid, GridCell};
 use crate::words::{fit, Span};
 use crate::yeh::settle_final_yeh;
@@ -16,19 +17,25 @@ use alif_core::notes::starts_with_number;
 use alif_core::order::{block_order, reading_order, typical_height};
 use alif_core::spelling::{arabic_word, is_letter, Guess, Speller};
 use alif_core::verse::{find_poems, Verse};
-use alif_core::{Align, BBox, Cell, Line, Page, Role};
+use alif_core::{Align, BBox, Cell, Line, Page, Role, Tongue};
 use anyhow::{ensure, Result};
 use image::GrayImage;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 pub struct WaraqaEngine {
     lines: LineFinder,
     reader: LineReader,
-    english: EnglishReader,
+    /// For lines in Latin letters.
+    latin: SmallReader,
+    /// Beside the first reader, in Persian books.
+    persian: Option<SmallReader>,
+    tongue: Tongue,
+    runtime: Runtime,
+    models: PathBuf,
     layout: LayoutFinder,
     pub(crate) speller: Speller,
     /// Set when the page is not wanted any more.
@@ -37,11 +44,16 @@ pub struct WaraqaEngine {
 
 impl WaraqaEngine {
     /// `models` holds `lines.onnx`, `reader.onnx`, `english.onnx`, `layout.onnx` and the dictionary.
+    /// The models of other languages are loaded when a book needs them.
     pub fn load(runtime: &Runtime, models: &Path) -> Result<Self> {
         Ok(Self {
             lines: LineFinder::load(runtime, &models.join("lines.onnx"))?,
             reader: LineReader::load(runtime, &models.join("reader.onnx"))?,
-            english: EnglishReader::load(runtime, &models.join("english.onnx"))?,
+            latin: SmallReader::load(runtime, &models.join("english.onnx"))?,
+            persian: None,
+            tongue: Tongue::Arabic,
+            runtime: runtime.clone(),
+            models: models.to_owned(),
             layout: LayoutFinder::load(runtime, &models.join("layout.onnx"))?,
             speller: Speller::load(models)?,
             stop: Default::default(),
@@ -73,6 +85,18 @@ pub(crate) fn go_on(stop: &AtomicBool) -> Result<()> {
 }
 
 impl WaraqaEngine {
+    /// The language of the pages read from now on.
+    pub(crate) fn speak(&mut self, tongue: Tongue) -> Result<()> {
+        if tongue == self.tongue {
+            return Ok(());
+        }
+        let load = |name: &str| SmallReader::load(&self.runtime, &self.models.join(name));
+        self.latin = load(if tongue == Tongue::French { "latin.onnx" } else { "english.onnx" })?;
+        self.persian = if tongue == Tongue::Persian { Some(load("persian.onnx")?) } else { None };
+        self.tongue = tongue;
+        Ok(())
+    }
+
     /// How soon words are marked as doubtful.
     pub(crate) fn mark(&mut self, strictness: Strictness) {
         self.reader.strictness = strictness;
@@ -89,7 +113,9 @@ impl WaraqaEngine {
         let mut cuts = Vec::with_capacity(boxes.len());
         let all = boxes.clone();
         boxes.retain(|b| cut_line(image, b, &all).map(|c| cuts.push(c)).is_some());
-        let mut readings = self.reader.read(&cuts, Some(&self.speller), &|| go_on(&self.stop))?;
+        // The dictionary is an Arabic one.
+        let speller = (self.tongue != Tongue::Persian).then_some(&self.speller);
+        let mut readings = self.reader.read(&cuts, speller, &|| go_on(&self.stop))?;
         let mut places: Vec<Vec<Span>> = Vec::with_capacity(readings.len());
         for ((reading, cut), b) in readings.iter_mut().zip(cuts).zip(&boxes) {
             let left = line_left(b) as f32;
@@ -97,13 +123,19 @@ impl WaraqaEngine {
                 let words = fit(cut, &reading.words).into_iter();
                 words.map(|(a, b)| (left + a, left + b)).collect::<Vec<Span>>()
             };
+            if let Some(persian) = self.persian.as_mut().filter(|_| is_rtl(&reading.text)) {
+                go_on(&self.stop)?;
+                *reading = mix(std::mem::take(reading), &persian.read(cut.clone())?);
+            }
             places.push(on_page(&cut, reading));
             if looks_english(&reading.text) {
-                let english = self.english.read(cut.clone())?;
-                // Arabic letters or digits inside an English line mean the first reader slipped.
-                let slipped = reading.text.chars().any(|c| ('\u{600}'..='\u{6FF}').contains(&c));
-                if english.confidence > reading.confidence || (slipped && english.confidence > 0.7) {
-                    *reading = english;
+                let latin = self.latin.read(cut.clone())?;
+                // Arabic letters or digits inside a Latin line mean the first reader slipped.
+                // It is also sure of French words that it reads without their accents.
+                let slipped =
+                    self.tongue == Tongue::French || reading.text.chars().any(|c| ('\u{600}'..='\u{6FF}').contains(&c));
+                if latin.confidence > reading.confidence || (slipped && latin.confidence > 0.7) {
+                    *reading = latin;
                     *places.last_mut().expect("just added") = on_page(&cut, reading);
                 }
             }
@@ -175,7 +207,9 @@ impl WaraqaEngine {
         let mut lines = after_paragraphs(lines);
         doubt_blessings(&mut lines);
         settle_titles(&mut lines);
-        settle_final_yeh(&mut lines);
+        if self.tongue != Tongue::Persian {
+            settle_final_yeh(&mut lines);
+        }
         Ok(Page { index: 0, width: image.width(), height: image.height(), lines })
     }
 }

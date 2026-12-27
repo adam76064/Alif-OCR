@@ -1,7 +1,7 @@
 //! What the person chose for the whole app, kept in one file on this computer.
 
 use alif_export::Options;
-use alif_ocr::{Reader, Steps, Strictness};
+use alif_ocr::{Reader, Steps, Strictness, Tongue};
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -23,6 +23,8 @@ pub struct Settings {
     /// Where new books go; without one, in the documents.
     pub folder: Option<PathBuf>,
     pub reader: Reader,
+    /// The language most books are in.
+    pub tongue: Tongue,
     /// Offer another reader for pages that were hard to read.
     pub offer: bool,
     /// Leave half of the processor to other programs while reading.
@@ -59,6 +61,7 @@ impl Default for Settings {
             text_size: 1.35,
             folder: None,
             reader: Reader::Offline,
+            tongue: Tongue::Arabic,
             offer: true,
             quiet: false,
             steps: Steps::for_reading(),

@@ -4,7 +4,7 @@ use crate::book::{Book, Digits};
 use crate::docx::{escape, right_to_left};
 use crate::Cut;
 use alif_core::flow::{plain, Block, Inline, Kind, List, Mark, PageMark, PictureLook, Row, Style, StyleLook};
-use alif_core::Align;
+use alif_core::{Align, Tongue};
 use anyhow::Result;
 use std::fmt::Write as _;
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -73,7 +73,12 @@ pub(crate) fn write(book: &Book, cover: Option<Vec<u8>>, cut: Cut, out: impl Wri
     put("META-INF/container.xml", CONTAINER)?;
     put("OEBPS/look.css", &(styles(book) + LOOK))?;
     let rtl = written.parts.iter().filter(|p| right_to_left(&p.text())).count() * 2 >= written.parts.len();
-    let (direction, language) = if rtl { ("rtl", "ar") } else { ("ltr", "en") };
+    let (direction, language) = match (rtl, book.tongue) {
+        (true, Tongue::French) => ("rtl", "ar"),
+        (true, tongue) => ("rtl", tongue.code()),
+        (false, Tongue::French) => ("ltr", "fr"),
+        (false, _) => ("ltr", "en"),
+    };
     let page = |title: &str, body: &str| page(title, body, direction, language);
     let (mut files, mut order) = (String::new(), String::new());
     let mut add = |id: &str, spine: bool| {

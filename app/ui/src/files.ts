@@ -4,7 +4,7 @@ import { invoke } from "@tauri-apps/api/core";
 import * as dialog from "@tauri-apps/plugin-dialog";
 import { app, guard, toast, w } from "./app.svelte.ts";
 import { ask } from "./consent.js";
-import { openBook } from "./review.js";
+import { openBook } from "./review/book.ts";
 
 export const PICTURES = ["png", "jpg", "jpeg", "tif", "tiff", "bmp", "webp"];
 const PAGES = ["pdf", ...PICTURES];

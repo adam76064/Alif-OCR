@@ -19,6 +19,8 @@ export type Settings = {
   steps: Steps;
   verses: boolean;
   hadiths: boolean;
+  view: string;
+  strict: string;
   suggest: boolean;
   go_on: boolean;
   lens: boolean;
@@ -94,6 +96,16 @@ export function usualReader(): Reader {
   const there = { offline: true, screen_ai: app.hasScreenAi, lens, ai }[reader];
   return there ? reader : "offline";
 }
+
+/** The readers that can be chosen, with their names. */
+export function readers(): [Reader, string][] {
+  const { lens, ai } = app.settings;
+  const all: [Reader, string, boolean][] = [["offline", "builtIn", true], ["screen_ai", "screenAi", app.hasScreenAi], ["lens", "lens", lens], ["ai", "aiReader", ai]];
+  return all.filter(([, , there]) => there).map(([reader, name]) => [reader, w(name)]);
+}
+
+/** Whether a key was meant for a letter. Its place counts too, so shortcuts work with an Arabic keyboard. */
+export const isKey = (e: KeyboardEvent, letter: string) => e.key.toLowerCase() === letter || e.code === `Key${letter.toUpperCase()}`;
 
 export function problem(error: unknown) {
   app.problem = error ? inWords(String(error)) : null;

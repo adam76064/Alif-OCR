@@ -6,6 +6,7 @@
   import Search from "@lucide/svelte/icons/search";
   import SettingsIcon from "@lucide/svelte/icons/settings";
   import SpellCheck from "@lucide/svelte/icons/spell-check";
+  import Redo2 from "@lucide/svelte/icons/redo-2";
   import Undo2 from "@lucide/svelte/icons/undo-2";
   import X from "@lucide/svelte/icons/x";
   import { listen } from "@tauri-apps/api/event";
@@ -20,8 +21,11 @@
   import { follow, refresh } from "./library.ts";
   import NewBook from "./NewBook.svelte";
   import NoteStrip from "./NoteStrip.svelte";
-  import Review from "./Review.svelte";
-  import { openBook, save, undo } from "./review.js";
+  import { openBook } from "./review/book.ts";
+  import { redo, undo } from "./review/edit.ts";
+  import Review from "./review/Review.svelte";
+  import { save } from "./review/save.ts";
+  import { r } from "./review/state.svelte.ts";
   import Settings from "./Settings.svelte";
 
   let dropping = $state(false);
@@ -82,7 +86,8 @@
       <Search /><span>{w("findAction")}</span><kbd dir="ltr">Ctrl K</kbd>
     </button>
     {#if app.screen === "review"}
-      <button class="icon" aria-label={w("undo")} title="{w('undo')} (Ctrl Z)" onclick={undo}><Undo2 /></button>
+      <button class="icon" aria-label={w("undo")} title="{w('undo')} (Ctrl Z)" disabled={!r.book?.undo[0]} onclick={() => undo()}><Undo2 /></button>
+      <button class="icon" aria-label={w("redo")} title="{w('redo')} (Ctrl Y)" disabled={!r.book?.undo[1]} onclick={() => redo()}><Redo2 /></button>
       <button class="main" title="Ctrl S" onclick={save}><FileDown /><span>{w("saveBook")}</span></button>
     {/if}
     <button id="language" lang={app.settings.language === "ar" ? "en" : "ar"} onclick={otherLanguage}><Languages /><span>{w("otherLanguage")}</span></button>

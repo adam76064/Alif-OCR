@@ -18,7 +18,11 @@ export async function take(files: string[]) {
   const book = files.find((f) => endingOf(f) === "alif");
   if (book) return openBook(book);
   const known = files.filter((f) => PAGES.includes(endingOf(f)));
-  if (known.length) app.files = known;
+  if (known.length) {
+    // On the pages of a book they go into it.
+    app.adding = app.screen === "pages";
+    app.files = known;
+  }
   else toast(w("notThese"));
 }
 
@@ -35,13 +39,13 @@ export const openOther = guard(async () => {
 export const kindsOfFile = () => KINDS.map(([name, ending]) => [ending, w(name)] as const);
 
 /** Asks where to save, with the usual kind of file first. */
-export async function pickTarget(name: string, usual = app.settings.file) {
-  const kinds = [...KINDS].sort((a, b) => Number(b[1] === usual) - Number(a[1] === usual));
+export async function pickTarget(name: string, usual = app.settings.file, only = false) {
+  const kinds = KINDS.filter(([, ending]) => !only || ending === usual).sort((a, b) => Number(b[1] === usual) - Number(a[1] === usual));
   const path = await dialog.save({
     defaultPath: `${name}.${usual}`,
     filters: kinds.map(([name, ending]) => ({ name: w(name), extensions: [ending] })),
   });
-  return path && !KINDS.some(([, ending]) => ending === endingOf(path)) ? `${path}.${usual}` : path;
+  return path && !kinds.some(([, ending]) => ending === endingOf(path)) ? `${path}.${usual}` : path;
 }
 
 export const cleanOnly = guard(async () => {

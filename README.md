@@ -67,6 +67,13 @@ ScreenAI belongs to Google and is not part of Alif-OCR. If the choice does not
 show, open `chrome://components` in Chrome and press "Check for update" under "Screen AI". It has no official
 way for other programs to use it, so an update of Chrome can stop this. The app then goes on with its own reader.
 
+## Arranging the pages
+
+"Pages" shows all pages of a book: drag them into another order, turn or delete them, or add more files. Beside them is
+one page with the tools to split facing pages, flatten, straighten, crop and clean it, for that page or for many at once. The
+scans themselves are kept in the book, so all of this can be changed again later. When a page looks different after it was
+read, it is read again, and Undo brings its text back. Pages that seem to lie on their side are pointed out.
+
 ## Checking the text
 
 The page and its text stand side by side, line under line, or one doubtful word at a time. Click a word on either side
@@ -77,6 +84,21 @@ also after closing the book.
 
 A book from an earlier version is brought up to date when it is opened. A copy of it stays in the folder `Backup`
 beside it.
+
+## The book
+
+The Book screen shows the whole book as one text, ready to be formatted: headings, quotes, poetry, lists, tables,
+footnotes, colours and fonts. "Styles for the whole book" changes how every heading or footnote looks at once, and the
+paper. What is changed here stays when a page is corrected later: the correction goes into the book, and where both
+changed the same words, the words of the Book screen win. It does not work the other way round, so the PDF you can
+search and the JSON data, which are made from the pages, do not get what was changed only here.
+
+## The files
+
+The Export screen makes a Word file, a PDF you can search, an EPUB, plain text, JSON data and page pictures, several
+at once if you like, and shows what they will look like. In Word the text can flow freely or keep the pages of the
+scan. Word breaks lines a little differently from the preview, and fills in the page numbers of the table of contents
+when it asks to update the fields.
 
 ## Tashkeel
 

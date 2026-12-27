@@ -1,5 +1,6 @@
 //! What the person chose for the whole app, kept in one file on this computer.
 
+use alif_export::Options;
 use alif_ocr::{Reader, Steps, Strictness};
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
@@ -43,6 +44,8 @@ pub struct Settings {
     pub ai: bool,
     /// The kind of file offered first when a book is saved.
     pub file: String,
+    /// How the files of a book are made, unless the person chose otherwise for it.
+    pub export: Options,
 }
 
 impl Default for Settings {
@@ -68,6 +71,7 @@ impl Default for Settings {
             lens: false,
             ai: false,
             file: "docx".into(),
+            export: Options::default(),
         }
     }
 }

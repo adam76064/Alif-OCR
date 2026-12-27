@@ -20,7 +20,7 @@ fn main() -> anyhow::Result<()> {
         0,
         &mut |_, _| true,
         &mut |new| {
-            new.into_iter().try_for_each(|page| {
+            new.pages.into_iter().try_for_each(|page| {
                 pages.push(page?.image);
                 Ok(())
             })

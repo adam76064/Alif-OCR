@@ -40,6 +40,13 @@ impl Queue {
         }
     }
 
+    /// The same, but also when it is being read, as something in it changed that its reader may have passed already.
+    pub fn once_more(&mut self, path: &Path) {
+        if !self.waiting.iter().any(|p| p == path) {
+            self.waiting.insert(0, path.into());
+        }
+    }
+
     /// Reads a book before all others. The one being read goes on after it. The same book is started again,
     /// because what it waits for has changed.
     pub fn first(&mut self, path: &Path) {
@@ -129,6 +136,8 @@ mod tests {
         assert_eq!(names(&q), ["a", "b"]);
         q.paused = false;
         q.next().unwrap();
+        q.once_more(Path::new("a"));
+        assert_eq!(names(&q), ["a", "b"]);
         q.remove(Path::new("a"));
         assert!(q.holds(Path::new("a")));
         q.done();

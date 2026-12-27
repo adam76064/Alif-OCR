@@ -5,10 +5,10 @@ fn main() {
         let name = std::path::Path::new(path).file_stem().unwrap().to_string_lossy().into_owned();
         let image = image::open(path).unwrap().into_rgb8();
         let started = std::time::Instant::now();
-        let pages = alif_clean::clean(image, &Default::default());
+        let pages = alif_clean::clean(&image, &Default::default(), &|page| Ok(page.clone())).expect("cleaned");
         println!("{name}: {} page(s), {:.2?}", pages.len(), started.elapsed());
         for (i, p) in pages.iter().enumerate() {
-            p.save(format!("{}/{name}{}.png", args[0], ["", "-left"][i])).unwrap();
+            p.0.save(format!("{}/{name}{}.png", args[0], ["", "-left"][i])).unwrap();
         }
     }
 }

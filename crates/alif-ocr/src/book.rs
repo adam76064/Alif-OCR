@@ -4,10 +4,11 @@ use crate::lens::Unavailable;
 use crate::pdf::{Detail, PdfFile};
 use crate::picture::{on_white, open_picture, page_count};
 use crate::printed::settle;
+use crate::flatten::flatten;
 use alif_clean::Steps;
 use alif_core::project::{PrintedWord, Reader};
 use alif_core::quran::correct_sure;
-use alif_core::{NewPage, Page, Project};
+use alif_core::{NewPage, Page, Project, Shape};
 use alif_export::{write_picture, PicturePdf};
 use anyhow::{anyhow, bail, ensure, Context, Result};
 use image::codecs::jpeg::JpegEncoder;
@@ -29,6 +30,15 @@ pub struct PagePicture {
     pub points_per_pixel: f32,
     /// The words inside a digital PDF.
     pub printed: Vec<PrintedWord>,
+    /// How the picture was made from the scan.
+    pub shape: Shape,
+}
+
+/// The pages made from one scan. A page that cannot be drawn is an error.
+pub struct Scanned {
+    /// The scan itself, when a page is not simply that.
+    pub scan: Option<RgbImage>,
+    pub pages: Vec<Result<PagePicture>>,
 }
 
 /// How many pages the PDFs and pictures have, before facing pages are split.
@@ -45,8 +55,7 @@ pub fn count_pages(files: &[PathBuf], runtime: &Path) -> Result<usize> {
 }
 
 /// Draws every page of the PDFs and pictures, cleans it if asked, and hands it on in book order.
-/// A page that cannot be drawn is handed on as an error. One page can become two, which are handed
-/// on together. Of the pages in `only`, or of all when it is empty, the first `skip` are passed over. Returns
+/// Of the pages in `only`, or of all when it is empty, the first `skip` are passed over. Returns
 /// `false` if it was stopped.
 #[allow(clippy::too_many_arguments)]
 pub fn draw_pages(
@@ -57,7 +66,7 @@ pub fn draw_pages(
     only: &[PageRange],
     skip: usize,
     progress: Progress,
-    take: &mut dyn FnMut(Vec<Result<PagePicture>>) -> Result<()>,
+    take: &mut dyn FnMut(Scanned) -> Result<()>,
 ) -> Result<bool> {
     // Open everything first, so a wrong file is reported before any work is done.
     let mut sources = Vec::new();
@@ -71,10 +80,8 @@ pub fn draw_pages(
     let chosen = |n: usize| only.is_empty() || only.iter().any(|&(from, to)| from <= n && n <= to);
     let pages: Vec<_> = pages.filter(|(n, _)| chosen(n + 1)).map(|(_, page)| page).collect();
     ensure!(!pages.is_empty(), "the files do not have these pages");
-    // A few at once, so cleaning uses every core without filling the memory of a small computer.
-    let at_once = std::thread::available_parallelism().map_or(1, |n| n.get()).min(4);
     let mut done = skip.min(pages.len());
-    for group in pages[done..].chunks(at_once) {
+    for group in pages[done..].chunks(at_once()) {
         let mut drawn = Vec::new();
         for ((path, pdf, _), i) in group {
             drawn.push(match pdf {
@@ -83,18 +90,18 @@ pub fn draw_pages(
                     // Without its words a page is read like any other. Cleaning alone has no use for them.
                     let reading = detail == Detail::READING;
                     let printed = if reading { pdf.words(*i, image.width()).unwrap_or_default() } else { Vec::new() };
-                    Ok(PagePicture { image, points_per_pixel, printed })
+                    Ok(PagePicture { image, points_per_pixel, printed, shape: Shape::default() })
                 }),
                 // Pictures rarely know their real size, so their long side becomes that of A4.
                 None => open_picture(path, *i).map(|image| {
                     let points_per_pixel = 842.0 / image.width().max(image.height()) as f32;
-                    PagePicture { image, points_per_pixel, printed: Vec::new() }
+                    PagePicture { image, points_per_pixel, printed: Vec::new(), shape: Shape::default() }
                 }),
             });
         }
-        let cleaned: Vec<Vec<Result<PagePicture>>> = std::thread::scope(|scope| {
+        let cleaned: Vec<Scanned> = std::thread::scope(|scope| {
             let work: Vec<_> = drawn.into_iter().map(|page| scope.spawn(move || clean_one(page, steps))).collect();
-            work.into_iter().map(|w| w.join().unwrap_or_else(|_| vec![Err(anyhow!("cleaning failed"))])).collect()
+            work.into_iter().map(|w| w.join().unwrap_or_else(|_| Scanned { scan: None, pages: vec![Err(anyhow!("cleaning failed"))] })).collect()
         });
         for page in cleaned {
             take(page)?;
@@ -107,16 +114,25 @@ pub fn draw_pages(
     Ok(true)
 }
 
-fn clean_one(page: Result<PagePicture>, steps: Option<&Steps>) -> Vec<Result<PagePicture>> {
-    match (page, steps) {
+/// How many pages are cleaned at once: enough to use every core without filling the memory of a small computer.
+fn at_once() -> usize {
+    std::thread::available_parallelism().map_or(1, |n| n.get()).min(4)
+}
+
+fn clean_one(page: Result<PagePicture>, steps: Option<&Steps>) -> Scanned {
+    let (page, steps) = match (page, steps) {
         // A digital page is straight and clean already, unless two pages of a book stand side by side on it.
-        (Ok(page), Some(_)) if !page.printed.is_empty() && page.image.width() <= page.image.height() => vec![Ok(page)],
-        (Ok(PagePicture { image, points_per_pixel, .. }), Some(steps)) => alif_clean::clean(image, steps)
-            .into_iter()
-            .map(|image| Ok(PagePicture { image, points_per_pixel, printed: Vec::new() }))
-            .collect(),
-        (page, _) => vec![page],
-    }
+        (Ok(page), Some(steps)) if page.printed.is_empty() || page.image.width() > page.image.height() => (page, steps),
+        (page, _) => return Scanned { scan: None, pages: vec![page] },
+    };
+    let points_per_pixel = page.points_per_pixel;
+    let made = match alif_clean::clean(&page.image, steps, &flatten) {
+        Ok(made) => made,
+        Err(e) => return Scanned { scan: None, pages: vec![Err(e)] },
+    };
+    let same = made.iter().all(|(_, shape)| *shape == Shape::default());
+    let new = |(image, shape)| Ok(PagePicture { image, points_per_pixel, printed: Vec::new(), shape });
+    Scanned { scan: (!same).then_some(page.image), pages: made.into_iter().map(new).collect() }
 }
 
 /// Cleans PDFs and pictures without reading them. `to` is a PDF, or a folder that gets one picture
@@ -128,8 +144,8 @@ pub fn clean_files(files: &[PathBuf], to: &Path, runtime: &Path, steps: &Steps, 
     }
     if to.extension().is_some_and(|e| e.eq_ignore_ascii_case("pdf")) {
         let mut pdf = PicturePdf::create(to)?;
-        let done = draw_pages(files, runtime, Detail::KEEPING, Some(steps), &[], 0, progress, &mut |pages| {
-            pages.into_iter().try_for_each(|page| {
+        let done = draw_pages(files, runtime, Detail::KEEPING, Some(steps), &[], 0, progress, &mut |made| {
+            made.pages.into_iter().try_for_each(|page| {
                 let page = page?;
                 pdf.add(&page.image, page.points_per_pixel)
             })
@@ -141,8 +157,8 @@ pub fn clean_files(files: &[PathBuf], to: &Path, runtime: &Path, steps: &Steps, 
     }
     std::fs::create_dir_all(to).with_context(|| format!("cannot make the folder {}", to.display()))?;
     let mut number = 0;
-    draw_pages(files, runtime, Detail::KEEPING, Some(steps), &[], 0, progress, &mut |pages| {
-        pages.into_iter().try_for_each(|page| {
+    draw_pages(files, runtime, Detail::KEEPING, Some(steps), &[], 0, progress, &mut |made| {
+        made.pages.into_iter().try_for_each(|page| {
             number += 1;
             write_picture(&page?.image, to, number)
         })
@@ -206,12 +222,13 @@ pub fn add_planned(project: &mut Project, runtime: &Path, progress: Progress) ->
         total.set(all);
         progress(done, all)
     };
-    let mut take = |pages: Vec<Result<PagePicture>>| {
-        let pages = pages.into_iter().map(new_page).collect::<Result<Vec<_>>>()?;
+    let mut take = |made: Scanned| {
+        let scan = made.scan.map(|s| as_page(&s)).transpose()?;
+        let pages = made.pages.into_iter().map(new_page).collect::<Result<Vec<_>>>()?;
         plan.done += 1;
         plan.total = total.get();
         // Saved together, so closing the app at any moment neither loses nor repeats a page.
-        project.add_pages(&pages, plan.reader, PLAN, &serde_json::to_string(&plan)?)
+        project.add_pages(&pages, scan.as_ref(), plan.reader, PLAN, &serde_json::to_string(&plan)?)
     };
     let finished = draw_pages(&files, runtime, Detail::READING, steps.as_ref(), &only, skip, &mut tell, &mut take)?;
     if finished {
@@ -236,17 +253,22 @@ pub fn add_files(
 fn new_page(page: Result<PagePicture>) -> Result<NewPage> {
     match page {
         Ok(page) => {
-            let new = if is_coloured(&page.image) {
-                encode(&page.image)?
-            } else {
-                encode(&image::imageops::grayscale(&page.image))?
-            };
-            Ok(NewPage { printed: page.printed, ..new })
+            let sideways = alif_clean::is_sideways(&page.image);
+            Ok(NewPage { printed: page.printed, shape: page.shape, sideways, ..as_page(&page.image)? })
         }
         Err(e) => {
             let empty = encode(&GrayImage::from_pixel(827, 1169, Luma([255])))?;
             Ok(NewPage { error: Some(format!("{e:#}")), ..empty })
         }
+    }
+}
+
+/// Packs a page picture for the book, without colour where there is hardly any.
+fn as_page(image: &RgbImage) -> Result<NewPage> {
+    if is_coloured(image) {
+        encode(image)
+    } else {
+        encode(&image::imageops::grayscale(image))
     }
 }
 
@@ -265,7 +287,8 @@ fn is_coloured(image: &RgbImage) -> bool {
 fn encode<P: PixelWithColorType<Subpixel = u8>>(image: &ImageBuffer<P, Vec<u8>>) -> Result<NewPage> {
     let mut jpeg = Vec::new();
     JpegEncoder::new_with_quality(&mut jpeg, 90).encode_image(image)?;
-    Ok(NewPage { image: jpeg, width: image.width(), height: image.height(), error: None, printed: Vec::new() })
+    let (width, height) = image.dimensions();
+    Ok(NewPage { image: jpeg, width, height, error: None, printed: Vec::new(), shape: Shape::default(), sideways: false })
 }
 
 /// The long side of a picture in a book. A sheet of A4 printed finely has no use for more.
@@ -292,15 +315,93 @@ fn kept_picture(picture: RgbImage) -> Result<NewPage> {
     encode(&image::imageops::resize(&picture, size(w), size(h), FilterType::Triangle))
 }
 
-/// Turns a page a quarter to the right and asks for it to be read again on this computer.
-pub fn turn_page(project: &mut Project, page_id: i64) -> Result<()> {
-    let image = image::load_from_memory(&project.image(page_id)?).context("a saved page image is damaged")?;
-    let turned = if image.color().has_color() {
-        encode(&image::imageops::rotate90(&image.into_rgb8()))?
-    } else {
-        encode(&image::imageops::rotate90(&image.into_luma8()))?
-    };
-    project.replace_picture(page_id, &turned, Reader::Offline)
+fn opened(picture: &[u8]) -> Result<image::DynamicImage> {
+    image::load_from_memory(picture).context("a saved page image is damaged")
+}
+
+/// Turns pages to the right by some quarters. They are read again on this computer.
+pub fn turn_pages(project: &mut Project, ids: &[i64], quarters: u8) -> Result<()> {
+    let turned = |shape| (0..quarters % 4).fold(shape, |s: Shape, _| s.turned());
+    let new = ids.iter().map(|&id| Ok((id, turned(project.shape(id)?)))).collect::<Result<Vec<_>>>()?;
+    project.set_shapes(&new)
+}
+
+/// Makes the picture of a page anew where its shape was changed. Everything that shows a page picture asks for
+/// this first.
+pub fn redraw(project: &mut Project, id: i64) -> Result<()> {
+    // Another shape may be chosen meanwhile.
+    while project.is_stale(id)? {
+        let (scan, shape) = (project.scan(id)?, project.shape(id)?);
+        let new = draw_page(&scan, &shape)?;
+        project.set_drawn(id, &shape, &new)?;
+    }
+    Ok(())
+}
+
+/// The picture a page gets from its scan, with everything its shape left open found out.
+pub fn draw_page(scan: &[u8], shape: &Shape) -> Result<NewPage> {
+    let picture = opened(scan)?.into_rgb8();
+    if *shape == Shape::default() {
+        // The scan itself, which loses nothing by being packed twice.
+        let (width, height) = picture.dimensions();
+        let sideways = alif_clean::is_sideways(&picture);
+        return Ok(NewPage {
+            image: scan.into(),
+            width,
+            height,
+            error: None,
+            printed: Vec::new(),
+            shape: *shape,
+            sideways,
+        });
+    }
+    let (page, shape) = alif_clean::draw(&picture, shape, &flatten)?;
+    let sideways = alif_clean::is_sideways(&page);
+    Ok(NewPage { shape, sideways, ..as_page(&page)? })
+}
+
+/// Makes the pictures of all pages anew whose shape was changed. Returns `false` if it was stopped.
+pub fn redraw_all(project: &mut Project, progress: Progress) -> Result<bool> {
+    let stale: Vec<i64> = project.pages()?.iter().filter(|p| p.stale).map(|p| p.id).collect();
+    let mut done = 0;
+    for group in stale.chunks(at_once()) {
+        let mut work = Vec::new();
+        for id in group {
+            // The window may have made it, as somebody looked at it.
+            if project.is_stale(*id)? {
+                work.push((*id, project.scan(*id)?, project.shape(*id)?));
+            }
+        }
+        let made: Vec<Result<NewPage>> = std::thread::scope(|scope| {
+            let work: Vec<_> = work.iter().map(|(_, scan, shape)| scope.spawn(move || draw_page(scan, shape))).collect();
+            work.into_iter().map(|w| w.join().unwrap_or_else(|_| Err(anyhow!("cleaning failed")))).collect()
+        });
+        for ((id, _, shape), new) in work.iter().zip(made) {
+            project.set_drawn(*id, shape, &new?)?;
+        }
+        done += group.len();
+        if !progress(done, stale.len()) {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// The picture a page is read from. Whitened paper makes the reading models miss more letters, so they get the page
+/// without that.
+pub fn reading_picture(project: &mut Project, id: i64) -> Result<GrayImage> {
+    redraw(project, id)?;
+    let shape = project.shape(id)?;
+    if shape == shape.untouched_paper() {
+        return Ok(opened(&project.image(id)?)?.into_luma8());
+    }
+    let scan = opened(&project.scan(id)?)?.into_rgb8();
+    Ok(image::imageops::grayscale(&alif_clean::draw(&scan, &shape.untouched_paper(), &flatten)?.0))
+}
+
+/// Where a scan would be cut into two facing pages once it is turned, as a share of its width.
+pub fn find_fold(scan: &[u8], turn: u8) -> Result<Option<f32>> {
+    Ok(alif_clean::fold(&opened(scan)?.into_rgb8(), turn))
 }
 
 /// Reads every waiting page with `read`, which is usually [`Readers::read`]. A page that fails is
@@ -311,17 +412,26 @@ pub fn read_waiting(
     read: &mut dyn FnMut(Reader, &GrayImage) -> Result<(String, Page)>,
     progress: Progress,
 ) -> Result<bool> {
-    let pages = project.pages()?;
-    let total = pages.len();
-    let waiting: Vec<(i64, Reader)> = pages.iter().filter_map(|p| Some((p.id, p.wanted?))).collect();
-    let mut done = total - waiting.len();
-    // Told before the first page too, which can take long with an online service.
-    if !waiting.is_empty() && !progress(done, total) {
-        return Ok(false);
-    }
-    for (id, reader) in waiting {
-        let image = image::load_from_memory(&project.image(id)?).context("a saved page image is damaged");
-        match image.and_then(|i| read(reader, &i.into_luma8())) {
+    let mut told = false;
+    loop {
+        // Asked for anew each time, as the person can add, move and change pages meanwhile.
+        let pages = project.pages()?;
+        let left = pages.iter().filter(|p| p.wanted.is_some()).count();
+        let (done, total) = (pages.len() - left, pages.len());
+        // Told before the first page too, which can take long with an online service.
+        if (told || left > 0) && !progress(done, total) {
+            return Ok(false);
+        }
+        told = true;
+        let Some((id, reader)) = pages.iter().find_map(|p| Some((p.id, p.wanted?))) else { break };
+        let image = reading_picture(project, id);
+        let shape = project.shape(id)?;
+        let result = image.and_then(|i| read(reader, &i));
+        // The page got another shape while it was read, so this is not about it any more.
+        if !project.shape(id)?.same_place(&shape) {
+            continue;
+        }
+        match result {
             Ok((engine, mut page)) => {
                 settle(&mut page.lines, &project.printed_words(id)?);
                 if project.note(CORRECT_VERSES)?.is_some() {
@@ -337,10 +447,6 @@ pub fn read_waiting(
                 }
                 project.set_page_error(id, &format!("reading failed: {e:#}"))?;
             }
-        }
-        done += 1;
-        if !progress(done, total) {
-            return Ok(false);
         }
     }
     project.settle_headers()?;
@@ -427,9 +533,36 @@ mod tests {
         let widths: Vec<u32> = project.pages().unwrap().iter().map(|p| p.width).collect();
         assert_eq!(widths, (1..=9).map(|k| 10 * k).collect::<Vec<_>>());
         assert_eq!(unopened(&project).unwrap(), None);
-        turn_page(&mut project, 1).unwrap();
+        turn_pages(&mut project, &[1], 1).unwrap();
+        redraw(&mut project, 1).unwrap();
         let first = project.pages().unwrap().remove(0);
         assert_eq!((first.width, first.height, first.wanted), (20, 10, Some(Reader::Offline)));
+    }
+
+    #[test]
+    fn a_page_whose_shape_changes_is_drawn_and_read_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut project = Project::create(&dir.path().join("a.alif"), "x").unwrap();
+        let page = encode(&GrayImage::from_pixel(100, 200, Luma([200]))).unwrap();
+        let id = project.add_page(&page.image, page.width, page.height, Reader::Offline).unwrap();
+        let half = Shape { crop: Some([0.0, 0.0, 1.0, 0.5]), whiten: true, ..Shape::default() };
+        // The person cuts the page while it is being read, so it is read once more.
+        let mut other = Project::open(&dir.path().join("a.alif")).unwrap();
+        let mut seen = Vec::new();
+        let mut read = |reader, image: &GrayImage| {
+            if seen.is_empty() {
+                other.set_shapes(&[(id, half)]).unwrap();
+            }
+            seen.push((image.height(), image.get_pixel(5, 5).0[0]));
+            fake(reader, image)
+        };
+        assert!(read_waiting(&mut project, &mut read, &mut |_, _| true).unwrap());
+        // The reader sees the paper as it is, and the book has it white.
+        assert!(seen.len() == 2 && seen[1].0 == 100 && seen[1].1.abs_diff(200) < 3, "{seen:?}");
+        assert!(opened(&project.image(id).unwrap()).unwrap().into_luma8().get_pixel(5, 5).0[0] > 250);
+        project.undo().unwrap();
+        assert!(redraw_all(&mut project, &mut |done, all| (done, all) == (1, 1)).unwrap());
+        assert_eq!(project.image(id).unwrap(), page.image);
     }
 
     #[test]

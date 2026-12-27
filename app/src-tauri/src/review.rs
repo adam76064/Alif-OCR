@@ -2,7 +2,7 @@
 
 use crate::reading::with_readers;
 use crate::settings::{read_or_default, write_whole};
-use crate::{text, Answer, App};
+use crate::{pages, text, Answer, App};
 use alif_core::blocks::{
     blocks, change_block as change_a_block, change_line as change_a_line, BlockChange, LineChange,
 };
@@ -11,7 +11,7 @@ use alif_core::places::{bare, doubtful, know, put_right};
 use alif_core::project::{Changed, Reader};
 use alif_core::search::Search;
 use alif_core::{BBox, Line, Project};
-use alif_ocr::{differences, put_read, take_lines, Other};
+use alif_ocr::{differences, put_read, reading_picture, take_lines, Other};
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -23,14 +23,18 @@ const CANNOT: &str = "this cannot be changed that way";
 
 /// Takes back the last change and tells where it was.
 #[tauri::command]
-pub fn undo(app: State<App>) -> Answer<Option<Changed>> {
-    app.with(|b| b.project.undo())
+pub fn undo(app: AppHandle, state: State<App>) -> Answer<Option<Changed>> {
+    let changed = state.with(|b| b.project.undo())?;
+    pages::go_on(&app)?;
+    Ok(changed)
 }
 
 /// Does again what was taken back last.
 #[tauri::command]
-pub fn redo(app: State<App>) -> Answer<Option<Changed>> {
-    app.with(|b| b.project.redo())
+pub fn redo(app: AppHandle, state: State<App>) -> Answer<Option<Changed>> {
+    let changed = state.with(|b| b.project.redo())?;
+    pages::go_on(&app)?;
+    Ok(changed)
 }
 
 /// Notes that the person found a page right, or not yet.
@@ -275,13 +279,10 @@ pub fn read_area(
     reader: Reader,
 ) -> Answer<bool> {
     let [x0, y0, x1, y1] = corners;
-    let (before, image) = state.with(|b| Ok((b.project.page(id)?.lines, b.project.image(id)?)))?;
+    let (before, image) = state.with(|b| Ok((b.project.page(id)?.lines, reading_picture(&mut b.project, id)?)))?;
     let area = BBox::new(x0, y0, x1, y1);
     let own = Dictionary::load(&app);
-    let read = with_readers(&app, |readers| {
-        let image = image::load_from_memory(&image).context("a saved page image is damaged")?.into_luma8();
-        readers.read_part(reader, &image, &area)
-    });
+    let read = with_readers(&app, |readers| readers.read_part(reader, &image, &area));
     let mut read = read.map_err(text)?;
     if read.iter().all(|l| l.text.trim().is_empty()) {
         return Ok(false);
@@ -302,11 +303,8 @@ pub fn read_area(
 /// The lines another reader reads differently on a page. The page stays as it is.
 #[tauri::command(async)]
 pub fn compare(app: AppHandle, state: State<App>, id: i64, reader: Reader) -> Answer<Vec<Other>> {
-    let image = state.with(|b| b.project.image(id))?;
-    let other = with_readers(&app, |readers| {
-        let image = image::load_from_memory(&image).context("a saved page image is damaged")?.into_luma8();
-        Ok(readers.read(reader, &image)?.1.lines)
-    });
+    let image = state.with(|b| reading_picture(&mut b.project, id))?;
+    let other = with_readers(&app, |readers| Ok(readers.read(reader, &image)?.1.lines));
     let other = other.map_err(text)?;
     state.with(|b| Ok(differences(&b.project.page(id)?.lines, &other)))
 }
@@ -338,6 +336,7 @@ pub fn thumb(app: &App, id: i64) -> Answer<Vec<u8>> {
         return Ok(thumb);
     }
     let _one = MAKING.lock().unwrap_or_else(|e| e.into_inner());
+    pages::draw(app, id)?;
     let image = app.with(|b| b.project.image(id))?;
     let made = alif_export::small_picture(&image, 240).map_err(text)?;
     app.with(|b| {

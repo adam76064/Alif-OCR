@@ -12,8 +12,7 @@
   import SpellCheck from "@lucide/svelte/icons/spell-check";
   import { onMount } from "svelte";
   import { app, readers, w, watch, type Reader } from "../app.svelte.ts";
-  import NoteStrip from "../NoteStrip.svelte";
-  import { follow, resume, tellAgain, unread } from "./book.ts";
+  import { follow, tellAgain } from "./book.ts";
   import { doubtsLeft, lookOver, nextDoubt } from "./checks.ts";
   import Compare from "./Compare.svelte";
   import { addTashkeel, readAgain, readable, setDone } from "./edit.ts";
@@ -26,19 +25,18 @@
   import Picture from "./Picture.svelte";
   import ReplacePanel from "./Replace.svelte";
   import Single from "./Single.svelte";
-  import { at, goTo, info, lineNow, r, turnTo, type View } from "./state.svelte.ts";
+  import { at, goTo, info, lineNow, r, showPicture, turnTo, type View } from "./state.svelte.ts";
   import { wordAt } from "./spots.ts";
   import { spots } from "./state.svelte.ts";
   import Strip from "./Strip.svelte";
   import Text from "./Text.svelte";
+  import Waiting from "./Waiting.svelte";
 
   const VIEWS = $derived([["side", Columns2, w("viewSide")], ["lines", Rows3, w("viewLines")], ["words", CaseSensitive, w("viewWords")]] as const);
   const here = $derived(at());
   const pages = $derived(r.book?.pages ?? []);
   const checked = $derived(pages.filter((p) => p.done).length);
   const left = $derived(doubtsLeft());
-  const waiting = $derived(r.book && !r.book.reading ? unread() : 0);
-  const online = $derived(r.book?.online ?? []);
   // Words are what this page looks different in, so their turning is told like a key in both directions.
   const rtl = $derived(app.settings.language === "ar");
 
@@ -50,6 +48,7 @@
   $effect(() => {
     if (app.settings.hadiths && r.book) lookOver();
   });
+  $effect(() => void showPicture().catch(() => {}));
 
   async function look(view: View) {
     r.start = 0;
@@ -84,14 +83,7 @@
 
 <!-- It stays there while another screen is shown, so that the place in the book is kept. -->
 <main id="review" class={["screen", { away: app.screen !== "review" }]} inert={app.screen !== "review"}>
-  <NoteStrip note={app.note ?? (r.marking ? { text: w(r.marking === "text" ? "markTextHow" : "markHow") } : null)} close={() => { app.note = null; r.marking = null; }} />
-  {#if waiting}
-    <div class="strip">
-      <span role="status">{w({ lens: "pausedLens", ai: "pausedAi" }[online[0] as string] ?? "paused", waiting)}</span>
-      <button class="main" onclick={() => resume(false)}>{w({ lens: "goLens", ai: "goAi" }[online[0] as string] ?? "goOn")}</button>
-      {#if online.length}<button onclick={() => resume(true)}>{w(online.includes("screen_ai") ? "goBuiltIn" : "goOffline")}</button>{/if}
-    </div>
-  {/if}
+  <Waiting />
   {#if r.book && r.page}
     <div id="desk">
       <Strip />

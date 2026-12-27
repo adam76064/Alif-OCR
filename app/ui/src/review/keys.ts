@@ -3,7 +3,6 @@
 import { app, isKey } from "../app.svelte.ts";
 import { hasBold, format, redo, setDone, undo } from "./edit.ts";
 import { nextDoubt } from "./checks.ts";
-import { save } from "./save.ts";
 import { info, isTyping, r, turnTo } from "./state.svelte.ts";
 import { choose, keepWord } from "./words.ts";
 
@@ -46,7 +45,6 @@ function withCtrl(e: KeyboardEvent) {
   if (e.shiftKey) return null;
   if (isKey(e, "y")) return () => redo();
   if (isKey(e, "f")) return () => (r.panel = { kind: "replace" });
-  if (isKey(e, "s")) return () => save();
   if (isKey(e, "d")) return () => info()?.engine && setDone(!info()!.done);
   if (isKey(e, "b") && r.line !== null) return () => format({ bold: !hasBold() });
   return null;

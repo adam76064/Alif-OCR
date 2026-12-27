@@ -7,6 +7,8 @@ Ketab OCR (https://huggingface.co/iw4p/ketab-ocr), Apache License 2.0
   Waraqa's reader and helper models are built on it.
 PaddleOCR (https://github.com/PaddlePaddle/PaddleOCR), Apache License 2.0
   The PP-OCRv5 line finder and English reader.
+UVDoc (https://github.com/tanguymagne/UVDoc), MIT License, as converted by PaddlePaddle, Apache License 2.0
+  The model that makes curved pages flat.
 Docling Heron (https://huggingface.co/docling-project), Apache License 2.0
   The layout model Waraqa trained further.
 Ayaspell (http://ayaspell.sourceforge.net), GPL 2.0 or later, LGPL 2.1 or later, or MPL 1.1 or later

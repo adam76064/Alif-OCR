@@ -68,20 +68,6 @@
     </div>
   </form>
 </dialog>
-<dialog id="fonts" aria-labelledby="fonts-title">
-  <form method="dialog">
-    <h2 id="fonts-title">{w("fontTitle")}</h2>
-    <div class="fields">
-      <label for="font">{w("font")}</label>
-      <select id="font"></select>
-    </div>
-    <p class="soft">{w("fontNote")}</p>
-    <div class="buttons">
-      <button value="ok" class="main">{w("saveNow")}</button>
-      <button value="">{w("cancel")}</button>
-    </div>
-  </form>
-</dialog>
 <dialog id="get-hadiths" aria-labelledby="get-hadiths-title">
   <form method="dialog">
     <h2 id="get-hadiths-title">{w("hadithGet")}</h2>
@@ -94,22 +80,13 @@
     </div>
   </form>
 </dialog>
-<dialog id="turning" aria-labelledby="turning-title">
-  <form method="dialog">
-    <h2 id="turning-title">{w("turnTitle")}</h2>
-    <p>{w("turnReplaces")}</p>
-    <div class="buttons">
-      <button value="ok" class="main">{w("turn")}</button>
-      <button value="">{w("cancel")}</button>
-    </div>
-  </form>
-</dialog>
 <dialog id="cleaning" aria-labelledby="cleaning-title">
   <form method="dialog">
     <h2 id="cleaning-title">{w("startClean")}</h2>
     <fieldset id="steps">
       <legend>{w("steps")}</legend>
       <label class="check"><input type="checkbox" name="split" checked><span>{w("split")}</span></label>
+      <label class="check"><input type="checkbox" name="flatten"><span>{w("flatten")}</span></label>
       <label class="check"><input type="checkbox" name="straighten" checked><span>{w("straighten")}</span></label>
       <label class="check"><input type="checkbox" name="trim" checked><span>{w("trim")}</span></label>
       <label class="check"><input type="checkbox" name="whiten" checked><span>{w("whiten")}</span></label>

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import BookType from "@lucide/svelte/icons/book-type";
   import Check from "@lucide/svelte/icons/check";
   import FileDown from "@lucide/svelte/icons/file-down";
   import Languages from "@lucide/svelte/icons/languages";
@@ -6,25 +7,29 @@
   import Search from "@lucide/svelte/icons/search";
   import SettingsIcon from "@lucide/svelte/icons/settings";
   import SpellCheck from "@lucide/svelte/icons/spell-check";
+  import Files from "@lucide/svelte/icons/files";
   import Redo2 from "@lucide/svelte/icons/redo-2";
   import Undo2 from "@lucide/svelte/icons/undo-2";
   import X from "@lucide/svelte/icons/x";
   import { listen } from "@tauri-apps/api/event";
   import { getCurrentWebview } from "@tauri-apps/api/webview";
   import { onMount } from "svelte";
-  import { go, onKey, otherLanguage } from "./actions.ts";
+  import { doAgain, go, onKey, otherLanguage, takeBack } from "./actions.ts";
   import { app, guard, w, watch } from "./app.svelte.ts";
+  import Book from "./book/Book.svelte";
+  import { b } from "./book/state.svelte.ts";
   import Dialogs from "./Dialogs.svelte";
+  import Export from "./export/Export.svelte";
   import { take } from "./files.ts";
   import Finder from "./Finder.svelte";
   import Library from "./Library.svelte";
   import { follow, refresh } from "./library.ts";
   import NewBook from "./NewBook.svelte";
   import NoteStrip from "./NoteStrip.svelte";
+  import Pages from "./pages/Pages.svelte";
+  import { p } from "./pages/state.svelte.ts";
   import { openBook } from "./review/book.ts";
-  import { redo, undo } from "./review/edit.ts";
   import Review from "./review/Review.svelte";
-  import { save } from "./review/save.ts";
   import { r } from "./review/state.svelte.ts";
   import Settings from "./Settings.svelte";
 
@@ -32,8 +37,15 @@
 
   const screens = $derived([
     { id: "library", icon: LibraryIcon, name: w("library"), keys: "Ctrl 1" },
-    { id: "review", icon: SpellCheck, name: w("review"), keys: "Ctrl 2" },
+    { id: "pages", icon: Files, name: w("pages"), keys: "Ctrl 2" },
+    { id: "review", icon: SpellCheck, name: w("review"), keys: "Ctrl 3" },
+    { id: "book", icon: BookType, name: w("book"), keys: "Ctrl 4" },
+    { id: "export", icon: FileDown, name: w("export"), keys: "Ctrl 5" },
   ] as const);
+
+  const inBook = $derived(app.screen !== "library" && app.screen !== "settings");
+  const back = $derived(app.screen === "book" ? b.here?.undo : r.book?.undo[0] || p.draft);
+  const on = $derived(app.screen === "book" ? b.here?.redo : r.book?.undo[1]);
 
   $effect(() => {
     const { language, colours, size, font, text_size } = app.settings;
@@ -68,7 +80,7 @@
   <nav id="rail" aria-label={w("workspaces")}>
     <div class="logo" aria-hidden="true">ا</div>
     {#each screens as { id, icon: Icon, name, keys }}
-      {const off = $derived(id === "review" && !app.open)}
+      {const off = $derived(id !== "library" && !app.open)}
       <button aria-current={app.screen === id ? "page" : undefined} disabled={off} title={off ? w("noBookOpen") : `${name} (${keys})`} onclick={() => go(id)}>
         <Icon /><span>{name}</span>
       </button>
@@ -80,15 +92,15 @@
   </nav>
 
   <header id="top">
-    <h1><bdi>{app.screen === "review" ? app.open?.title : w(app.screen)}</bdi></h1>
+    <h1><bdi>{inBook ? app.open?.title : w(app.screen)}</bdi></h1>
     <span class="gap"></span>
     <button id="finder" aria-label={w("findAction")} title="{w('findAction')} (Ctrl K)" onclick={() => (app.finder = true)}>
       <Search /><span>{w("findAction")}</span><kbd dir="ltr">Ctrl K</kbd>
     </button>
-    {#if app.screen === "review"}
-      <button class="icon" aria-label={w("undo")} title="{w('undo')} (Ctrl Z)" disabled={!r.book?.undo[0]} onclick={() => undo()}><Undo2 /></button>
-      <button class="icon" aria-label={w("redo")} title="{w('redo')} (Ctrl Y)" disabled={!r.book?.undo[1]} onclick={() => redo()}><Redo2 /></button>
-      <button class="main" title="Ctrl S" onclick={save}><FileDown /><span>{w("saveBook")}</span></button>
+    {#if inBook && app.screen !== "export"}
+      <button class="icon" aria-label={w("undo")} title="{w('undo')} (Ctrl Z)" disabled={!back} onclick={takeBack}><Undo2 /></button>
+      <button class="icon" aria-label={w("redo")} title="{w('redo')} (Ctrl Y)" disabled={!on} onclick={doAgain}><Redo2 /></button>
+      <button class="main" title="Ctrl S" onclick={() => go("export")}><FileDown /><span>{w("exportBook")}</span></button>
     {/if}
     <button id="language" lang={app.settings.language === "ar" ? "en" : "ar"} onclick={otherLanguage}><Languages /><span>{w("otherLanguage")}</span></button>
   </header>
@@ -103,6 +115,11 @@
 
   <div id="stage">
     <Review />
+    {#if app.screen === "pages"}<Pages />{/if}
+    {#if app.open}{#key app.open.path}
+      {#if app.screen === "book"}<Book />{/if}
+      {#if app.screen === "export"}<Export />{/if}
+    {/key}{/if}
     {#if app.screen === "library"}<Library {dropping} />{/if}
     {#if app.screen === "settings"}<Settings />{/if}
   </div>

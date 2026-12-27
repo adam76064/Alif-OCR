@@ -7,7 +7,7 @@ use crate::{ai_settings, library, settings, text, waits_for, App, SAVE_TO};
 use alif_core::places::know;
 use alif_core::Project;
 use alif_export::{save_book, Kind};
-use alif_ocr::{add_planned, book_font, find_folder, read_waiting, unopened, Reader, Readers, Runtime};
+use alif_ocr::{add_planned, book_font, find_folder, read_waiting, redraw_all, unopened, Reader, Readers, Runtime};
 use anyhow::Result;
 use serde::Serialize;
 use std::collections::HashMap;
@@ -257,6 +257,14 @@ impl Job {
             Err(e) => Some(e),
         };
         self.app.state::<App>().reading.lock().adding = false;
+        // Pages whose shape the person changed. Their pictures are made with every core, reading them comes after.
+        let drawn = redraw_all(&mut project, &mut |done, total| {
+            self.tell(Work::Cleaning { done, total });
+            self.going()
+        })?;
+        if !drawn {
+            return Ok(None);
+        }
         if project.pages()?.iter().any(|p| p.wanted.is_some()) {
             self.tell(Work::Preparing);
             let Settings { quiet, strict, .. } = settings::load(&self.app);
@@ -295,7 +303,8 @@ impl Job {
         let to = project.note(SAVE_TO)?.map(PathBuf::from);
         if let Some(to) = &to {
             let font = if Kind::of(to)?.has_font() { book_font(&project)? } else { None };
-            save_book(&project, to, font.as_deref())?;
+            let options = alif_export::options(&project)?.unwrap_or(settings::load(&self.app).export);
+            save_book(&project, to, &options, font.as_deref())?;
             // Only once: later changes are saved when the person asks.
             project.set_note(SAVE_TO, None)?;
         }

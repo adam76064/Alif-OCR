@@ -1,5 +1,6 @@
 // The settings: what each one is called, and where it stands.
 
+import Crop from "@lucide/svelte/icons/crop";
 import FileDown from "@lucide/svelte/icons/file-down";
 import Globe from "@lucide/svelte/icons/globe";
 import HardDrive from "@lucide/svelte/icons/hard-drive";
@@ -13,13 +14,15 @@ import type { Component } from "svelte";
 import type { Settings as Values } from "./app.svelte.ts";
 
 /** Values and the keys of their names. */
-type Choices = [string | number, string][];
+type Choices = [string | number | boolean, string][];
 export type Option = {
   name: string;
   note?: string;
   key?: keyof Values;
   /** One of the steps before reading. */
   step?: keyof Values["steps"];
+  /** One of the choices for the files of new books. */
+  file?: keyof Values["export"];
   choices?: Choices;
   /** Something of its own that Settings.svelte draws. */
   special?: string;
@@ -44,8 +47,11 @@ export const GROUPS: Group[] = [
     { key: "reader", name: "setReader", special: "reader" },
     { key: "offer", name: "setOffer" },
     { key: "quiet", name: "setQuiet", note: "setQuietMore" },
+  ] },
+  { id: "cleaning", name: "cleaningGroup", icon: Crop, options: [
     { step: "split", name: "setSplit", note: "setSteps" },
     { step: "straighten", name: "setStraighten", note: "setSteps" },
+    { step: "flatten", name: "flatten", note: "flattenMore" },
     { step: "trim", name: "setTrim", note: "setSteps" },
   ] },
   { id: "help", name: "textHelp", icon: WandSparkles, options: [
@@ -61,7 +67,15 @@ export const GROUPS: Group[] = [
     { key: "ai", name: "aiReader", note: "aiReaderMore" },
     { name: "setAi", special: "ai" },
   ] },
-  { id: "saving", name: "saving", icon: FileDown, options: [{ key: "file", name: "setFile", special: "file" }] },
+  { id: "saving", name: "saving", icon: FileDown, note: "savingNote", options: [
+    { key: "file", name: "setFile", special: "file" },
+    { file: "same_pages", name: "layout", choices: [[false, "layoutFlow"], [true, "layoutSame"]] },
+    { file: "title_page", name: "titlePage", note: "inWordAndEpub" },
+    { file: "contents", name: "tableOfContents", note: "contentsMore" },
+    { file: "cover", name: "coverPicture", note: "coverMore" },
+    { file: "tashkeel", name: "keepTashkeel" },
+    { file: "digits", name: "digits", choices: [["printed", "digitsPrinted"], ["arabic", "digitsArabic"], ["latin", "digitsLatin"]] },
+  ] },
   { id: "keys", name: "shortcuts", icon: Keyboard, options: [] },
   { id: "storage", name: "storage", icon: HardDrive, options: [] },
   { id: "about", name: "about", icon: Info, options: [] },
@@ -71,7 +85,7 @@ export const KEYS: [string, string][] = [
   ["Ctrl K", "keyFind"],
   ["Ctrl N", "keyNew"],
   ["Ctrl O", "openOther"],
-  ["Ctrl 1 – 2", "goTo"],
+  ["Ctrl 1 – 5", "goTo"],
   ["Ctrl ,", "settings"],
   ["F8", "keyDoubt"],
   ["Alt 1 – 9", "keyChoice"],
@@ -81,9 +95,13 @@ export const KEYS: [string, string][] = [
   ["1 – 3 / Enter", "keySingle"],
   ["Ctrl D", "keyDone"],
   ["Ctrl PgUp / PgDn", "keyPages"],
+  ["← → Shift Del", "keySheets"],
   ["Ctrl B", "keyBold"],
   ["Ctrl F", "replace"],
   ["Ctrl Z", "undo"],
   ["Ctrl Y", "redo"],
   ["Ctrl S", "keySave"],
+  ["Ctrl Alt 0 – 3", "keyStyles"],
+  ["Ctrl Alt F", "addNote"],
+  ["Ctrl Enter", "addPageBreak"],
 ];

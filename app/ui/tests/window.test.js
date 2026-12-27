@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { anyThere, readPages } from "../src/pages.ts";
+import { anyThere, readPages } from "../src/ranges.ts";
 import { WORDS } from "../src/words.js";
 
 test("pages are read as people write them", () => {

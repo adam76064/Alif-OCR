@@ -122,7 +122,7 @@
   <ol id="thumbs" bind:this={list} class={{ dragging: before !== null }}>
     {#each all as page, i (page.id)}
       <li data-page={page.id} class={{ before: before === page.id, after: before === "end" && i === all.length - 1 }}>
-        <button aria-pressed={chosen.has(page.id)} aria-current={page.id === r.page?.id ? "page" : undefined} aria-label="{w('page', i + 1)}{lying.includes(page.id) ? `، ${w('lies')}` : ''}"
+        <button aria-pressed={chosen.has(page.id)} aria-current={page.id === r.page?.id ? "page" : undefined} aria-label="{w('page', i + 1)}{lying.includes(page.id) ? w('comma') + w('lies') : ''}"
           onclick={(e) => click(e, page.id)} onpointerdown={(e) => drag(e, page.id)} {@attach follow}>
           <img src={thumb(page.id)} alt="" loading="lazy" decoding="async" draggable="false" style:aspect-ratio="{page.width} / {page.height}">
           <span>{i + 1}{#if lying.includes(page.id)}<TriangleAlert />{/if}</span>

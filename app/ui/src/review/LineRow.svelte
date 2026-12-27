@@ -20,7 +20,7 @@
     if (["heading", "footnote", "header", "page_number", "verse", "table"].includes(line.role)) parts.push(w(line.role));
     if (line.reviewed) parts.push(w("reviewed"));
     else if (doubts.length) parts.push(`${w("check")}: ${doubts.map((s) => s.text).join(" ")}`);
-    return parts.join("، ");
+    return parts.join(w("comma"));
   });
 
   function input(e: Event & { currentTarget: HTMLTextAreaElement }) {

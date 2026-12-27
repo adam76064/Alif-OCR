@@ -45,14 +45,17 @@ impl EnglishReader {
         let input = Tensor::from_array(([1usize, 3, HEIGHT, width], x.repeat(3)))?;
         let outputs = self.session.run(ort::inputs![input])?;
         let (shape, scores) = outputs[0].try_extract_tensor::<f32>()?;
-        let (mut text, mut sure, mut previous) = (Vec::<char>::new(), Vec::new(), 0);
-        for step in scores.chunks_exact(shape[2] as usize) {
+        let (mut text, mut sure, mut places, mut previous) = (Vec::<char>::new(), Vec::new(), Vec::new(), 0);
+        // The line may not fill the whole width the model was given.
+        let step_width = width as f32 / shape[1] as f32 / inner as f32;
+        for (at, step) in scores.chunks_exact(shape[2] as usize).enumerate() {
             let (best, score) =
                 step.iter().copied().enumerate().fold((0, f32::MIN), |a, b| if b.1 > a.1 { b } else { a });
             if best != 0 && best != previous {
                 for c in self.characters.get(best - 1).map_or("", String::as_str).chars() {
                     text.push(c);
                     sure.push(score);
+                    places.push(((at as f32 * step_width).min(1.0), ((at + 1) as f32 * step_width).min(1.0)));
                 }
             }
             previous = best;
@@ -61,7 +64,11 @@ impl EnglishReader {
         let confidence = sure.iter().sum::<f32>() / sure.len().max(1) as f32;
         let start = text.iter().take_while(|c| c.is_whitespace()).count();
         let end = text.len() - text[start..].iter().rev().take_while(|c| c.is_whitespace()).count();
+        let letters: Vec<(char, (f32, f32))> =
+            text[start..end].iter().copied().zip(places[start..end].to_vec()).collect();
+        let words = letters.split(|l| l.0.is_whitespace()).filter(|w| !w.is_empty());
         Ok(Reading {
+            words: words.map(|w| (w[0].1 .0, w[w.len() - 1].1 .1)).collect(),
             text: text[start..end].iter().collect(),
             confidence,
             sure: sure[start..end].to_vec(),

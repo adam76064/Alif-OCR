@@ -2,6 +2,8 @@
 //! Nothing here knows about OCR engines or screens.
 
 pub mod bidi;
+pub mod blocks;
+pub mod checks;
 pub mod geom;
 pub mod hadith;
 pub mod headers;
@@ -9,8 +11,10 @@ pub mod model;
 pub mod notes;
 pub mod order;
 pub mod paragraphs;
+pub mod places;
 pub mod project;
 pub mod quran;
+pub mod search;
 pub mod spelling;
 pub mod table;
 pub mod verse;

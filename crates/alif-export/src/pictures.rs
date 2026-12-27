@@ -48,6 +48,7 @@ pub struct PicturePdf {
 /// A new file in the folder of `path`, which takes its name only when it is whole.
 pub(crate) fn beside(path: &Path) -> Result<tempfile::NamedTempFile> {
     let folder = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    #[cfg_attr(not(unix), allow(unused_mut))]
     let mut builder = tempfile::Builder::new();
     // Temporary files are private by default; the finished one should be like any other file.
     #[cfg(unix)]

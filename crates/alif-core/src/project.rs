@@ -2,19 +2,23 @@
 //! undo survives closing the app.
 
 use crate::headers::titles_among_headers;
-use crate::table::cell_of;
 use crate::verse::verse_starts;
 use crate::{Align, BBox, Better, Line, Page, Role};
 use anyhow::{bail, Context, Result};
 use rusqlite::{params, Connection, OpenFlags, OptionalExtension};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::path::Path;
 
 /// 2 added `line.doubts`, 3 added `page.wanted`, 4 added `line.align`, `line.bold` and undo for them,
 /// 5 added `line.cell`, `edit.old_page` and lines out of use, whose position is -1,
 /// 6 added `page.printed`, 7 added `line.guesses`, 8 added `line.vowelled`, 9 added `line.better` and `picture`,
-/// 10 lets a page wait for ScreenAI.
-const FORMAT: i64 = 10;
+/// 10 lets a page wait for ScreenAI, 11 added `line.words`, `line.touched`, `page.done`, `page.settled` and
+/// `page.thumb`, and put `step`, which can also be done again, in the place of `edit`.
+const FORMAT: i64 = 11;
+
+/// Copies of older books go into this folder beside them before they are brought up to date.
+const BACKUP: &str = "Backup";
 
 const SCHEMA: &str = "
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -27,7 +31,10 @@ CREATE TABLE page (
     engine TEXT,
     error TEXT,
     wanted TEXT,
-    printed TEXT
+    printed TEXT,
+    done INTEGER NOT NULL DEFAULT 0,
+    settled TEXT NOT NULL DEFAULT '[]',
+    thumb BLOB
 );
 CREATE TABLE line (
     id INTEGER PRIMARY KEY,
@@ -46,18 +53,11 @@ CREATE TABLE line (
     cell TEXT,
     guesses TEXT NOT NULL DEFAULT '[]',
     vowelled INTEGER NOT NULL DEFAULT 0,
-    better INTEGER
+    better INTEGER,
+    words TEXT NOT NULL DEFAULT '[]',
+    touched INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX line_page ON line(page_id, position);
-CREATE TABLE edit (
-    id INTEGER PRIMARY KEY,
-    line_id INTEGER NOT NULL REFERENCES line(id) ON DELETE CASCADE,
-    old_text TEXT NOT NULL,
-    old_reviewed INTEGER NOT NULL,
-    old_format TEXT,
-    batch INTEGER,
-    old_page TEXT
-);
 CREATE TABLE picture (
     id INTEGER PRIMARY KEY,
     width INTEGER NOT NULL,
@@ -65,6 +65,32 @@ CREATE TABLE picture (
     image BLOB NOT NULL
 );
 ";
+
+/// What a person did, so that it can be taken back and done again. `lines` and `pages` hold an entry
+/// `[id, before, after]` for each that changed. A line that was not there before has no `before`.
+const STEPS: &str = "
+CREATE TABLE step (
+    id INTEGER PRIMARY KEY,
+    page_id INTEGER NOT NULL,
+    lines TEXT NOT NULL,
+    pages TEXT NOT NULL,
+    undone INTEGER NOT NULL DEFAULT 0
+);
+";
+
+/// Everything about a line that can change, and how it is put back.
+const LINE_STATE: &str = "json_array(position, role, starts_paragraph, align, bold, text, reviewed, doubts,
+    confidence, vowelled, better, cell, x0, y0, x1, y1)";
+const PUT_LINE: &str = "UPDATE line SET position = ?2 ->> 0, role = ?2 ->> 1, starts_paragraph = ?2 ->> 2,
+    align = ?2 ->> 3, bold = ?2 ->> 4, text = ?2 ->> 5, reviewed = ?2 ->> 6, doubts = ?2 ->> 7,
+    confidence = ?2 ->> 8, vowelled = ?2 ->> 9, better = ?2 ->> 10, cell = ?2 ->> 11,
+    x0 = ?2 ->> 12, y0 = ?2 ->> 13, x1 = ?2 ->> 14, y1 = ?2 ->> 15 WHERE id = ?1";
+const PAGE_STATE: &str = "json_array(done, settled)";
+const PUT_PAGE: &str = "UPDATE page SET done = ?2 ->> 0, settled = ?2 ->> 1 WHERE id = ?1";
+
+/// `line.touched`: a person or a correction changed the line, or a person said what kind of text it is.
+const TOUCHED: i64 = 1;
+const KIND_CHOSEN: i64 = 2;
 
 pub struct Project {
     db: Connection,
@@ -81,8 +107,21 @@ pub struct PageInfo {
     /// The reader this page is waiting for. A page can be read again, so it may have text already.
     pub wanted: Option<Reader>,
     pub error: Option<String>,
-    /// Unsure words in lines nobody has reviewed yet.
+    /// Unsure words in lines nobody has reviewed yet. None once the page was found right.
     pub doubts: u32,
+    /// The person found the whole page right.
+    pub done: bool,
+    /// What was found on the page and settled by the person. The window names these as it likes.
+    pub settled: Vec<String>,
+}
+
+/// Where something was taken back or done again.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Changed {
+    pub page: i64,
+    pub line: Option<i64>,
+    /// Every page that changed.
+    pub pages: Vec<i64>,
 }
 
 /// What a list of books tells about one.
@@ -172,6 +211,7 @@ impl Project {
         prepare(&db)?;
         let tx = db.transaction()?;
         tx.execute_batch(SCHEMA)?;
+        tx.execute_batch(STEPS)?;
         tx.pragma_update(None, "user_version", FORMAT)?;
         tx.execute("INSERT INTO meta VALUES ('title', ?1)", [title])?;
         tx.commit()?;
@@ -193,6 +233,7 @@ impl Project {
         }
         prepare(&db)?;
         if format < FORMAT {
+            back_up(path)?;
             upgrade(&mut db)?;
         }
         Ok(Self { db })
@@ -214,10 +255,11 @@ impl Project {
         let format: i64 = self.db.pragma_query_value(None, "user_version", |r| r.get(0))?;
         let waits = if format < 3 { "engine IS NULL AND error IS NULL" } else { "wanted IS NOT NULL" };
         let doubts = if format < 2 { "0" } else { "json_array_length(doubts)" };
+        let open = if format < 11 { "" } else { "AND page_id NOT IN (SELECT id FROM page WHERE done)" };
         let query = format!(
             "SELECT (SELECT value FROM meta WHERE key = 'title'),
                     COUNT(*), COALESCE(SUM({waits}), 0), COALESCE(SUM(error IS NOT NULL), 0),
-                    (SELECT COALESCE(SUM({doubts}), 0) FROM line WHERE reviewed = 0 AND position >= 0)
+                    (SELECT COALESCE(SUM({doubts}), 0) FROM line WHERE reviewed = 0 AND position >= 0 {open})
              FROM page"
         );
         Ok(self.db.query_row(&query, [], |r| {
@@ -286,7 +328,7 @@ impl Project {
         tx.execute("DELETE FROM line WHERE page_id = ?1", [page_id])?;
         tx.execute(
             "UPDATE page SET image = ?2, width = ?3, height = ?4, wanted = ?5, engine = NULL, error = NULL,
-                             printed = NULL WHERE id = ?1",
+                             printed = NULL, done = 0, settled = '[]', thumb = NULL WHERE id = ?1",
             params![page_id, new.image, new.width, new.height, reader.as_str()],
         )?;
         tx.commit()?;
@@ -301,8 +343,8 @@ impl Project {
         for (id, role) in titles_among_headers(&pages) {
             tx.execute(
                 "UPDATE line SET role = ?2, starts_paragraph = 1 WHERE id = ?1
-                 AND NOT EXISTS (SELECT 1 FROM edit WHERE line_id = ?1 AND old_format IS NOT NULL)",
-                params![id, role.as_str()],
+                 AND touched < ?3",
+                params![id, role.as_str(), KIND_CHOSEN],
             )?;
         }
         tx.commit()?;
@@ -327,7 +369,8 @@ impl Project {
     pub fn pages(&self) -> Result<Vec<PageInfo>> {
         let mut q = self.db.prepare(
             "SELECT id, position, width, height, engine, error, wanted,
-                    (SELECT COALESCE(SUM(json_array_length(doubts)), 0) FROM line WHERE page_id = page.id AND reviewed = 0 AND position >= 0)
+                    (SELECT COALESCE(SUM(json_array_length(doubts)), 0) FROM line
+                     WHERE page_id = page.id AND reviewed = 0 AND position >= 0 AND NOT page.done), done, settled
              FROM page ORDER BY position",
         )?;
         let rows = q.query_map([], |r| {
@@ -340,6 +383,8 @@ impl Project {
                 error: r.get(5)?,
                 wanted: r.get::<_, Option<String>>(6)?.map(|w| Reader::parse(&w)),
                 doubts: r.get(7)?,
+                done: r.get(8)?,
+                settled: serde_json::from_str(&r.get::<_, String>(9)?).unwrap_or_default(),
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
@@ -347,6 +392,16 @@ impl Project {
 
     pub fn image(&self, page_id: i64) -> Result<Vec<u8>> {
         Ok(self.db.query_row("SELECT image FROM page WHERE id = ?1", [page_id], |r| r.get(0))?)
+    }
+
+    /// A small picture of a page, if one was kept.
+    pub fn thumb(&self, page_id: i64) -> Result<Option<Vec<u8>>> {
+        Ok(self.db.query_row("SELECT thumb FROM page WHERE id = ?1", [page_id], |r| r.get(0))?)
+    }
+
+    pub fn set_thumb(&mut self, page_id: i64, image: &[u8]) -> Result<()> {
+        self.db.execute("UPDATE page SET thumb = ?2 WHERE id = ?1", params![page_id, image])?;
+        Ok(())
     }
 
     /// The words inside a page of a digital PDF. Empty for a scan.
@@ -358,37 +413,37 @@ impl Project {
 
     /// Stores what an engine read, replacing the page's earlier lines in one step.
     pub fn set_page_result(&mut self, page_id: i64, engine: &str, lines: &[Line]) -> Result<()> {
-        let tx = self.db.transaction()?;
         // What the person did to an earlier reading stays in the book, so that undo can bring it back.
-        let touched: bool = tx.query_row(
-            "SELECT EXISTS (SELECT 1 FROM edit JOIN line ON line.id = line_id WHERE page_id = ?1)",
+        let touched: bool = self.db.query_row(
+            "SELECT EXISTS (SELECT 1 FROM line WHERE page_id = ?1 AND touched)
+                 OR EXISTS (SELECT 1 FROM page WHERE id = ?1 AND (done OR settled <> '[]'))",
             [page_id],
             |r| r.get(0),
         )?;
+        let store = |db: &Connection| {
+            if touched {
+                db.execute("UPDATE line SET position = -1 WHERE page_id = ?1", [page_id])?;
+            } else {
+                db.execute("DELETE FROM line WHERE page_id = ?1", [page_id])?;
+            }
+            for (k, l) in lines.iter().enumerate() {
+                insert_line(db, page_id, k, l)?;
+            }
+            let changed = db.execute(
+                "UPDATE page SET engine = ?2, error = NULL, wanted = NULL, done = 0, settled = '[]' WHERE id = ?1",
+                params![page_id, engine],
+            )?;
+            if changed == 0 {
+                bail!("page {page_id} is not in this project");
+            }
+            Ok(())
+        };
         if touched {
-            let first = tx
-                .query_row(
-                    "SELECT id FROM line WHERE page_id = ?1 AND position >= 0 ORDER BY position",
-                    [page_id],
-                    |r| r.get(0),
-                )
-                .optional()?;
-            replace_lines(&tx, page_id, first)?;
-        } else {
-            tx.execute("DELETE FROM line WHERE page_id = ?1", [page_id])?;
+            return self.step(Scope::Page(page_id), store);
         }
-        for (k, l) in lines.iter().enumerate() {
-            insert_line(&tx, page_id, k, l)?;
-        }
-        let changed = tx.execute(
-            "UPDATE page SET engine = ?2, error = NULL, wanted = NULL WHERE id = ?1",
-            params![page_id, engine],
-        )?;
-        if changed == 0 {
-            bail!("page {page_id} is not in this project");
-        }
-        tx.commit()?;
-        Ok(())
+        let tx = self.db.transaction()?;
+        store(&tx)?;
+        Ok(tx.commit()?)
     }
 
     pub fn set_page_error(&mut self, page_id: i64, error: &str) -> Result<()> {
@@ -403,7 +458,7 @@ impl Project {
             })?;
         let mut q = self.db.prepare(
             "SELECT line.id, x0, y0, x1, y1, ocr_text, text, confidence, role, starts_paragraph, reviewed, doubts, align, bold,
-                    cell, guesses, vowelled, picture.id, picture.width, picture.height
+                    cell, guesses, vowelled, picture.id, picture.width, picture.height, words
              FROM line LEFT JOIN picture ON picture.id = line.better WHERE page_id = ?1 AND position >= 0 ORDER BY position",
         )?;
         let lines = q
@@ -430,6 +485,7 @@ impl Project {
                         Some(id) => Some(Better { id, width: r.get(18)?, height: r.get(19)? }),
                         None => None,
                     },
+                    words: serde_json::from_str(&r.get::<_, String>(20)?).unwrap_or_default(),
                 })
             })?
             .collect::<rusqlite::Result<_>>()?;
@@ -443,17 +499,10 @@ impl Project {
 
     /// Changes a line's text and marks it reviewed. The engine's text stays as it was.
     pub fn edit_line(&mut self, line_id: i64, text: &str) -> Result<()> {
-        let tx = self.db.transaction()?;
-        let kept = tx.execute(
-            "INSERT INTO edit (line_id, old_text, old_reviewed)
-             SELECT id, text, reviewed FROM line WHERE id = ?1 AND (text <> ?2 OR reviewed = 0)",
-            params![line_id, text],
-        )?;
-        if kept > 0 {
-            tx.execute("UPDATE line SET text = ?2, reviewed = 1 WHERE id = ?1", params![line_id, text])?;
-        }
-        tx.commit()?;
-        Ok(())
+        self.step(Scope::Lines(&[line_id]), |db| {
+            db.execute("UPDATE line SET text = ?2, reviewed = 1 WHERE id = ?1", params![line_id, text])?;
+            Ok(())
+        })
     }
 
     /// Settles one doubtful word of a line, counted in `ocr_text`, with the new text of the line. The line
@@ -462,120 +511,97 @@ impl Project {
         let page = self.page(self.page_of(line_id)?)?;
         let mut line = page.lines.into_iter().find(|l| l.id == line_id).context("the line is not on the page")?;
         line.text = text.to_owned();
-        line.doubts.retain(|&d| d != word);
-        line.reviewed |= line.doubts.is_empty();
+        line.settle(&[word]);
         self.correct_lines(&[&line])
     }
 
     /// Saves lines whose text was corrected by the app, in one step that undo takes back whole.
     pub fn correct_lines(&mut self, lines: &[&Line]) -> Result<()> {
-        let tx = self.db.transaction()?;
-        let batch: i64 = tx.query_row("SELECT COALESCE(MAX(id), 0) + 1 FROM edit", [], |r| r.get(0))?;
-        for l in lines {
-            tx.execute(
-                "INSERT INTO edit (line_id, old_text, old_reviewed, batch, old_format)
-                 SELECT id, text, reviewed, ?2, json_array(role, starts_paragraph, align, bold, doubts, confidence, vowelled)
-                 FROM line WHERE id = ?1",
-                params![l.id, batch],
-            )?;
-            tx.execute(
-                "UPDATE line SET text = ?2, doubts = ?3, confidence = ?4, reviewed = ?5, vowelled = ?6 WHERE id = ?1",
-                params![l.id, l.text, serde_json::to_string(&l.doubts)?, l.confidence, l.reviewed, l.vowelled],
-            )?;
-        }
-        tx.commit()?;
-        Ok(())
+        let ids: Vec<i64> = lines.iter().map(|l| l.id).collect();
+        self.step(Scope::Lines(&ids), |db| {
+            for l in lines {
+                db.execute(
+                    "UPDATE line SET text = ?2, doubts = ?3, confidence = ?4, reviewed = ?5, vowelled = ?6 WHERE id = ?1",
+                    params![l.id, l.text, serde_json::to_string(&l.doubts)?, l.confidence, l.reviewed, l.vowelled],
+                )?;
+            }
+            Ok(())
+        })
     }
 
     /// Puts the lines of a page in another arrangement, in one step that undo takes back whole. Lines without
     /// an id are new, and lines that are missing are taken off the page.
     pub fn arrange_lines(&mut self, page_id: i64, lines: &[Line]) -> Result<()> {
-        let now = self.page(page_id)?.lines;
-        // Undo goes back to this line. It is the first that changes, or the last of the table before it.
-        let changed = now.iter().zip(lines).take_while(|(a, b)| a == b).count().min(now.len().saturating_sub(1));
-        let in_table = |i: usize| now.get(i).is_some_and(|l| cell_of(l).is_some());
-        let first = if changed > 0 && !in_table(changed) && in_table(changed - 1) { changed - 1 } else { changed };
-        let first = now.get(first).map(|l| l.id);
-        let tx = self.db.transaction()?;
-        replace_lines(&tx, page_id, first)?;
-        for (k, l) in lines.iter().enumerate() {
-            if l.id == 0 {
-                insert_line(&tx, page_id, k, l)?;
-                continue;
+        self.step(Scope::Page(page_id), |db| {
+            db.execute("UPDATE line SET position = -1 WHERE page_id = ?1", [page_id])?;
+            for (k, l) in lines.iter().enumerate() {
+                if l.id == 0 {
+                    insert_line(db, page_id, k, l)?;
+                    continue;
+                }
+                let cell = l.cell.map(|c| serde_json::to_string(&c)).transpose()?;
+                let (b, role) = (&l.bbox, l.role.as_str());
+                db.execute(
+                    "UPDATE line SET position = ?3, role = ?4, starts_paragraph = ?5, cell = ?6,
+                                     x0 = ?7, y0 = ?8, x1 = ?9, y1 = ?10 WHERE id = ?1 AND page_id = ?2",
+                    params![l.id, page_id, k as i64, role, l.starts_paragraph, cell, b.x0, b.y0, b.x1, b.y1],
+                )?;
             }
-            let cell = l.cell.map(|c| serde_json::to_string(&c)).transpose()?;
-            tx.execute(
-                "UPDATE line SET position = ?3, role = ?4, starts_paragraph = ?5, cell = ?6 WHERE id = ?1 AND page_id = ?2",
-                params![l.id, page_id, k as i64, l.role.as_str(), l.starts_paragraph, cell],
-            )?;
-        }
-        tx.commit()?;
-        Ok(())
+            Ok(())
+        })
     }
 
     /// Changes how lines look, in one step that undo takes back whole.
     pub fn format_lines(&mut self, ids: &[i64], format: Format) -> Result<()> {
-        let tx = self.db.transaction()?;
-        let batch: i64 = tx.query_row("SELECT COALESCE(MAX(id), 0) + 1 FROM edit", [], |r| r.get(0))?;
-        for id in ids {
-            tx.execute(
-                "INSERT INTO edit (line_id, old_text, old_reviewed, batch, old_format)
-                 SELECT id, text, reviewed, ?2, json_array(role, starts_paragraph, align, bold) FROM line WHERE id = ?1",
-                params![id, batch],
-            )?;
-            match format {
-                Format::Role(role) => {
-                    tx.execute("UPDATE line SET role = ?2 WHERE id = ?1", params![id, role.as_str()])?
-                }
-                Format::Align(align) => {
-                    tx.execute("UPDATE line SET align = ?2 WHERE id = ?1", params![id, align.map(Align::as_str)])?
-                }
-                Format::Bold(bold) => tx.execute("UPDATE line SET bold = ?2 WHERE id = ?1", params![id, bold])?,
-                Format::Starts(starts) => {
-                    tx.execute("UPDATE line SET starts_paragraph = ?2 WHERE id = ?1", params![id, starts])?
-                }
-            };
-        }
-        if format == Format::Role(Role::Verse) {
-            let lines = ids
-                .iter()
-                .map(|id| {
-                    tx.query_row("SELECT x0, y0, x1, y1 FROM line WHERE id = ?1", [id], |r| {
-                        Ok(Line::new(BBox::new(r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?), ""))
-                    })
-                })
-                .collect::<rusqlite::Result<Vec<_>>>()?;
-            for (id, starts) in ids.iter().zip(verse_starts(&lines)) {
-                tx.execute("UPDATE line SET starts_paragraph = ?2 WHERE id = ?1", params![id, starts])?;
+        self.step(Scope::Lines(ids), |db| {
+            for id in ids {
+                match format {
+                    Format::Role(role) => db.execute(
+                        "UPDATE line SET role = ?2, touched = ?3 WHERE id = ?1",
+                        params![id, role.as_str(), KIND_CHOSEN],
+                    )?,
+                    Format::Align(align) => {
+                        db.execute("UPDATE line SET align = ?2 WHERE id = ?1", params![id, align.map(Align::as_str)])?
+                    }
+                    Format::Bold(bold) => db.execute("UPDATE line SET bold = ?2 WHERE id = ?1", params![id, bold])?,
+                    Format::Starts(starts) => {
+                        db.execute("UPDATE line SET starts_paragraph = ?2 WHERE id = ?1", params![id, starts])?
+                    }
+                };
             }
-        }
-        tx.commit()?;
-        Ok(())
+            if format == Format::Role(Role::Verse) {
+                let lines = ids
+                    .iter()
+                    .map(|id| {
+                        db.query_row("SELECT x0, y0, x1, y1 FROM line WHERE id = ?1", [id], |r| {
+                            Ok(Line::new(BBox::new(r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?), ""))
+                        })
+                    })
+                    .collect::<rusqlite::Result<Vec<_>>>()?;
+                for (id, starts) in ids.iter().zip(verse_starts(&lines)) {
+                    db.execute("UPDATE line SET starts_paragraph = ?2 WHERE id = ?1", params![id, starts])?;
+                }
+            }
+            Ok(())
+        })
     }
 
     /// Puts another picture, a JPEG, in the place of one on a page, or with `None` the page's own again.
     pub fn set_picture(&mut self, line_id: i64, new: Option<&NewPage>) -> Result<()> {
-        let tx = self.db.transaction()?;
-        tx.execute(
-            "INSERT INTO edit (line_id, old_text, old_reviewed, old_format)
-             SELECT id, text, reviewed,
-                    json_array(role, starts_paragraph, align, bold, NULL, NULL, NULL, COALESCE(better, 0))
-             FROM line WHERE id = ?1",
-            [line_id],
-        )?;
-        let better = match new {
-            Some(new) => {
-                tx.execute(
-                    "INSERT INTO picture (width, height, image) VALUES (?1, ?2, ?3)",
-                    params![new.width, new.height, new.image],
-                )?;
-                Some(tx.last_insert_rowid())
-            }
-            None => None,
-        };
-        tx.execute("UPDATE line SET better = ?2 WHERE id = ?1", params![line_id, better])?;
-        tx.commit()?;
-        Ok(())
+        self.step(Scope::Lines(&[line_id]), |db| {
+            let better = match new {
+                Some(new) => {
+                    db.execute(
+                        "INSERT INTO picture (width, height, image) VALUES (?1, ?2, ?3)",
+                        params![new.width, new.height, new.image],
+                    )?;
+                    Some(db.last_insert_rowid())
+                }
+                None => None,
+            };
+            db.execute("UPDATE line SET better = ?2 WHERE id = ?1", params![line_id, better])?;
+            Ok(())
+        })
     }
 
     /// A picture that was put in the place of one on a page.
@@ -583,47 +609,219 @@ impl Project {
         Ok(self.db.query_row("SELECT image FROM picture WHERE id = ?1", [id], |r| r.get(0))?)
     }
 
-    /// Takes back the latest change and returns the first line it was on.
-    pub fn undo(&mut self) -> Result<Option<i64>> {
-        let tx = self.db.transaction()?;
-        let last: Option<(i64, Option<i64>)> = tx
-            .query_row("SELECT id, batch FROM edit ORDER BY id DESC LIMIT 1", [], |r| Ok((r.get(0)?, r.get(1)?)))
-            .optional()?;
-        let Some((edit, batch)) = last else { return Ok(None) };
-        let first = batch.unwrap_or(edit);
-        // Newest first, so a line changed twice ends as it was before both.
-        let edits = tx
-            .prepare("SELECT line_id, old_text, old_reviewed, old_format, old_page FROM edit WHERE id >= ?1 ORDER BY id DESC")?
-            .query_map([first], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))?
-            .collect::<rusqlite::Result<Vec<(i64, String, bool, Option<String>, Option<String>)>>>()?;
-        for (line, text, reviewed, format, page) in &edits {
-            if let Some(page) = page {
-                tx.execute(
-                    "UPDATE line SET position = -1 WHERE page_id = (SELECT page_id FROM line WHERE id = ?1)",
-                    [line],
-                )?;
-                tx.execute(
-                    "UPDATE line SET position = old.value ->> 1, role = old.value ->> 2,
-                         starts_paragraph = old.value ->> 3, cell = old.value ->> 4
-                     FROM json_each(?1) AS old WHERE line.id = old.value ->> 0",
-                    [page],
-                )?;
-            }
-            tx.execute("UPDATE line SET text = ?2, reviewed = ?3 WHERE id = ?1", params![line, text, reviewed])?;
-            if let Some(format) = format {
-                tx.execute(
-                    "UPDATE line SET role = ?2 ->> 0, starts_paragraph = ?2 ->> 1, align = ?2 ->> 2, bold = ?2 ->> 3,
-                     doubts = COALESCE(?2 ->> 4, doubts), confidence = COALESCE(?2 ->> 5, confidence),
-                     vowelled = COALESCE(?2 ->> 6, vowelled), better = NULLIF(COALESCE(?2 ->> 7, better), 0)
-                     WHERE id = ?1",
-                    params![line, format],
-                )?;
-            }
-        }
-        tx.execute("DELETE FROM edit WHERE id >= ?1", [first])?;
-        tx.commit()?;
-        Ok(edits.last().map(|e| e.0))
+    /// Notes that the person found a page right, or not yet.
+    pub fn set_done(&mut self, page_id: i64, done: bool) -> Result<()> {
+        self.step(Scope::Page(page_id), |db| {
+            db.execute("UPDATE page SET done = ?2 WHERE id = ?1", params![page_id, done])?;
+            Ok(())
+        })
     }
+
+    /// Notes that something found on a page needs no more care.
+    pub fn settle_finding(&mut self, page_id: i64, name: &str) -> Result<()> {
+        self.step(Scope::Page(page_id), |db| {
+            db.execute(
+                "UPDATE page SET settled = json_insert(settled, '$[#]', ?2) WHERE id = ?1
+                 AND NOT EXISTS (SELECT 1 FROM json_each(settled) WHERE value = ?2)",
+                params![page_id, name],
+            )?;
+            Ok(())
+        })
+    }
+
+    /// The texts a line had before, the first one last. What the reader gave comes at the end.
+    pub fn history(&self, line_id: i64) -> Result<Vec<String>> {
+        let mut texts: Vec<String> = self
+            .db
+            .prepare(
+                "SELECT e.value ->> 1 ->> 5 FROM step, json_each(step.lines) AS e
+                 WHERE e.value ->> 0 = ?1 AND undone = 0 AND e.value ->> 1 IS NOT NULL ORDER BY step.id DESC",
+            )?
+            .query_map([line_id], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        let (now, read): (String, String) =
+            self.db.query_row("SELECT text, ocr_text FROM line WHERE id = ?1", [line_id], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })?;
+        texts.push(read);
+        texts.insert(0, now);
+        texts.dedup();
+        texts.remove(0);
+        Ok(texts)
+    }
+
+    /// Does something and writes down what it changed, all or nothing. What was taken back before is forgotten.
+    fn step(&mut self, scope: Scope, work: impl FnOnce(&Connection) -> Result<()>) -> Result<()> {
+        let tx = self.db.transaction()?;
+        let before = scope.look(&tx)?;
+        work(&tx)?;
+        let after = scope.look(&tx)?;
+        let changed = |old: &States, new: &States| -> Vec<(i64, Option<String>, String)> {
+            let changes = new.iter().filter(|(id, state)| old.get(id) != Some(state));
+            changes.map(|(id, state)| (*id, old.get(id).cloned(), state.clone())).collect()
+        };
+        let (lines, pages) = (changed(&before.0, &after.0), changed(&before.1, &after.1));
+        if let Some(first) = lines.first().map(|l| l.0) {
+            tx.execute(
+                "UPDATE line SET touched = MAX(touched, ?2) WHERE id IN (SELECT value ->> 0 FROM json_each(?1))",
+                params![serde_json::to_string(&lines)?, TOUCHED],
+            )?;
+            write_step(&tx, "SELECT page_id FROM line WHERE id = ?1", first, &lines, &pages)?;
+        } else if let Some(first) = pages.first().map(|p| p.0) {
+            write_step(&tx, "SELECT ?1", first, &lines, &pages)?;
+        }
+        Ok(tx.commit()?)
+    }
+
+    /// Takes back the latest change and tells where it was.
+    pub fn undo(&mut self) -> Result<Option<Changed>> {
+        self.go_back_or_on(false)
+    }
+
+    /// Does again what was taken back last.
+    pub fn redo(&mut self) -> Result<Option<Changed>> {
+        self.go_back_or_on(true)
+    }
+
+    /// Whether there is something to take back, and something to do again.
+    pub fn can_undo(&self) -> Result<(bool, bool)> {
+        let query = "SELECT EXISTS (SELECT 1 FROM step WHERE NOT undone), EXISTS (SELECT 1 FROM step WHERE undone)";
+        Ok(self.db.query_row(query, [], |r| Ok((r.get(0)?, r.get(1)?)))?)
+    }
+
+    fn go_back_or_on(&mut self, on: bool) -> Result<Option<Changed>> {
+        let tx = self.db.transaction()?;
+        let query = if on {
+            "SELECT id, page_id, lines, pages FROM step WHERE undone ORDER BY id LIMIT 1"
+        } else {
+            "SELECT id, page_id, lines, pages FROM step WHERE NOT undone ORDER BY id DESC LIMIT 1"
+        };
+        loop {
+            let step: Option<(i64, i64, String, String)> =
+                tx.query_row(query, [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))).optional()?;
+            let Some((id, page, lines, pages)) = step else {
+                tx.commit()?;
+                return Ok(None);
+            };
+            tx.execute("UPDATE step SET undone = ?2 WHERE id = ?1", params![id, !on])?;
+            type Entries = Vec<(i64, Option<String>, String)>;
+            let (lines, pages): (Entries, Entries) = (serde_json::from_str(&lines)?, serde_json::from_str(&pages)?);
+            let mut there = 0;
+            for (line, old, new) in &lines {
+                there += match if on { Some(new) } else { old.as_ref() } {
+                    Some(state) => tx.execute(PUT_LINE, params![line, state])?,
+                    None => tx.execute("UPDATE line SET position = -1 WHERE id = ?1", [line])?,
+                };
+            }
+            for (page, old, new) in &pages {
+                if let Some(state) = if on { Some(new) } else { old.as_ref() } {
+                    there += tx.execute(PUT_PAGE, params![page, state])?;
+                }
+            }
+            // Its lines are gone, because the page was turned since.
+            if there == 0 {
+                continue;
+            }
+            let line = place_of(&tx, page, &lines)?;
+            let mut all: Vec<i64> = tx
+                .prepare("SELECT DISTINCT page_id FROM line WHERE id IN (SELECT value ->> 0 FROM json_each(?1))")?
+                .query_map([serde_json::to_string(&lines)?], |r| r.get(0))?
+                .collect::<rusqlite::Result<_>>()?;
+            all.extend(pages.iter().map(|p| p.0).filter(|p| !lines.iter().any(|_| *p == page)));
+            all.sort_unstable();
+            all.dedup();
+            tx.commit()?;
+            return Ok(Some(Changed { page, line, pages: all }));
+        }
+    }
+}
+
+/// The states of lines and pages, by their ids.
+type States = BTreeMap<i64, String>;
+
+/// What a step can change.
+enum Scope<'a> {
+    Lines(&'a [i64]),
+    /// A page and everything on it.
+    Page(i64),
+}
+
+impl Scope<'_> {
+    fn look(&self, db: &Connection) -> Result<(States, States)> {
+        let rows = |query: &str, value: &dyn rusqlite::ToSql| -> Result<States> {
+            let mut q = db.prepare(query)?;
+            let rows = q.query_map([value], |r| Ok((r.get(0)?, r.get(1)?)))?;
+            Ok(rows.collect::<rusqlite::Result<_>>()?)
+        };
+        match self {
+            Scope::Lines(ids) => {
+                let query = format!("SELECT id, {LINE_STATE} FROM line WHERE id IN (SELECT value FROM json_each(?1))");
+                Ok((rows(&query, &serde_json::to_string(ids)?)?, States::new()))
+            }
+            Scope::Page(id) => Ok((
+                rows(&format!("SELECT id, {LINE_STATE} FROM line WHERE page_id = ?1"), id)?,
+                rows(&format!("SELECT id, {PAGE_STATE} FROM page WHERE id = ?1"), id)?,
+            )),
+        }
+    }
+}
+
+fn write_step(
+    db: &Connection,
+    page: &str,
+    first: i64,
+    lines: &[(i64, Option<String>, String)],
+    pages: &[(i64, Option<String>, String)],
+) -> Result<()> {
+    db.execute("DELETE FROM step WHERE undone", [])?;
+    db.execute(
+        &format!("INSERT INTO step (page_id, lines, pages) VALUES (({page}), ?2, ?3)"),
+        params![first, serde_json::to_string(lines)?, serde_json::to_string(pages)?],
+    )?;
+    Ok(())
+}
+
+/// The first line a step changed that is on the page now. When lines only moved, it is the one before them.
+fn place_of(db: &Connection, page: i64, lines: &[(i64, Option<String>, String)]) -> Result<Option<i64>> {
+    let position = |id: i64| -> Result<Option<i64>> {
+        let query = "SELECT position FROM line WHERE id = ?1 AND page_id = ?2 AND position >= 0";
+        Ok(db.query_row(query, [id, page], |r| r.get(0)).optional()?)
+    };
+    let rest = |state: &str| state.split_once(',').map(|s| s.1.to_owned());
+    let mut best: Option<(i64, i64)> = None;
+    let mut moved: Option<i64> = None;
+    for (id, old, new) in lines {
+        let Some(at) = position(*id)? else { continue };
+        let gone = |s: &str| s.starts_with("[-1,");
+        let same = old.as_ref().is_some_and(|old| rest(old) == rest(new) && !gone(old) && !gone(new));
+        if same {
+            moved = Some(moved.map_or(at, |m| m.min(at)));
+        } else if best.is_none_or(|b| at < b.0) {
+            best = Some((at, *id));
+        }
+    }
+    let near = "SELECT id FROM line WHERE page_id = ?1 AND position BETWEEN 0 AND ?2 ORDER BY position DESC LIMIT 1";
+    match (best, moved) {
+        (Some((_, id)), _) => Ok(Some(id)),
+        (None, Some(at)) => Ok(db.query_row(near, [page, (at - 1).max(0)], |r| r.get(0)).optional()?),
+        (None, None) if lines.is_empty() => Ok(None),
+        (None, None) => Ok(db.query_row(near, [page, 0], |r| r.get(0)).optional()?),
+    }
+}
+
+/// Copies a book before it is changed for good, so that an earlier version of the app can still open the copy.
+fn back_up(path: &Path) -> Result<()> {
+    let folder = path.parent().unwrap_or(Path::new("")).join(BACKUP);
+    std::fs::create_dir_all(&folder).with_context(|| format!("cannot save {}", folder.display()))?;
+    let to = folder.join(path.file_name().context("a book has a name")?);
+    // A copy that is there was made before, when bringing the book up to date did not work out.
+    if !to.exists() {
+        let part = to.with_extension("part");
+        std::fs::copy(path, &part)
+            .and_then(|_| std::fs::rename(&part, &to))
+            .with_context(|| format!("cannot save {}", to.display()))?;
+    }
+    Ok(())
 }
 
 /// Brings a book made by an earlier version up to date. Two windows may try this at once.
@@ -665,31 +863,30 @@ fn upgrade(db: &mut Connection) -> Result<()> {
              CREATE TABLE picture (id INTEGER PRIMARY KEY, width INTEGER NOT NULL, height INTEGER NOT NULL, image BLOB NOT NULL);",
         )?;
     }
+    if format < 11 {
+        // What was done before can still be taken back in the copy.
+        tx.execute_batch(
+            "ALTER TABLE line ADD COLUMN words TEXT NOT NULL DEFAULT '[]';
+             ALTER TABLE line ADD COLUMN touched INTEGER NOT NULL DEFAULT 0;
+             ALTER TABLE page ADD COLUMN done INTEGER NOT NULL DEFAULT 0;
+             ALTER TABLE page ADD COLUMN settled TEXT NOT NULL DEFAULT '[]';
+             ALTER TABLE page ADD COLUMN thumb BLOB;
+             UPDATE line SET touched = (SELECT 1 + MAX(old_format IS NOT NULL) FROM edit WHERE line_id = line.id)
+             WHERE id IN (SELECT line_id FROM edit);
+             DROP TABLE edit;
+             DELETE FROM line WHERE position < 0;",
+        )?;
+        tx.execute_batch(STEPS)?;
+    }
     tx.pragma_update(None, "user_version", FORMAT)?;
     Ok(tx.commit()?)
-}
-
-/// Takes the lines of a page out of use, and keeps their arrangement for undo, which goes back to line `first`.
-fn replace_lines(db: &Connection, page_id: i64, first: Option<i64>) -> Result<()> {
-    let before: Option<String> = db.query_row(
-        "SELECT json_group_array(json_array(id, position, role, starts_paragraph, cell)) FROM line WHERE page_id = ?1",
-        [page_id],
-        |r| r.get(0),
-    )?;
-    db.execute(
-        "INSERT INTO edit (line_id, old_text, old_reviewed, old_page)
-         SELECT id, text, reviewed, ?2 FROM line WHERE id = ?1",
-        params![first, before],
-    )?;
-    db.execute("UPDATE line SET position = -1 WHERE page_id = ?1", [page_id])?;
-    Ok(())
 }
 
 fn insert_line(db: &Connection, page_id: i64, position: usize, l: &Line) -> Result<()> {
     db.execute(
         "INSERT INTO line (page_id, position, x0, y0, x1, y1, ocr_text, text, confidence, role, starts_paragraph,
-                           reviewed, doubts, align, bold, cell, guesses, vowelled)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)",
+                           reviewed, doubts, align, bold, cell, guesses, vowelled, words)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19)",
         params![
             page_id,
             position as i64,
@@ -709,6 +906,7 @@ fn insert_line(db: &Connection, page_id: i64, position: usize, l: &Line) -> Resu
             l.cell.map(|c| serde_json::to_string(&c)).transpose()?,
             serde_json::to_string(&l.guesses)?,
             l.vowelled,
+            serde_json::to_string(&l.words)?,
         ],
     )?;
     Ok(())
@@ -734,6 +932,10 @@ mod tests {
         }
     }
 
+    fn back(p: &mut Project) -> Option<i64> {
+        p.undo().unwrap().and_then(|c| c.line)
+    }
+
     #[test]
     fn formatting_is_undone_in_one_step() {
         let dir = tempfile::tempdir().unwrap();
@@ -752,11 +954,11 @@ mod tests {
         assert_eq!((l[0].role, l[0].starts_paragraph), (Role::Verse, true));
         assert_eq!((l[1].role, l[1].starts_paragraph), (Role::Verse, false));
         assert_eq!((l[2].align, l[2].bold, l[2].role), (Some(Align::Center), true, Role::Footnote));
-        assert_eq!(p.undo().unwrap(), Some(ids[2]));
-        assert_eq!(p.undo().unwrap(), Some(ids[2]));
-        assert_eq!(p.undo().unwrap(), Some(ids[0]));
+        assert_eq!(back(&mut p), Some(ids[2]));
+        assert_eq!(back(&mut p), Some(ids[2]));
+        assert_eq!(back(&mut p), Some(ids[0]));
         assert_eq!(p.page(page).unwrap().lines[1].text, "بب");
-        assert_eq!(p.undo().unwrap(), Some(ids[1]));
+        assert_eq!(back(&mut p), Some(ids[1]));
         assert_eq!(p.page(page).unwrap().lines, before);
     }
 
@@ -770,7 +972,7 @@ mod tests {
         let new = Line { text: "قال الشاعر".into(), doubts: vec![], confidence: 1.0, ..before[0].clone() };
         p.correct_lines(&[&new]).unwrap();
         assert_eq!(p.page(page).unwrap().lines[0], new);
-        assert_eq!(p.undo().unwrap(), Some(new.id));
+        assert_eq!(back(&mut p), Some(new.id));
         assert_eq!(p.page(page).unwrap().lines, before);
     }
 
@@ -794,7 +996,7 @@ mod tests {
         }
         assert_eq!(states[2].iter().map(|l| l.text.as_str()).collect::<Vec<_>>(), ["قبل", "أ", ""]);
         p.edit_line(states[3][1].id, "أأ").unwrap();
-        assert_eq!(p.undo().unwrap(), Some(states[3][1].id));
+        assert_eq!(back(&mut p), Some(states[3][1].id));
         while let Some(state) = states.pop() {
             assert_eq!(p.page(page).unwrap().lines, state);
             assert_eq!(p.undo().unwrap().is_some(), !states.is_empty());
@@ -818,12 +1020,12 @@ mod tests {
         let l = p.page(page).unwrap().lines[0].clone();
         assert_eq!((l.text.as_str(), l.ocr_text.as_str(), l.reviewed), ("قال الشاعر:", "قال الشاعز", true));
         assert_eq!((l.role, l.bbox), (Role::Footnote, BBox::new(1., 2., 30., 14.)));
-        assert_eq!(p.undo().unwrap(), Some(id));
+        assert_eq!(back(&mut p), Some(id));
         assert_eq!(p.page(page).unwrap().lines[0].text, "قال الشاعر");
-        assert_eq!(p.undo().unwrap(), Some(id));
+        assert_eq!(back(&mut p), Some(id));
         let l = p.page(page).unwrap().lines[0].clone();
         assert_eq!((l.text.as_str(), l.reviewed), ("قال الشاعز", false));
-        assert_eq!(p.undo().unwrap(), None);
+        assert_eq!(back(&mut p), None);
     }
 
     #[test]
@@ -882,12 +1084,12 @@ mod tests {
         p.set_page_result(page, "test", &[line("أ"), line("ب")]).unwrap();
         // Nothing to keep yet.
         p.set_page_result(page, "test", &[line("ت"), line("ب")]).unwrap();
-        assert_eq!(p.undo().unwrap(), None);
+        assert_eq!(back(&mut p), None);
         let id = p.page(page).unwrap().lines[0].id;
         p.edit_line(id, "تصحيح").unwrap();
         p.set_page_result(page, "test", &[line("جديد")]).unwrap();
         assert_eq!(texts(&p), ["جديد"]);
-        assert_eq!(p.undo().unwrap(), Some(id));
+        assert_eq!(back(&mut p), Some(id));
         assert_eq!(texts(&p), ["تصحيح", "ب"]);
         p.undo().unwrap();
         assert_eq!(texts(&p), ["ت", "ب"]);
@@ -907,6 +1109,64 @@ mod tests {
         assert_eq!(p.pages().unwrap()[0].doubts, 2);
         p.undo().unwrap();
         assert_eq!(p.pages().unwrap()[0].doubts, 4);
+    }
+
+    #[test]
+    fn what_was_taken_back_can_be_done_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut p = Project::create(&dir.path().join("a.alif"), "t").unwrap();
+        let page = p.add_page(b"1", 1, 1, Reader::Offline).unwrap();
+        p.set_page_result(page, "test", &[line("أ"), line("ب"), line("ج")]).unwrap();
+        let mut states = vec![(p.page(page).unwrap(), p.pages().unwrap())];
+        let ids: Vec<i64> = states[0].0.lines.iter().map(|l| l.id).collect();
+        for n in 0..6 {
+            match n {
+                0 => p.edit_line(ids[0], "أأ").unwrap(),
+                1 => p.format_lines(&ids[1..], Format::Bold(true)).unwrap(),
+                2 => {
+                    let mut lines = p.page(page).unwrap().lines;
+                    lines.remove(0);
+                    lines.push(line("جديد"));
+                    p.arrange_lines(page, &lines).unwrap()
+                }
+                3 => p.settle_finding(page, "hard").unwrap(),
+                4 => p.set_done(page, true).unwrap(),
+                _ => p.set_page_result(page, "test", &[line("مرة أخرى")]).unwrap(),
+            }
+            states.push((p.page(page).unwrap(), p.pages().unwrap()));
+        }
+        assert!(states[5].1[0].done && states[5].1[0].settled == ["hard"] && !states[6].1[0].done);
+        let now = |p: &Project| (p.page(page).unwrap(), p.pages().unwrap());
+        for state in states[..6].iter().rev() {
+            assert_eq!(p.undo().unwrap().unwrap().pages, [page]);
+            assert_eq!(&now(&p), state);
+        }
+        assert_eq!((p.undo().unwrap(), p.can_undo().unwrap()), (None, (false, true)));
+        for state in &states[1..] {
+            assert!(p.redo().unwrap().is_some());
+            assert_eq!(&now(&p), state);
+        }
+        p.undo().unwrap();
+        // Something new takes the place of what was taken back. Nothing new does not.
+        p.set_done(page, true).unwrap();
+        assert_eq!(p.can_undo().unwrap(), (true, true));
+        p.edit_line(ids[1], "بب").unwrap();
+        assert_eq!((p.redo().unwrap(), p.can_undo().unwrap()), (None, (true, false)));
+        assert_eq!(p.history(ids[1]).unwrap(), ["ب"]);
+    }
+
+    #[test]
+    fn undo_passes_over_lines_that_are_gone() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut p = Project::create(&dir.path().join("a.alif"), "t").unwrap();
+        let pages: Vec<i64> = (0..2).map(|_| p.add_page(b"1", 1, 1, Reader::Offline).unwrap()).collect();
+        pages.iter().for_each(|&id| p.set_page_result(id, "test", &[line("أ")]).unwrap());
+        let first = p.page(pages[0]).unwrap().lines[0].id;
+        p.edit_line(first, "ب").unwrap();
+        p.edit_line(p.page(pages[1]).unwrap().lines[0].id, "ب").unwrap();
+        let new = NewPage { image: b"2".into(), width: 1, height: 1, error: None, printed: vec![] };
+        p.replace_picture(pages[1], &new, Reader::Offline).unwrap();
+        assert_eq!(p.undo().unwrap(), Some(Changed { page: pages[0], line: Some(first), pages: vec![pages[0]] }));
     }
 
     #[test]
@@ -947,8 +1207,9 @@ mod tests {
             "ALTER TABLE line DROP COLUMN doubts; ALTER TABLE line DROP COLUMN guesses; ALTER TABLE line DROP COLUMN vowelled; ALTER TABLE line DROP COLUMN better; DROP TABLE picture; ALTER TABLE page DROP COLUMN wanted;
              ALTER TABLE page DROP COLUMN printed;
              ALTER TABLE line DROP COLUMN align; ALTER TABLE line DROP COLUMN bold;
-             ALTER TABLE line DROP COLUMN cell; ALTER TABLE edit DROP COLUMN old_page;
-             ALTER TABLE edit DROP COLUMN old_format; ALTER TABLE edit DROP COLUMN batch; PRAGMA user_version = 1;",
+             ALTER TABLE line DROP COLUMN cell; ALTER TABLE line DROP COLUMN words; ALTER TABLE line DROP COLUMN touched;
+             ALTER TABLE page DROP COLUMN done; ALTER TABLE page DROP COLUMN settled; ALTER TABLE page DROP COLUMN thumb;
+             DROP TABLE step; CREATE TABLE edit (id INTEGER PRIMARY KEY, line_id INTEGER, old_text TEXT, old_reviewed INTEGER); PRAGMA user_version = 1;",
         )
         .unwrap();
         drop(p);
@@ -959,6 +1220,9 @@ mod tests {
             let wanted: Vec<_> = p.pages().unwrap().into_iter().map(|p| p.wanted).collect();
             assert_eq!(wanted, [None, Some(Reader::Offline)]);
         }
+        // The copy is still the old one.
+        let copy = Project::look(&dir.path().join("Backup/a.alif")).unwrap();
+        assert_eq!(copy.db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0)).unwrap(), 1);
     }
 
     #[test]

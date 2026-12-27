@@ -18,7 +18,7 @@ const MOST_WORDS: usize = 20;
 const APART: &str = "\n\n";
 
 /// A stretch of text that is from the Quran.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Verse {
     pub surah: u16,
     pub first: u16,
@@ -34,7 +34,7 @@ pub struct Verse {
 }
 
 /// The part of a verse on one line, in bytes of its text.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 struct Part {
     line: usize,
     range: Range<usize>,

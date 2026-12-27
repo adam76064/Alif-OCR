@@ -115,6 +115,9 @@ pub struct Line {
     /// What stands in the place of this picture instead of its part of the page.
     #[serde(default)]
     pub better: Option<Better>,
+    /// Where each word of `ocr_text` begins and ends across the page. Empty when nobody knows.
+    #[serde(default)]
+    pub words: Vec<(f32, f32)>,
 }
 
 /// A picture that a person put in the place of one on the page. The book keeps it under its number.
@@ -145,11 +148,19 @@ impl Line {
             vowelled: false,
             cell: None,
             better: None,
+            words: Vec::new(),
         }
     }
 }
 
 impl Line {
+    /// Takes words of `ocr_text` as right. Once none is in doubt any more, the line counts as reviewed.
+    pub fn settle(&mut self, words: &[u32]) {
+        let before = self.doubts.len();
+        self.doubts.retain(|d| !words.contains(d));
+        self.reviewed |= self.doubts.is_empty() && before > 0;
+    }
+
     /// Whether this is a picture in the page and not text.
     pub fn is_picture(&self) -> bool {
         self.role == Role::Figure && self.text.is_empty() && self.ocr_text.is_empty()

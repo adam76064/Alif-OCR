@@ -139,7 +139,7 @@ jobs:
         with: { path: files }
       - run: |
           (cd files/Alif-OCR-Windows && zip -qr ../../Alif-OCR-Windows-no-install.zip Alif-OCR)
-          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft --title "Alif-OCR $GITHUB_REF_NAME" --generate-notes \
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft $([[ "$GITHUB_REF_NAME" == *-* ]] && echo --prerelease) --title "Alif-OCR $GITHUB_REF_NAME" --generate-notes \
             files/*-installer/* files/Alif-OCR-Mac/*.dmg files/Alif-OCR-Linux/*.tar.gz Alif-OCR-Windows-no-install.zip
         env:
           GH_TOKEN: ${{ github.token }}

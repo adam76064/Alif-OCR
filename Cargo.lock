@@ -50,7 +50,7 @@ dependencies = [
 
 [[package]]
 name = "alif-app"
-version = "0.1.0"
+version = "0.2.0-beta.1"
 dependencies = [
  "alif-core",
  "alif-export",
@@ -72,7 +72,7 @@ dependencies = [
 
 [[package]]
 name = "alif-clean"
-version = "0.1.0"
+version = "0.2.0-beta.1"
 dependencies = [
  "alif-core",
  "anyhow",
@@ -82,7 +82,7 @@ dependencies = [
 
 [[package]]
 name = "alif-cli"
-version = "0.1.0"
+version = "0.2.0-beta.1"
 dependencies = [
  "alif-core",
  "alif-export",
@@ -94,7 +94,7 @@ dependencies = [
 
 [[package]]
 name = "alif-core"
-version = "0.1.0"
+version = "0.2.0-beta.1"
 dependencies = [
  "anyhow",
  "quran-detect",
@@ -109,7 +109,7 @@ dependencies = [
 
 [[package]]
 name = "alif-export"
-version = "0.1.0"
+version = "0.2.0-beta.1"
 dependencies = [
  "alif-core",
  "anyhow",
@@ -123,7 +123,7 @@ dependencies = [
 
 [[package]]
 name = "alif-ocr"
-version = "0.1.0"
+version = "0.2.0-beta.1"
 dependencies = [
  "ab_glyph_rasterizer",
  "alif-clean",
@@ -140,6 +140,7 @@ dependencies = [
  "pdfium-render",
  "prost",
  "rustybuzz",
+ "semver",
  "serde",
  "serde_json",
  "similar",
@@ -149,7 +150,7 @@ dependencies = [
 
 [[package]]
 name = "alif-screen-ai"
-version = "0.1.0"
+version = "0.2.0-beta.1"
 dependencies = [
  "anyhow",
  "libloading",

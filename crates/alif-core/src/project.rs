@@ -78,6 +78,12 @@ CREATE TABLE step (
 );
 ";
 
+/// What the list of pages is made of, so that it is read without passing through the pictures and every line.
+const INDEXES: &str = "
+CREATE INDEX page_list ON page(position, id, width, height, engine, error, wanted, done, settled);
+CREATE INDEX line_doubts ON line(page_id, position, doubts) WHERE reviewed = 0 AND doubts <> '[]';
+";
+
 /// Everything about a line that can change, and how it is put back.
 const LINE_STATE: &str = "json_array(position, role, starts_paragraph, align, bold, text, reviewed, doubts,
     confidence, vowelled, better, cell, x0, y0, x1, y1)";
@@ -212,6 +218,7 @@ impl Project {
         let tx = db.transaction()?;
         tx.execute_batch(SCHEMA)?;
         tx.execute_batch(STEPS)?;
+        tx.execute_batch(INDEXES)?;
         tx.pragma_update(None, "user_version", FORMAT)?;
         tx.execute("INSERT INTO meta VALUES ('title', ?1)", [title])?;
         tx.commit()?;
@@ -255,7 +262,8 @@ impl Project {
         let format: i64 = self.db.pragma_query_value(None, "user_version", |r| r.get(0))?;
         let waits = if format < 3 { "engine IS NULL AND error IS NULL" } else { "wanted IS NOT NULL" };
         let doubts = if format < 2 { "0" } else { "json_array_length(doubts)" };
-        let open = if format < 11 { "" } else { "AND page_id NOT IN (SELECT id FROM page WHERE done)" };
+        let open =
+            if format < 11 { "" } else { "AND doubts <> '[]' AND page_id NOT IN (SELECT id FROM page WHERE done)" };
         let query = format!(
             "SELECT (SELECT value FROM meta WHERE key = 'title'),
                     COUNT(*), COALESCE(SUM({waits}), 0), COALESCE(SUM(error IS NOT NULL), 0),
@@ -370,7 +378,7 @@ impl Project {
         let mut q = self.db.prepare(
             "SELECT id, position, width, height, engine, error, wanted,
                     (SELECT COALESCE(SUM(json_array_length(doubts)), 0) FROM line
-                     WHERE page_id = page.id AND reviewed = 0 AND position >= 0 AND NOT page.done), done, settled
+                     WHERE page_id = page.id AND reviewed = 0 AND doubts <> '[]' AND position >= 0 AND NOT page.done), done, settled
              FROM page ORDER BY position",
         )?;
         let rows = q.query_map([], |r| {
@@ -388,6 +396,13 @@ impl Project {
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Who read a page. Nobody did as long as it is empty.
+    pub fn engine(&self, page_id: i64) -> Result<Option<String>> {
+        // The list of pages does not lead past the picture, as the page itself does.
+        let query = "SELECT engine FROM page INDEXED BY page_list WHERE id = ?1";
+        Ok(self.db.query_row(query, [page_id], |r| r.get(0))?)
     }
 
     pub fn image(&self, page_id: i64) -> Result<Vec<u8>> {
@@ -891,6 +906,7 @@ fn upgrade(db: &mut Connection) -> Result<()> {
              DELETE FROM line WHERE position < 0;",
         )?;
         tx.execute_batch(STEPS)?;
+        tx.execute_batch(INDEXES)?;
     }
     tx.pragma_update(None, "user_version", FORMAT)?;
     Ok(tx.commit()?)
@@ -1218,7 +1234,8 @@ mod tests {
         p.set_page_result(page, "test", &[line("أ")]).unwrap();
         p.add_page(b"2", 1, 1, Reader::Lens).unwrap();
         p.db.execute_batch(
-            "ALTER TABLE line DROP COLUMN doubts; ALTER TABLE line DROP COLUMN guesses; ALTER TABLE line DROP COLUMN vowelled; ALTER TABLE line DROP COLUMN better; DROP TABLE picture; ALTER TABLE page DROP COLUMN wanted;
+            "DROP INDEX page_list; DROP INDEX line_doubts;
+             ALTER TABLE line DROP COLUMN doubts; ALTER TABLE line DROP COLUMN guesses; ALTER TABLE line DROP COLUMN vowelled; ALTER TABLE line DROP COLUMN better; DROP TABLE picture; ALTER TABLE page DROP COLUMN wanted;
              ALTER TABLE page DROP COLUMN printed;
              ALTER TABLE line DROP COLUMN align; ALTER TABLE line DROP COLUMN bold;
              ALTER TABLE line DROP COLUMN cell; ALTER TABLE line DROP COLUMN words; ALTER TABLE line DROP COLUMN touched;
@@ -1255,7 +1272,8 @@ mod tests {
         assert!(Project::look(&dir.path().join("none.alif")).is_err());
         // A book from the first version has neither doubts nor waiting pages.
         p.db.execute_batch(
-            "ALTER TABLE page DROP COLUMN wanted; ALTER TABLE line DROP COLUMN doubts; PRAGMA user_version = 1",
+            "DROP INDEX page_list; DROP INDEX line_doubts;
+             ALTER TABLE page DROP COLUMN wanted; ALTER TABLE line DROP COLUMN doubts; PRAGMA user_version = 1",
         )
         .unwrap();
         let old = Project::look(&path).unwrap().summary().unwrap();

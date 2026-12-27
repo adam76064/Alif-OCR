@@ -56,10 +56,7 @@ pub fn history(app: State<App>, line: i64) -> Answer<Vec<String>> {
 pub fn checks(app: State<App>, ids: Vec<i64>) -> Answer<Vec<(i64, Checks)>> {
     // The book is free between two pages, so that nobody has to wait for this.
     let look = |id: i64| {
-        let page = app.with(|b| {
-            let engine = b.project.pages()?.into_iter().find(|p| p.id == id).and_then(|p| p.engine);
-            Ok((b.project.page(id)?, engine.unwrap_or_default()))
-        });
+        let page = app.with(|b| Ok((b.project.page(id)?, b.project.engine(id)?.unwrap_or_default())));
         page.map(|(page, engine)| (id, look_over(&page, &engine)))
     };
     ids.into_iter().map(look).collect()

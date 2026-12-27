@@ -4,6 +4,7 @@ mod ai;
 mod book;
 mod combine;
 mod english;
+mod flatten;
 mod font_match;
 mod fonts;
 mod guess;

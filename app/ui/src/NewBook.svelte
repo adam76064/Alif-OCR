@@ -127,6 +127,7 @@
       <fieldset>
         <legend>{w("beforeReading")}</legend>
         <label class="check"><input type="checkbox" bind:checked={steps.split} /><span>{w("setSplit")}</span></label>
+        <label class="check"><input type="checkbox" bind:checked={steps.flatten} /><span>{w("flatten")}<small>{w("flattenMore")}</small></span></label>
         <label class="check"><input type="checkbox" bind:checked={steps.straighten} /><span>{w("setStraighten")}</span></label>
         <label class="check"><input type="checkbox" bind:checked={steps.trim} /><span>{w("setTrim")}</span></label>
         <label class="check"><input type="checkbox" bind:checked={verses} /><span>{w("setVerses")}</span></label>

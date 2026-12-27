@@ -121,6 +121,13 @@ export function setTilt(scan: Size, tilt: number) {
   sketch("straighten", { tilt, crop: followTilt(shape.crop!, partSize(scan, shape), shape.tilt!, tilt) });
 }
 
+/** A page that is made flat is another picture, so its tilt and its edges are found anew. */
+export const setFlat = longer(async (flat: boolean) => {
+  const shape = shapeNow()!;
+  const open = { ...shape, flat, tilt: null, crop: shape.crop?.join() === "0,0,1,1" ? shape.crop : null };
+  sketch("straighten", await invoke<Shape>("find_shape", { id: r.page!.id, shape: open }));
+});
+
 /** Another tool begins with what the book has, so the change made with the last one is used first. */
 export const takeTool = longer(async (tool: Tool) => {
   await useDraft();
@@ -150,13 +157,13 @@ function forOther(tool: Tool, of: Shape, other: Shape): Shape {
   if (tool === "clean") return { ...other, whiten: of.whiten, specks: of.specks, black_white: of.black_white };
   // Every page leans in its own way, so each is straightened by itself, and its edges are found anew.
   const all = other.crop?.join() === "0,0,1,1";
-  return { ...other, tilt: null, crop: all ? other.crop : null };
+  return { ...other, flat: of.flat, tilt: null, crop: all ? other.crop : null };
 }
 
 /** The steps for the pages a scan is cut into. The paper keeps its look. */
-function stepsFor({ whiten, specks, black_white }: Shape): Steps {
+function stepsFor({ flat, whiten, specks, black_white }: Shape): Steps {
   const { straighten, trim } = app.settings.steps;
-  return { split: true, straighten, trim, whiten, specks, black_white };
+  return { split: true, flatten: flat, straighten, trim, whiten, specks, black_white };
 }
 
 async function useOn(ids: number[], tool: Tool, shape: Shape, cut: number | null) {

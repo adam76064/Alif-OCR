@@ -70,7 +70,7 @@ way for other programs to use it, so an update of Chrome can stop this. The app 
 ## Arranging the pages
 
 "Pages" shows all pages of a book: drag them into another order, turn or delete them, or add more files. Beside them is
-one page with the tools to split facing pages, straighten, crop and clean it, for that page or for many at once. The
+one page with the tools to split facing pages, flatten, straighten, crop and clean it, for that page or for many at once. The
 scans themselves are kept in the book, so all of this can be changed again later. When a page looks different after it was
 read, it is read again, and Undo brings its text back. Pages that seem to lie on their side are pointed out.
 

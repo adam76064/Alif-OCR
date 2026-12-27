@@ -10,8 +10,9 @@ mod shape;
 mod specks;
 
 use alif_core::Shape;
+use anyhow::Result;
 pub use cover::is_picture;
-pub use shape::is_sideways;
+pub use shape::{is_sideways, warp};
 use image::imageops::{crop_imm, grayscale, rotate180, rotate270, rotate90};
 use image::RgbImage;
 
@@ -22,6 +23,8 @@ use serde::{Deserialize, Serialize};
 pub struct Steps {
     /// Cut a picture of two facing pages in two.
     pub split: bool,
+    /// Make curved pages flat, as in photos of thick books. What stands far out on the margin can be lost.
+    pub flatten: bool,
     /// Turn tilted pages straight.
     pub straighten: bool,
     /// Remove dark scan edges and cut wide empty margins.
@@ -36,7 +39,7 @@ pub struct Steps {
 
 impl Default for Steps {
     fn default() -> Self {
-        Self { split: true, straighten: true, trim: true, whiten: true, specks: true, black_white: false }
+        Self { split: true, flatten: false, straighten: true, trim: true, whiten: true, specks: true, black_white: false }
     }
 }
 
@@ -51,6 +54,7 @@ impl Steps {
     pub fn shape(&self) -> Shape {
         let plain = Shape::default();
         Shape {
+            flat: self.flatten,
             tilt: plain.tilt.filter(|_| !self.straighten),
             crop: plain.crop.filter(|_| !self.trim),
             edges: self.trim,
@@ -62,14 +66,17 @@ impl Steps {
     }
 }
 
+/// Makes a curved page flat. That takes a model, which this crate knows nothing of.
+pub type Flatten<'a> = &'a dyn Fn(&RgbImage) -> Result<RgbImage>;
+
 /// Smaller pictures are no pages.
 const SMALLEST: u32 = 64;
 
 /// Cleans one picture and tells how. Two facing pages come back as two pages, the right one first. A page that is
 /// one big picture, such as a cover, stays as it is.
-pub fn clean(scan: &RgbImage, steps: &Steps) -> Vec<(RgbImage, Shape)> {
+pub fn clean(scan: &RgbImage, steps: &Steps, flatten: Flatten) -> Result<Vec<(RgbImage, Shape)>> {
     if scan.width() < SMALLEST || scan.height() < SMALLEST || is_picture(&grayscale(scan)) {
-        return vec![(scan.clone(), Shape::default())];
+        return Ok(vec![(scan.clone(), Shape::default())]);
     }
     let shape = steps.shape();
     let fold = if steps.split { fold(scan, 0) } else { None };
@@ -78,7 +85,7 @@ pub fn clean(scan: &RgbImage, steps: &Steps) -> Vec<(RgbImage, Shape)> {
         Some(at) if !is_sideways(scan) => vec![(at, 1.0), (0.0, at)],
         _ => vec![shape.part],
     };
-    parts.into_iter().map(|part| draw(scan, &Shape { part, ..shape })).collect()
+    parts.into_iter().map(|part| draw(scan, &Shape { part, ..shape }, flatten)).collect()
 }
 
 /// Where a scan of two facing pages has to be cut, as a share of its width once it is turned.
@@ -108,13 +115,16 @@ fn part_of(image: &RgbImage, [x0, y0, x1, y1]: [f32; 4]) -> RgbImage {
 }
 
 /// Makes the picture of a page from its scan. The shape that comes back has nothing left to find out.
-pub fn draw(scan: &RgbImage, shape: &Shape) -> (RgbImage, Shape) {
+pub fn draw(scan: &RgbImage, shape: &Shape, flatten: Flatten) -> Result<(RgbImage, Shape)> {
     let part = [shape.part.0, 0.0, shape.part.1, 1.0];
     let part = match shape.turn % 4 {
         0 => part_of(scan, part),
         turn => part_of(&turned(scan.clone(), turn), part),
     };
     let mut page = turned(part, shape.part_turn);
+    if shape.flat {
+        page = flatten(&page)?;
+    }
     let mut shape = *shape;
     // On a picture there are no lines to straighten it by and no margins to cut.
     let open = shape.tilt.is_none() || shape.crop.is_none();
@@ -142,7 +152,7 @@ pub fn draw(scan: &RgbImage, shape: &Shape) -> (RgbImage, Shape) {
     if shape.black_white {
         paper::black_white(&mut page);
     }
-    (page, Shape { tilt: Some(tilt), crop: Some(crop), ..shape })
+    Ok((page, Shape { tilt: Some(tilt), crop: Some(crop), ..shape }))
 }
 
 #[cfg(test)]
@@ -152,6 +162,11 @@ mod tests {
     use image::Rgb;
 
     const PAPER: Rgb<u8> = Rgb([232, 222, 190]);
+
+    fn flat(page: &RgbImage) -> Result<RgbImage> {
+        Ok(page.clone())
+    }
+
     const INK: Rgb<u8> = Rgb([30, 25, 20]);
 
     fn block(page: &mut RgbImage, x: u32, y: u32, w: u32, h: u32, colour: Rgb<u8>) {
@@ -169,7 +184,7 @@ mod tests {
     }
 
     fn pages(scan: RgbImage, steps: &Steps) -> Vec<RgbImage> {
-        clean(&scan, steps).into_iter().map(|p| p.0).collect()
+        clean(&scan, steps, &flat).unwrap().into_iter().map(|p| p.0).collect()
     }
 
     fn dark(page: &RgbImage) -> usize {
@@ -217,7 +232,7 @@ mod tests {
         let tilted = shape::rotate(&page, -2.0);
         let found = shape::tilt(&Ink::small(&tilted)).unwrap();
         assert!((found - 2.0).abs() < 0.15, "{found}");
-        assert_eq!(shape::tilt(&Ink::small(&draw(&tilted, &Shape { tilt: None, ..Shape::default() }).0)), None);
+        assert_eq!(shape::tilt(&Ink::small(&draw(&tilted, &Shape { tilt: None, ..Shape::default() }, &flat).unwrap().0)), None);
     }
 
     #[test]
@@ -270,9 +285,9 @@ mod tests {
         text(&mut page, 60, 600);
         text(&mut page, 700, 1240);
         let scan = shape::rotate(&page, -1.0);
-        for (drawn, shape) in clean(&scan, &Steps::for_reading()) {
+        for (drawn, shape) in clean(&scan, &Steps::for_reading(), &flat).unwrap() {
             assert!(shape.tilt.is_some_and(|t| t != 0.0) && shape.crop.is_some() && !shape.is_whole());
-            assert_eq!(draw(&scan, &shape), (drawn, shape));
+            assert_eq!(draw(&scan, &shape, &flat).unwrap(), (drawn, shape));
         }
     }
 
@@ -281,7 +296,7 @@ mod tests {
         let mut scan = RgbImage::from_pixel(100, 60, PAPER);
         block(&mut scan, 90, 50, 10, 10, INK);
         let shape = |turn, part, part_turn, crop| {
-            draw(&scan, &Shape { turn, part, part_turn, crop: Some(crop), ..Shape::default() }).0
+            draw(&scan, &Shape { turn, part, part_turn, crop: Some(crop), ..Shape::default() }, &flat).unwrap().0
         };
         let whole = [0.0, 0.0, 1.0, 1.0];
         assert_eq!(shape(1, (0.0, 1.0), 0, whole).dimensions(), (60, 100));

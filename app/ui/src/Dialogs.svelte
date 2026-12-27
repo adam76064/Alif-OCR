@@ -100,6 +100,7 @@
     <fieldset id="steps">
       <legend>{w("steps")}</legend>
       <label class="check"><input type="checkbox" name="split" checked><span>{w("split")}</span></label>
+      <label class="check"><input type="checkbox" name="flatten"><span>{w("flatten")}</span></label>
       <label class="check"><input type="checkbox" name="straighten" checked><span>{w("straighten")}</span></label>
       <label class="check"><input type="checkbox" name="trim" checked><span>{w("trim")}</span></label>
       <label class="check"><input type="checkbox" name="whiten" checked><span>{w("whiten")}</span></label>

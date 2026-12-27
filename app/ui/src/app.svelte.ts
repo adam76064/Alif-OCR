@@ -4,7 +4,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { WORDS } from "./words.js";
 
 export type Reader = "offline" | "screen_ai" | "lens" | "ai";
-export type Steps = { split: boolean; straighten: boolean; trim: boolean; whiten: boolean; specks: boolean; black_white: boolean };
+export type Steps = { split: boolean; flatten: boolean; straighten: boolean; trim: boolean; whiten: boolean; specks: boolean; black_white: boolean };
 export type Settings = {
   language: "ar" | "en" | null;
   start: string;

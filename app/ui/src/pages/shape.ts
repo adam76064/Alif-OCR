@@ -9,6 +9,8 @@ export type Shape = {
   part: [number, number];
   /** Quarter turns to the right of this part alone. */
   part_turn: number;
+  /** A curved page is made flat, which only the app itself can do. */
+  flat: boolean;
   /** Degrees that its lines go down towards the right. Without it the app finds it. */
   tilt: number | null;
   crop: Crop | null;

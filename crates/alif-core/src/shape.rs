@@ -12,6 +12,8 @@ pub struct Shape {
     pub part: (f32, f32),
     /// Quarter turns to the right of this part alone, so that one of two facing pages can be turned.
     pub part_turn: u8,
+    /// Make a curved page flat, as photos of thick books need.
+    pub flat: bool,
     /// Degrees that lines go down towards the right. `None` is found out when the page is drawn.
     pub tilt: Option<f32>,
     /// Left, top, right and bottom of what is kept, as shares of the page once it is straight. `None` is found out.
@@ -30,6 +32,7 @@ impl Default for Shape {
             turn: 0,
             part: (0.0, 1.0),
             part_turn: 0,
+            flat: false,
             tilt: Some(0.0),
             crop: Some([0.0, 0.0, 1.0, 1.0]),
             edges: false,

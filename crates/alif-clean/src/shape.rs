@@ -94,12 +94,20 @@ pub(crate) fn rotate(page: &RgbImage, degrees: f32) -> RgbImage {
     let (w, h) = (page.width() as f32, page.height() as f32);
     let (sin, cos) = degrees.to_radians().sin_cos();
     let (cx, cy) = (w / 2.0, h / 2.0);
-    let fill = fill_colour(page);
     // Grown so that no corner is cut off.
     let (nw, nh) = (w * cos.abs() + h * sin.abs(), w * sin.abs() + h * cos.abs());
-    RgbImage::from_fn(nw.round() as u32, nh.round() as u32, |x, y| {
-        let (dx, dy) = (x as f32 + 0.5 - nw / 2.0, y as f32 + 0.5 - nh / 2.0);
-        let (sx, sy) = (dx * cos - dy * sin + cx - 0.5, dx * sin + dy * cos + cy - 0.5);
+    warp(page, (nw.round() as u32, nh.round() as u32), |x, y| {
+        let (dx, dy) = (x + 0.5 - nw / 2.0, y + 0.5 - nh / 2.0);
+        (dx * cos - dy * sin + cx - 0.5, dx * sin + dy * cos + cy - 0.5)
+    })
+}
+
+/// A new picture each of whose points is taken from the place in the old one that `from` tells.
+pub fn warp(page: &RgbImage, (nw, nh): (u32, u32), from: impl Fn(f32, f32) -> (f32, f32)) -> RgbImage {
+    let (w, h) = (page.width() as f32, page.height() as f32);
+    let fill = fill_colour(page);
+    RgbImage::from_fn(nw, nh, |x, y| {
+        let (sx, sy) = from(x as f32, y as f32);
         if sx < 0.0 || sy < 0.0 || sx > w - 1.0 || sy > h - 1.0 {
             return fill;
         }

@@ -1,5 +1,6 @@
 // The settings: what each one is called, and where it stands.
 
+import Crop from "@lucide/svelte/icons/crop";
 import FileDown from "@lucide/svelte/icons/file-down";
 import Globe from "@lucide/svelte/icons/globe";
 import HardDrive from "@lucide/svelte/icons/hard-drive";
@@ -44,8 +45,11 @@ export const GROUPS: Group[] = [
     { key: "reader", name: "setReader", special: "reader" },
     { key: "offer", name: "setOffer" },
     { key: "quiet", name: "setQuiet", note: "setQuietMore" },
+  ] },
+  { id: "cleaning", name: "cleaningGroup", icon: Crop, options: [
     { step: "split", name: "setSplit", note: "setSteps" },
     { step: "straighten", name: "setStraighten", note: "setSteps" },
+    { step: "flatten", name: "flatten", note: "flattenMore" },
     { step: "trim", name: "setTrim", note: "setSteps" },
   ] },
   { id: "help", name: "textHelp", icon: WandSparkles, options: [

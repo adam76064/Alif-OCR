@@ -6,5 +6,6 @@ rust-version.workspace = true
 
 [dependencies]
 alif-core = { path = "../alif-core" }
+anyhow.workspace = true
 image.workspace = true
 serde.workspace = true

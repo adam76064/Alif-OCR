@@ -10,16 +10,18 @@
   import Sparkles from "@lucide/svelte/icons/sparkles";
   import WandSparkles from "@lucide/svelte/icons/wand-sparkles";
   import { invoke } from "@tauri-apps/api/core";
+  import { untrack } from "svelte";
   import { app, watch, w } from "../app.svelte.ts";
   import { r, scanOf } from "../review/state.svelte.ts";
   import Switch from "../Switch.svelte";
-  import { drop, find, join, setTilt, sketch, takeTool, use } from "./change.ts";
-  import { draw, isWhole, partSize, pull, straightSize, turnedSize, WHOLE, type Crop, type Size } from "./shape.ts";
+  import { drop, find, join, setFlat, setTilt, sketch, takeTool, use } from "./change.ts";
+  import { draw, isWhole, partSize, pull, straightSize, turnedSize, WHOLE, type Crop, type Shape, type Size } from "./shape.ts";
   import { draft, p, picked, shapeNow, type Scope, type Tool } from "./state.svelte.ts";
 
   const TOOLS: [Tool, typeof Check, string][] = [["split", Columns2, "toolSplit"], ["straighten", Ruler, "toolStraighten"], ["crop", CropIcon, "toolCrop"], ["clean", Sparkles, "toolClean"]];
   const FLAGS = [["whiten", "whiten"], ["specks", "removeSpecks"], ["black_white", "blackWhiteShort"]] as const;
   const FIND = { split: "findFold", straighten: "findTilt", crop: "findEdges", clean: "" };
+  const WHOLE_WIDTH: [number, number] = [0, 1];
   const STEP = 0.004; // of the width, for the arrow keys
 
   const shape = $derived(shapeNow());
@@ -32,7 +34,31 @@
   let scan = $state.raw<{ id: number; image: HTMLImageElement; size: Size } | null>(null);
   let canvas = $state<HTMLCanvasElement>();
   let room = $state([0, 0]);
-  const there = $derived(scan?.id === id && shape?.tilt !== null && shape?.crop ? { ...scan, shape } : null);
+  /** A flat page as the app makes it. The rest of its shape is drawn here. */
+  let flat = $state.raw<{ of: string; image: HTMLImageElement; size: Size } | null>(null);
+  const flatShape = $derived(shape?.flat && p.tool !== "split" && !p.original
+    ? JSON.stringify({ ...shape, tilt: 0, crop: WHOLE, edges: false, whiten: false, specks: false, black_white: false }) : null);
+  const there = $derived.by(() => {
+    if (!shape || shape.tilt === null || !shape.crop) return null;
+    if (!flatShape) return scan?.id === id ? { ...scan, shape } : null;
+    return flat?.of === id + flatShape ? { ...flat, shape: { ...shape, turn: 0, part: WHOLE_WIDTH, part_turn: 0 } } : null;
+  });
+
+  $effect(() => {
+    if (!flatShape) return;
+    const of = id + flatShape;
+    if (untrack(() => flat?.of) === of) return;
+    const wanted = { id, shape: JSON.parse(flatShape) as Shape };
+    let gone = false;
+    watch(async () => {
+      const image = new Image();
+      image.src = URL.createObjectURL(new Blob([await invoke<ArrayBuffer>("try_shape", wanted)]));
+      await image.decode();
+      URL.revokeObjectURL(image.src);
+      if (!gone) flat = { of, image, size: [image.naturalWidth, image.naturalHeight] };
+    })();
+    return () => void (gone = true);
+  });
 
   $effect(() => {
     const mine = id;
@@ -162,6 +188,7 @@
       <label class="lean"><span>{w("leanBy")}</span>
         <input type="range" min="-10" max="10" step="0.1" dir="ltr" disabled={!there || r.busy} value={-(shape?.tilt ?? 0)} oninput={(e) => setLean(-e.currentTarget.valueAsNumber)}>
         <output dir="ltr">{(-(shape?.tilt ?? 0) || 0).toFixed(1)}°</output></label>
+      <div class="row"><div><strong>{w("flatten")}</strong><span class="soft">{w("flattenMore")}</span></div><Switch on={shape?.flat ?? false} label={w("flatten")} change={setFlat} /></div>
     {:else if p.tool === "crop"}
       <p>{w("cropHow")}</p>
     {:else}

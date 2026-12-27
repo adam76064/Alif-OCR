@@ -4,6 +4,7 @@ use crate::lens::Unavailable;
 use crate::pdf::{Detail, PdfFile};
 use crate::picture::{on_white, open_picture, page_count};
 use crate::printed::settle;
+use crate::flatten::flatten;
 use alif_clean::Steps;
 use alif_core::project::{PrintedWord, Reader};
 use alif_core::quran::correct_sure;
@@ -125,7 +126,10 @@ fn clean_one(page: Result<PagePicture>, steps: Option<&Steps>) -> Scanned {
         (page, _) => return Scanned { scan: None, pages: vec![page] },
     };
     let points_per_pixel = page.points_per_pixel;
-    let made = alif_clean::clean(&page.image, steps);
+    let made = match alif_clean::clean(&page.image, steps, &flatten) {
+        Ok(made) => made,
+        Err(e) => return Scanned { scan: None, pages: vec![Err(e)] },
+    };
     let same = made.iter().all(|(_, shape)| *shape == Shape::default());
     let new = |(image, shape)| Ok(PagePicture { image, points_per_pixel, printed: Vec::new(), shape });
     Scanned { scan: (!same).then_some(page.image), pages: made.into_iter().map(new).collect() }
@@ -351,7 +355,7 @@ pub fn draw_page(scan: &[u8], shape: &Shape) -> Result<NewPage> {
             sideways,
         });
     }
-    let (page, shape) = alif_clean::draw(&picture, shape);
+    let (page, shape) = alif_clean::draw(&picture, shape, &flatten)?;
     let sideways = alif_clean::is_sideways(&page);
     Ok(NewPage { shape, sideways, ..as_page(&page)? })
 }
@@ -392,7 +396,7 @@ pub fn reading_picture(project: &mut Project, id: i64) -> Result<GrayImage> {
         return Ok(opened(&project.image(id)?)?.into_luma8());
     }
     let scan = opened(&project.scan(id)?)?.into_rgb8();
-    Ok(image::imageops::grayscale(&alif_clean::draw(&scan, &shape.untouched_paper()).0))
+    Ok(image::imageops::grayscale(&alif_clean::draw(&scan, &shape.untouched_paper(), &flatten)?.0))
 }
 
 /// Where a scan would be cut into two facing pages once it is turned, as a share of its width.

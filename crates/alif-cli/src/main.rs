@@ -72,6 +72,9 @@ enum Command {
         /// Where to save: a .pdf file, or a folder for one picture a page.
         #[arg(short, long)]
         output: PathBuf,
+        /// Make curved pages flat, for photos of thick books. Notes far out on the margin can be lost.
+        #[arg(long)]
+        flatten: bool,
         /// Keep facing pages together.
         #[arg(long)]
         no_split: bool,
@@ -146,9 +149,10 @@ fn main() -> Result<()> {
             };
             read(files, output, project, threads, as_is, reader, ai, keep_verses, tashkeel, font)
         }
-        Command::Clean { files, output, no_split, no_straighten, no_trim, no_whiten, no_specks, black_white } => {
+        Command::Clean { files, output, flatten, no_split, no_straighten, no_trim, no_whiten, no_specks, black_white } => {
             let steps = Steps {
                 split: !no_split,
+                flatten,
                 straighten: !no_straighten,
                 trim: !no_trim,
                 whiten: !no_whiten,

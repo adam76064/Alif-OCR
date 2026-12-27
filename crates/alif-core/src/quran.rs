@@ -272,6 +272,7 @@ impl Quote {
             same_words: !m
                 .edits
                 .iter()
+                .filter(|e| !run_together(&e.before, &e.after))
                 .flat_map(|e| &e.kinds)
                 .any(|k| matches!(k, EditKind::Missing | EditKind::Extra | EditKind::Substitution)),
         }
@@ -465,6 +466,13 @@ fn distance(a: &[char], b: &[char]) -> usize {
     row[b.len()]
 }
 
+/// Copies of the Quran write «يَا بُنَيَّ» as one word, with a small alef that is easily overlooked.
+fn run_together(old: &str, new: &str) -> bool {
+    let letters = |s: &str| -> Vec<char> { bare(s).chars().filter(|c| c.is_alphabetic()).map(plain).collect() };
+    let (old, new) = (letters(old), letters(new));
+    old.len() > 2 && distance(&old, &new) <= 1
+}
+
 /// What to write instead of `old`, or `None` if it can stay.
 fn replacement(old: &str, new: &str, vowelled: bool) -> Option<String> {
     if vowelled {
@@ -641,6 +649,17 @@ mod tests {
         assert_eq!(found.len(), 8);
         assert_eq!((found[3].line, found[3].word, found[3].vowelled.as_deref()), (0, 5, Some("الْكَافِرُونَ")));
         assert_eq!((found[7].line, found[7].word, found[7].vowelled.as_deref()), (1, 3, Some("تَعْبُدُونَ")));
+    }
+
+    #[test]
+    fn a_word_printed_together_is_not_a_lost_one() {
+        let mut lines = lines(&[
+            "﴿ وَقَالَ أَرْكَبُواْ فِيهَا بِسْرِ اللَّهِ يَجْرِنَهَا وَمُرْسَهَا إِنَّ رَبِّي لَغَفُورٌ رَّحِيمٌ وَهِىَ تَجْرِى بِهِمْ فِي",
+            "مَوْجٍ كَالْجِبَالِ وَنَادَى نُوحُ ابْنَهُ وَكَانَ فِي مَعْزِلٍ يَبُنَيَّ أَرْكَب مَّعَنَا وَلَا تَكُن مَّعَ الْكَفِرِينَ ﴾",
+        ]);
+        correct_sure(&mut lines);
+        assert!(lines[0].text.contains("بِسْمِ اللَّهِ مَجْرَاهَا وَمُرْسَاهَا"), "{}", lines[0].text);
+        assert!(lines[1].text.contains("مَعْزِلٍ يَا بُنَيَّ ارْكَبْ"), "{}", lines[1].text);
     }
 
     #[test]

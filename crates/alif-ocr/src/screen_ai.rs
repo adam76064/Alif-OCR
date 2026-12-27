@@ -121,16 +121,30 @@ pub(crate) fn mend(mut lines: Vec<OnlineLine>, offline: &[Found]) -> Vec<OnlineL
             // One letter where the other reader saw nothing is a speck.
             return letters(&line.text).chars().count() > 1;
         }
+        let seen: Vec<&str> = found.iter().flat_map(|f| f.text.split_whitespace()).collect();
+        line.text = without_echoes(&line.text, &seen);
         // A page number such as «٥٧» comes back as «OA».
         if found.iter().all(|f| is_number(&f.text) && f.confidence > 0.5) && !line.text.chars().any(char::is_numeric) {
             line.text = found.iter().map(|f| f.text.as_str()).collect::<Vec<_>>().join(" ");
-        } else if found.iter().all(|f| f.confidence > 0.5) {
-            let other: Vec<&str> = found.iter().flat_map(|f| f.text.split_whitespace()).collect();
-            line.text = with_signs(&line.text, &other);
+        } else if found.iter().all(|f| f.confidence > 0.7) {
+            line.text = with_signs(&line.text, &seen);
+        } else {
+            line.text = in_brackets(std::mem::take(&mut line.text), &seen);
         }
         !line.text.is_empty()
     });
     lines
+}
+
+/// `text` without a last letter that is read once more, as in «الرحمن ن الرحيم».
+fn without_echoes(text: &str, other: &[&str]) -> String {
+    let words: Vec<&str> = text.split_whitespace().collect();
+    let echo = |k: usize| {
+        let word = letters(words[k]);
+        let single = word.chars().count() == 1 && word != "و" && has_letters(&word);
+        single && k > 0 && letters(words[k - 1]).ends_with(&word) && !other.iter().any(|o| letters(o) == word)
+    };
+    (0..words.len()).filter(|&k| !echo(k)).map(|k| words[k]).collect::<Vec<_>>().join(" ")
 }
 
 fn arabic(c: char) -> char {
@@ -172,37 +186,58 @@ fn with_signs(text: &str, other: &[&str]) -> String {
         let named: Vec<bool> = theirs.iter().map(|w| has_letters(w)).collect();
         let places = |of: &[bool]| of.iter().filter(|&&w| w).count();
         // Which of the other's words stand for one of these; the rest are signs and numbers to put between.
-        let same = if places(&wordy) == mine.len() { wordy } else { named };
+        // A number never stands for a word.
+        let kinds = theirs.iter().filter(|w| !letters(w).is_empty()).map(|w| has_letters(w));
+        let same = if kinds.eq(mine.iter().map(|w| has_letters(w))) { wordy } else { named };
         let missing = mine.is_empty() || places(&same) == mine.len();
         let extra = places(&same) == 0 && is_stray(mine, out.last(), next_i == words.len());
         if missing || extra {
             let mut mine = mine.iter();
             for (word, same) in theirs.iter().zip(same) {
-                match mine.next().filter(|_| same) {
+                match if same { mine.next() } else { None } {
                     Some(mine) => out.push(with_ends(mine, word)),
                     None if !has_letters(word) => out.push(word.to_string()),
                     None => {}
                 }
             }
         } else {
-            out.extend(mine.iter().map(|w| w.to_string()));
+            // Only what stands right beside a word they agree on has a sure place.
+            let plain = |w: &&&str| !has_letters(w) && !mine.iter().any(|m| m.contains(char::is_numeric));
+            let first = theirs.iter().take_while(plain).count();
+            let last = theirs[first..].iter().rev().take_while(plain).count();
+            let own = |words: &[&str]| words.iter().map(|w| w.to_string()).collect::<Vec<_>>();
+            out.extend(own(&theirs[..first]));
+            out.extend(own(mine));
+            out.extend(own(&theirs[theirs.len() - last..]));
         }
         if next_i < words.len() {
             out.push(with_ends(words[next_i], other[next_j]));
         }
         (i, j) = (next_i + 1, next_j + 1);
     }
-    let mut out = out.join(" ");
+    // A sign can stand at the end of one word for one reader, and before the next for the other.
+    for k in 1..out.len() {
+        let twice = out[k - 1].chars().last().filter(|c| !letters(&out[k - 1]).is_empty() && ".,،؛:".contains(*c));
+        if let Some(rest) = twice.and_then(|c| out[k].strip_prefix(c)).map(str::to_owned) {
+            out[k] = rest;
+        }
+    }
+    out.retain(|w| !w.is_empty());
+    in_brackets(out.join(" "), other)
+}
+
+/// `text` with the brackets that stand at the ends of the line.
+fn in_brackets(mut text: String, other: &[&str]) -> String {
     // The brackets around a verse matter even where its words are hard to read.
     let opens = other.first().and_then(|w| w.chars().next()).filter(|c| "([{«﴿﴾".contains(*c));
     let closes = other.last().and_then(|w| w.chars().last()).filter(|c| ")]}»﴾﴿".contains(*c));
-    if let Some(c) = opens.filter(|c| !out.starts_with(*c)) {
-        out.insert(0, c);
+    if let Some(c) = opens.filter(|c| !text.starts_with(*c)) {
+        text.insert(0, c);
     }
-    if let Some(c) = closes.filter(|c| !out.ends_with(*c)) {
-        out.push(c);
+    if let Some(c) = closes.filter(|c| !text.ends_with(*c)) {
+        text.push(c);
     }
-    out
+    text
 }
 
 /// A single letter the other reader did not see, or the beginning of the line's last word once more.
@@ -248,8 +283,14 @@ mod tests {
         assert_eq!(mended("على الذّهبِ الذ", "على الذّهبِ"), "على الذّهبِ");
         // Words only one of them saw stay as they are.
         assert_eq!(mended("هذا كلام طويل آخر", "هذا (كلم آخر"), "هذا كلام طويل آخر");
+        assert_eq!(mended("قال تعالى كلام طويل آخر", "قال تعالى (٢) كلمطويل آخر"), "قال تعالى (٢) كلام طويل آخر");
+        assert_eq!(without_echoes("الرحمن ن الرحيم", &["الوحس", "الرحيم"]), "الرحمن الرحيم");
         assert_eq!(mended("لا شيء", "كلمة أخرى"), "لا شيء");
         assert_eq!(mended("اركبوا فيها بسم الله", "﴿اركبو قيها يسم﴾"), "﴿اركبوا فيها بسم الله﴾");
+        // A sign before a word that the two read differently.
+        assert_eq!(mended("ذرني اتركي وإياه", "٤ ذرني : اتركني . وإياه"), "٤ ذرني : اتركي . وإياه");
+        assert_eq!(mended("هذا إيجابا. وقد", "هذا إيجابا . وقد"), "هذا إيجابا. وقد");
+        assert_eq!(mended("هذا البيع, وقد", "هذا البيع ,وقد"), "هذا البيع, وقد");
         assert_eq!(mended("كيف أطرده", "ـ كيف أطرده"), "ـ كيف أطرده");
     }
 

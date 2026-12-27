@@ -4,7 +4,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { app, guard, inWords, nameOf, problem, toast, w, watch, type Book, type Work } from "./app.svelte.ts";
 import { stopCleaning } from "./files.ts";
-import { forgetBook, renamed } from "./review.js";
+import { forgetBook, renamed } from "./review/book.ts";
 
 let asked = 0;
 

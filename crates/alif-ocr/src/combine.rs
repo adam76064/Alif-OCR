@@ -4,6 +4,7 @@
 use crate::lens::OnlineLine;
 use crate::page::Found;
 use crate::tables::Grid;
+use crate::words::{spread, Span};
 use alif_core::bidi::is_rtl;
 use alif_core::spelling::{arabic_word, Guess, Speller};
 use alif_core::BBox;
@@ -26,8 +27,19 @@ pub(crate) fn combine(online: Vec<OnlineLine>, offline: Vec<Found>, grids: &[Gri
             let beside = || halves.iter().filter(|h| h.bbox.overlap_x(&bbox) > 0.3 * h.bbox.width().min(bbox.width()));
             let other: Vec<&str> = beside().flat_map(|h| h.text.split_whitespace()).collect();
             let known: Vec<&Guess> = beside().flat_map(|h| &h.guesses).collect();
+            let places: Vec<Option<Span>> = beside()
+                .flat_map(|h| {
+                    let count = h.text.split_whitespace().count();
+                    let known = h.words.len() == count;
+                    (0..count).map(move |k| known.then(|| h.words[k]))
+                })
+                .collect();
+            let words: Vec<&str> = text.split_whitespace().collect();
+            let known_places: Vec<Option<Span>> =
+                pair(&words, &other).into_iter().map(|j| j.and_then(|j| places[j])).collect();
+            let words = spread(&words, &known_places, (bbox.x0, bbox.x1), is_rtl(&text));
             let (text, doubts, guesses) = compare(&text, &other, &known, speller);
-            out.push(Found { bbox, text, confidence: 1.0, doubts, guesses, role: line.role });
+            out.push(Found { bbox, text, confidence: 1.0, doubts, guesses, words, role: line.role });
         }
     }
     // Lens sometimes leaves out a line. Only clear ones are taken, as the rest are often stains. A number that
@@ -98,6 +110,24 @@ fn part(line: &OnlineLine, beside: &[&Found]) -> Vec<(BBox, String)> {
         (b, words[cut[0]..cut[1]].join(" "))
     };
     cuts.windows(2).enumerate().map(piece).collect()
+}
+
+/// The word of the other reader that each word stands beside, if one does.
+fn pair(words: &[&str], other: &[&str]) -> Vec<Option<usize>> {
+    let (a, b): (Vec<String>, Vec<String>) =
+        (words.iter().map(|w| letters(w)).collect(), other.iter().map(|w| letters(w)).collect());
+    let mut out = vec![None; a.len()];
+    let (mut i, mut j) = (0, 0);
+    for (next_i, next_j) in common(&a, &b).into_iter().chain([(a.len(), b.len())]) {
+        if next_i - i == next_j - j {
+            (i..next_i).zip(j..next_j).for_each(|(i, j)| out[i] = Some(j));
+        }
+        if next_i < a.len() {
+            out[next_i] = Some(next_j);
+        }
+        (i, j) = (next_i + 1, next_j + 1);
+    }
+    out
 }
 
 /// Returns the text of the service, the words the other reader disagrees with, and what it saw instead.
@@ -258,6 +288,7 @@ mod tests {
             confidence,
             doubts: vec![],
             guesses: vec![],
+            words: vec![],
             role: None,
         };
         let lens = vec![OnlineLine { bbox: BBox::new(2., 1., 98., 19.), text: "سطر أول".into(), role: None }];
@@ -279,6 +310,7 @@ mod tests {
             confidence: 0.99,
             doubts: vec![],
             guesses: vec![],
+            words: vec![],
             role: None,
         };
         let lens = OnlineLine {
@@ -304,6 +336,7 @@ mod tests {
             confidence: 0.99,
             doubts: vec![],
             guesses: vec![],
+            words: vec![],
             role: None,
         };
         let cells = vec![found(200., "القاهرة"), found(100., "٦٠٦ كم"), found(0., "أحمد حسن")];

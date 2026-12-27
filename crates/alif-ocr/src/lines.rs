@@ -282,6 +282,11 @@ fn hull(points: &[(f32, f32)]) -> Vec<(f32, f32)> {
     out
 }
 
+/// Where the picture of a line begins on the page.
+pub fn line_left(b: &BBox) -> i64 {
+    (b.x0 - 0.35 * b.height().max(4.0)).round() as i64
+}
+
 /// Cuts one line out with the margins the reader was trained with, keeping its neighbours out.
 pub fn cut_line(page: &GrayImage, b: &BBox, all: &[BBox]) -> Option<GrayImage> {
     let (w, h) = (page.width() as f32, page.height() as f32);
@@ -304,7 +309,7 @@ pub fn cut_line(page: &GrayImage, b: &BBox, all: &[BBox]) -> Option<GrayImage> {
     if inner[2] <= inner[0] || inner[3] <= inner[1] {
         return None;
     }
-    let outer = [r(b.x0 - 0.35 * size), r(b.y0 - 0.18 * size), r(b.x1 + 0.35 * size), r(b.y1 + 0.18 * size)];
+    let outer = [line_left(b), r(b.y0 - 0.18 * size), r(b.x1 + 0.35 * size), r(b.y1 + 0.18 * size)];
     Some(crop_with_paper(page, inner, outer))
 }
 

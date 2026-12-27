@@ -10,7 +10,7 @@
   import Dialog from "./Dialog.svelte";
   import { cleanOnly, newBook, openOther } from "./files.ts";
   import { remove, rename, setPaused, show, stateOf, titleOf } from "./library.ts";
-  import { openBook } from "./review.js";
+  import { openBook } from "./review/book.ts";
 
   let { dropping }: { dropping: boolean } = $props();
   let filter = $state("all");

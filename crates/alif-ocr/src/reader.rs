@@ -3,6 +3,7 @@
 use crate::english::digits_to_letters;
 use crate::guess::other_words;
 use crate::image_ops::{normalize_contrast, resize_area, resize_cubic};
+use crate::words::Span;
 use crate::Runtime;
 use alif_core::bidi::logical_with_places;
 use alif_core::spelling::{arabic_word, is_letter, is_mark, Guess, Speller};
@@ -10,6 +11,7 @@ use anyhow::{Context, Result};
 use image::GrayImage;
 use ort::session::Session;
 use ort::value::Tensor;
+use serde::{Deserialize, Serialize};
 use std::path::Path;
 
 const PAD_RIGHT: usize = 16;
@@ -22,6 +24,7 @@ pub struct LineReader {
     alphabet: Vec<String>,
     height: usize,
     max_width: usize,
+    pub strictness: Strictness,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -31,24 +34,46 @@ pub struct Reading {
     pub confidence: f32,
     /// How sure each character of `text` is, 0 to 1.
     pub sure: Vec<f32>,
+    /// Where the letters of each word were seen, as parts of the width of the line.
+    pub words: Vec<Span>,
     /// Words that are not in the dictionary, though the reader was sure of their letters.
     pub unknown: Vec<u32>,
     /// Other readings of its doubtful words.
     pub guesses: Vec<Guess>,
 }
 
-/// A letter below this makes its word doubtful. On the pages typed by hand this and `SURE_MARK`
-/// mark one word in eight and catch four of five wrong words.
-const SURE_LETTER: f32 = 0.9;
-/// Tashkeel is less certain even when right, so it only counts when the reader is really unsure.
-const SURE_MARK: f32 = 0.5;
+/// How soon a word is marked as doubtful.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Strictness {
+    /// Only what is very unsure.
+    Few,
+    /// On the pages typed by hand this marks one word in eight and catches four of five wrong words.
+    #[default]
+    Usual,
+    Many,
+}
+
+impl Strictness {
+    /// A letter below the first makes its word doubtful. Tashkeel is less certain even when right, so a mark only
+    /// counts below the second, when the reader is really unsure.
+    fn limits(self) -> (f32, f32) {
+        match self {
+            Strictness::Few => (0.7, 0.3),
+            Strictness::Usual => (0.9, 0.5),
+            Strictness::Many => (0.97, 0.75),
+        }
+    }
+}
+
 /// How likely a known word must be to put a word that is not in the dictionary in doubt. On the sample pages
 /// this marks ten more wrong words and four right ones.
 const LIKELY_SLIP: f32 = 8e-4;
 
 impl Reading {
     /// The words the reader was unsure of, counted from 0. Lone punctuation is never doubtful.
-    pub fn doubts(&self) -> Vec<u32> {
+    pub fn doubts(&self, strictness: Strictness) -> Vec<u32> {
+        let (sure_letter, sure_mark) = strictness.limits();
         let mut doubts = Vec::new();
         let (mut word, mut inside) = (0, false);
         for (c, sure) in self.text.chars().zip(&self.sure) {
@@ -59,13 +84,16 @@ impl Reading {
             }
             inside = true;
             let mark = matches!(c, '\u{64B}'..='\u{65F}' | '\u{670}');
-            let unsure = if mark { *sure < SURE_MARK } else { c.is_alphanumeric() && *sure < SURE_LETTER };
+            let unsure = if mark { *sure < sure_mark } else { c.is_alphanumeric() && *sure < sure_letter };
             if unsure && doubts.last() != Some(&word) {
                 doubts.push(word);
             }
         }
-        doubts.extend(&self.unknown);
+        if strictness != Strictness::Few {
+            doubts.extend(&self.unknown);
+        }
         doubts.sort_unstable();
+        doubts.dedup();
         doubts
     }
 }
@@ -79,7 +107,7 @@ impl LineReader {
             let number = |key: &str, default| meta.custom(key).and_then(|v| v.parse().ok()).unwrap_or(default);
             (serde_json::from_str(&alphabet)?, number("line_height", 64), number("max_width", 2048))
         };
-        Ok(Self { session, alphabet, height, max_width })
+        Ok(Self { session, alphabet, height, max_width, strictness: Strictness::default() })
     }
 
     /// With a `speller`, words in doubt come with guesses. An error from `go_on` breaks it off.
@@ -145,14 +173,20 @@ impl LineReader {
         for (row, &i) in batch.iter().enumerate() {
             let len = (lengths[row] as usize).min(steps);
             let start = row * steps * classes;
-            out[i] = decode(&scores[start..start + len * classes], classes, &self.alphabet, speller);
+            out[i] = decode(&scores[start..start + len * classes], classes, &self.alphabet, speller, self.strictness);
         }
         Ok(())
     }
 }
 
 /// Takes the best class at each step, drops blanks (class 0) and joins repeats.
-fn decode(scores: &[f32], classes: usize, alphabet: &[String], speller: Option<&Speller>) -> Reading {
+fn decode(
+    scores: &[f32],
+    classes: usize,
+    alphabet: &[String],
+    speller: Option<&Speller>,
+    strictness: Strictness,
+) -> Reading {
     let mut visual: Vec<char> = Vec::new();
     let mut from: Vec<usize> = Vec::new(); // the entry of `sure` each character belongs to
     let mut sure: Vec<f32> = Vec::new();
@@ -188,10 +222,17 @@ fn decode(scores: &[f32], classes: usize, alphabet: &[String], speller: Option<&
         join_halves(&mut line, speller);
     }
     let of = |p: &(char, usize)| sure[from[start + p.1]];
+    let all = (scores.len() / classes) as f32;
+    let seen = |word: &[(char, usize)]| {
+        let spans = word.iter().map(|p| steps[from[start + p.1]]);
+        let (first, last) = spans.fold((usize::MAX, 0), |a, b| (a.0.min(b.0), a.1.max(b.1)));
+        (first as f32 / all, last as f32 / all)
+    };
     let mut reading = Reading {
         text: line.iter().map(|p| p.0).collect(),
         confidence,
         sure: line.iter().map(of).collect(),
+        words: line.split(|p| p.0.is_whitespace()).filter(|w| !w.is_empty()).map(seen).collect(),
         unknown: Vec::new(),
         guesses: Vec::new(),
     };
@@ -200,7 +241,7 @@ fn decode(scores: &[f32], classes: usize, alphabet: &[String], speller: Option<&
         let mut chars = alphabet.get(class - 1)?.chars();
         chars.next().filter(|&c| chars.next().is_none() && (is_letter(c) || is_mark(c)))
     };
-    let doubts = reading.doubts();
+    let doubts = reading.doubts(strictness);
     let mut more = Vec::new();
     for (k, word) in line.split(|p| p.0.is_whitespace()).filter(|w| !w.is_empty()).enumerate() {
         let text: String = word.iter().map(|p| p.0).collect();
@@ -290,14 +331,14 @@ mod tests {
         sure[4] = 0.1; // the dash
         sure[9] = 0.7; // a fatha
         assert_eq!(
-            Reading { text: text.into(), confidence: 1.0, sure: sure.clone(), unknown: vec![], guesses: vec![] }
-                .doubts(),
+            Reading { text: text.into(), confidence: 1.0, sure: sure.clone(), ..Reading::default() }
+                .doubts(Strictness::Usual),
             [0u32; 0]
         );
         sure[9] = 0.3;
         sure[16] = 0.8; // a letter of the last word
         assert_eq!(
-            Reading { text: text.into(), confidence: 1.0, sure, unknown: vec![], guesses: vec![] }.doubts(),
+            Reading { text: text.into(), confidence: 1.0, sure, ..Reading::default() }.doubts(Strictness::Usual),
             [2, 3]
         );
     }
@@ -340,9 +381,9 @@ mod tests {
         // printed left to right: ب ب(repeat) blank ا  ->  read: ا ب
         let step = |k: usize| (0..3).map(move |i| if i == k { -0.1f32 } else { -5.0 });
         let scores: Vec<f32> = [1, 1, 0, 2].into_iter().flat_map(step).collect();
-        let r = decode(&scores, 3, &alphabet, None);
-        assert_eq!(r.text, "اب");
+        let r = decode(&scores, 3, &alphabet, None, Strictness::Usual);
+        assert_eq!((r.text.as_str(), &r.words[..]), ("اب", &[(0.0, 1.0)][..]));
         assert!((r.confidence - (-0.1f32).exp()).abs() < 1e-6);
-        assert_eq!(decode(&[], 3, &alphabet, None), Reading::default());
+        assert_eq!(decode(&[], 3, &alphabet, None, Strictness::Usual), Reading::default());
     }
 }

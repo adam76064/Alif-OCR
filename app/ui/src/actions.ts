@@ -12,13 +12,19 @@ import Plus from "@lucide/svelte/icons/plus";
 import SettingsIcon from "@lucide/svelte/icons/settings";
 import Sparkles from "@lucide/svelte/icons/sparkles";
 import SpellCheck from "@lucide/svelte/icons/spell-check";
+import Redo2 from "@lucide/svelte/icons/redo-2";
+import Replace from "@lucide/svelte/icons/replace";
 import Undo2 from "@lucide/svelte/icons/undo-2";
 import type { Component } from "svelte";
-import { app, change, guard, w } from "./app.svelte.ts";
+import { app, change, guard, isKey, w } from "./app.svelte.ts";
 import { cleanOnly, newBook, openOther } from "./files.ts";
 import { setPaused, show, titleOf } from "./library.ts";
 import { GROUPS } from "./options.ts";
-import { nextDoubt, openBook, save, saveTyping, undo } from "./review.js";
+import { openBook } from "./review/book.ts";
+import { nextDoubt } from "./review/checks.ts";
+import { redo, undo } from "./review/edit.ts";
+import { save } from "./review/save.ts";
+import { r, saveTyping } from "./review/state.svelte.ts";
 
 export type Action = { name: string; icon: Component; run: () => unknown; keys?: string };
 
@@ -44,9 +50,11 @@ export function actions(): Action[] {
     { name: w("newBook"), icon: Plus, run: newBook, keys: "Ctrl N" },
     { name: w("library"), icon: LibraryIcon, run: () => go("library"), keys: "Ctrl 1" },
     open && { name: `${w("review")}: ${open.title}`, icon: SpellCheck, run: () => go("review"), keys: "Ctrl 2" },
-    open && { name: w("nextDoubt"), icon: SpellCheck, run: () => go("review").then(nextDoubt), keys: "F8" },
-    open && { name: w("saveBook"), icon: FileDown, run: () => go("review").then(save), keys: "Ctrl S" },
-    open && { name: w("undo"), icon: Undo2, run: () => go("review").then(undo), keys: "Ctrl Z" },
+    open && { name: w("nextDoubt"), icon: SpellCheck, run: () => go("review").then(() => nextDoubt()), keys: "F8" },
+    open && { name: w("replace"), icon: Replace, run: () => go("review").then(() => (r.panel = { kind: "replace" })), keys: "Ctrl F" },
+    open && { name: w("saveBook"), icon: FileDown, run: () => go("review").then(() => save()), keys: "Ctrl S" },
+    open && { name: w("undo"), icon: Undo2, run: () => go("review").then(() => undo()), keys: "Ctrl Z" },
+    open && { name: w("redo"), icon: Redo2, run: () => go("review").then(() => redo()), keys: "Ctrl Y" },
     { name: w("cleanOnly"), icon: Sparkles, run: cleanOnly },
     { name: w("openOther"), icon: FolderOpen, run: openOther, keys: "Ctrl O" },
     !!library?.queue.books.length && !library.queue.paused && { name: w("pause"), icon: Pause, run: () => setPaused(true) },
@@ -59,9 +67,6 @@ export function actions(): Action[] {
   ];
   return all.filter((a) => a) as Action[];
 }
-
-/** Whether a key was meant for a letter. Its place counts too, so shortcuts work with an Arabic keyboard. */
-const isKey = (e: KeyboardEvent, letter: string) => e.key.toLowerCase() === letter || e.code === `Key${letter.toUpperCase()}`;
 
 /** The keys that work on every screen. */
 export function onKey(e: KeyboardEvent) {

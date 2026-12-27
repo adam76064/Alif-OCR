@@ -1,12 +1,12 @@
 use crate::ai::{Ai, AiSettings};
 use crate::combine::combine;
 use crate::lens::Lens;
-use crate::page::WaraqaEngine;
+use crate::page::{only_part, WaraqaEngine};
 use crate::place::place;
 use crate::screen_ai::{join_pieces, mend, Screen};
-use crate::Runtime;
+use crate::{Runtime, Strictness};
 use alif_core::project::Reader;
-use alif_core::Page;
+use alif_core::{BBox, Line, Page};
 use anyhow::{anyhow, Result};
 use image::GrayImage;
 use std::path::Path;
@@ -33,10 +33,20 @@ impl Readers {
         self.offline.stop = stop;
     }
 
+    /// How soon words are marked as doubtful in the pages read from now on.
+    pub fn mark(&mut self, strictness: Strictness) {
+        self.offline.mark(strictness);
+    }
+
     /// Says which AI service reads the pages that ask for one.
     pub fn use_ai(&mut self, settings: AiSettings) -> Result<()> {
         self.ai = Some(Ai::new(settings)?);
         Ok(())
+    }
+
+    /// Reads one part of a page, given by its place, as if nothing else stood on it.
+    pub fn read_part(&mut self, reader: Reader, image: &GrayImage, area: &BBox) -> Result<Vec<Line>> {
+        Ok(self.read(reader, &only_part(image, area))?.1.lines)
     }
 
     /// Reads a page and returns it with the name of the engine that read it.

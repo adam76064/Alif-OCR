@@ -4,7 +4,8 @@
   import { invoke } from "@tauri-apps/api/core";
   import * as dialog from "@tauri-apps/plugin-dialog";
   import notice from "../../../NOTICE?raw";
-  import { app, change, guard, toast, w, watch, type Settings } from "./app.svelte.ts";
+  import { app, change, guard, toast, readers, w, watch, type Settings } from "./app.svelte.ts";
+  import Dictionary from "./Dictionary.svelte";
   import { setHadiths, setUpAi } from "./consent.js";
   import Dialog from "./Dialog.svelte";
   import { kindsOfFile } from "./files.ts";
@@ -79,12 +80,6 @@
   });
   const size = (bytes: number) => w("megabytes", (bytes / 1e6).toLocaleString("en", { maximumFractionDigits: bytes < 1e7 ? 1 : 0 }));
 
-  const readers = $derived([
-    ["offline", "builtIn", true],
-    ["screen_ai", "screenAi", app.hasScreenAi],
-    ["lens", "lens", app.settings.lens],
-    ["ai", "aiReader", app.settings.ai],
-  ].filter((r) => r[2]) as [string, string, boolean][]);
 </script>
 
 {#snippet line(name: string, note: string | undefined, control: import("svelte").Snippet)}
@@ -106,7 +101,7 @@
       {:else if o.special === "file"}
         {#each kindsOfFile() as [ending, name]}<option value={ending}>{name}</option>{/each}
       {:else}
-        {#each readers as [id, name]}<option value={id}>{w(name)}</option>{/each}
+        {#each readers() as [id, name]}<option value={id}>{name}</option>{/each}
       {/if}
     </select>
   {:else if o.choices}
@@ -140,6 +135,8 @@
         {/each}
         {#if group.id === "look"}
           <p class="sample" lang="ar" dir="rtl">الكِتَابُ خَيْرُ جَلِيسٍ في الزَّمَان، ومن وجد كتابًا فقد وجد صديقًا.</p>
+        {:else if group.id === "help"}
+          <Dictionary />
         {:else if group.id === "keys"}
           <dl class="keys">
             {#each KEYS as [keys, name]}<div><dt>{w(name)}</dt><dd><kbd dir="ltr">{keys}</kbd></dd></div>{/each}

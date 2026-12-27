@@ -3,13 +3,15 @@
 use crate::english::{looks_english, EnglishReader};
 use crate::gutters::split_at_gutters;
 use crate::layout::{LayoutFinder, Region};
-use crate::lines::{cut_line, LineFinder};
-use crate::reader::LineReader;
+use crate::lines::{cut_line, line_left, LineFinder};
+use crate::reader::{LineReader, Reading, Strictness};
 use crate::tables::{grid_from_text, ruled_grids, split_at_rules, without_rules, Grid, GridCell};
+use crate::words::{fit, Span};
 use crate::yeh::settle_final_yeh;
 use crate::Runtime;
 use alif_clean::is_picture;
 use alif_core::bidi::is_rtl;
+use alif_core::blocks::blocks;
 use alif_core::notes::starts_with_number;
 use alif_core::order::{block_order, reading_order, typical_height};
 use alif_core::spelling::{arabic_word, is_letter, Guess, Speller};
@@ -17,6 +19,7 @@ use alif_core::verse::{find_poems, Verse};
 use alif_core::{Align, BBox, Cell, Line, Page, Role};
 use anyhow::{ensure, Result};
 use image::GrayImage;
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -57,6 +60,8 @@ pub(crate) struct Found {
     pub confidence: f32,
     pub doubts: Vec<u32>,
     pub guesses: Vec<Guess>,
+    /// Where each word stands across the page, or nothing when that is not known.
+    pub words: Vec<Span>,
     /// What the line is, when an AI service said so.
     pub role: Option<Role>,
 }
@@ -68,6 +73,11 @@ pub(crate) fn go_on(stop: &AtomicBool) -> Result<()> {
 }
 
 impl WaraqaEngine {
+    /// How soon words are marked as doubtful.
+    pub(crate) fn mark(&mut self, strictness: Strictness) {
+        self.reader.strictness = strictness;
+    }
+
     /// The lines of a page, and the tables that have printed lines.
     pub(crate) fn find_lines(&mut self, image: &GrayImage) -> Result<(Vec<Found>, Vec<Grid>)> {
         let boxes = self.lines.find(image)?;
@@ -80,27 +90,38 @@ impl WaraqaEngine {
         let all = boxes.clone();
         boxes.retain(|b| cut_line(image, b, &all).map(|c| cuts.push(c)).is_some());
         let mut readings = self.reader.read(&cuts, Some(&self.speller), &|| go_on(&self.stop))?;
-        for (reading, cut) in readings.iter_mut().zip(cuts) {
+        let mut places: Vec<Vec<Span>> = Vec::with_capacity(readings.len());
+        for ((reading, cut), b) in readings.iter_mut().zip(cuts).zip(&boxes) {
+            let left = line_left(b) as f32;
+            let on_page = |cut: &GrayImage, reading: &Reading| {
+                let words = fit(cut, &reading.words).into_iter();
+                words.map(|(a, b)| (left + a, left + b)).collect::<Vec<Span>>()
+            };
+            places.push(on_page(&cut, reading));
             if looks_english(&reading.text) {
-                let english = self.english.read(cut)?;
+                let english = self.english.read(cut.clone())?;
                 // Arabic letters or digits inside an English line mean the first reader slipped.
                 let slipped = reading.text.chars().any(|c| ('\u{600}'..='\u{6FF}').contains(&c));
                 if english.confidence > reading.confidence || (slipped && english.confidence > 0.7) {
                     *reading = english;
+                    *places.last_mut().expect("just added") = on_page(&cut, reading);
                 }
             }
         }
+        let strictness = self.reader.strictness;
         let found = boxes
             .into_iter()
             .zip(readings)
+            .zip(places)
             // A mark alone is a speck, or the end of a line that was read without it.
-            .filter(|(_, r)| !r.text.is_empty() && !matches!(&r.text[..], "." | "," | "،" | "'" | "-" | "ـ"))
-            .map(|(bbox, r)| Found {
+            .filter(|((_, r), _)| !r.text.is_empty() && !matches!(&r.text[..], "." | "," | "،" | "'" | "-" | "ـ"))
+            .map(|((bbox, r), words)| Found {
                 bbox,
                 confidence: r.confidence,
-                doubts: r.doubts(),
+                doubts: r.doubts(strictness),
                 text: r.text,
                 guesses: r.guesses,
+                words,
                 role: None,
             })
             .collect();
@@ -130,6 +151,7 @@ impl WaraqaEngine {
                     confidence: f.confidence,
                     doubts: f.doubts,
                     guesses: f.guesses,
+                    words: f.words,
                     role: role_of(f.role, region.map(|i| regions[i].role)),
                     ..Line::new(f.bbox, f.text)
                 };
@@ -359,9 +381,16 @@ pub fn make_picture(lines: &[Line], place: BBox) -> Vec<Line> {
     for l in out.iter_mut().filter(|l| words(l) && l.bbox.intersection(&place) > 0.5 * l.bbox.area()) {
         l.role = Role::Figure;
     }
+    let at = place_for(&out, &place);
+    out.insert(at, Line { role: Role::Figure, starts_paragraph: true, ..Line::new(place, "") });
+    out
+}
+
+/// Where something new that stands at this place on the page comes in the reading order.
+fn place_for(out: &[Line], place: &BBox) -> usize {
     let last = |l: &Line| matches!(l.role, Role::Footnote | Role::PageNumber);
     let above = |l: &Line| l.role == Role::Header || !last(l) && l.bbox.center_y() < place.center_y();
-    let beside = |l: &Line| l.role == Role::Header || l.bbox.overlap_x(&place) > 0.0;
+    let beside = |l: &Line| l.role == Role::Header || l.bbox.overlap_x(place) > 0.0;
     let before = |l: &Line| above(l) && beside(l);
     let mut at = out.iter().rposition(before).or_else(|| out.iter().rposition(above)).map_or(0, |i| i + 1);
     // Not inside a paragraph or a table.
@@ -373,7 +402,116 @@ pub fn make_picture(lines: &[Line], place: BBox) -> Vec<Line> {
         }
         at += 1;
     }
-    out.insert(at, Line { role: Role::Figure, starts_paragraph: true, ..Line::new(place, "") });
+    at
+}
+
+/// The page with only one part of it left, so that this part alone is read, at its own size and place.
+pub(crate) fn only_part(image: &GrayImage, area: &BBox) -> GrayImage {
+    // What most of the page looks like is paper.
+    let mut count = [0usize; 256];
+    image.as_raw().iter().step_by(7).for_each(|&v| count[v as usize] += 1);
+    let paper = (0..256).max_by_key(|&v| count[v]).unwrap_or(255) as u8;
+    let mut out = GrayImage::from_pixel(image.width(), image.height(), image::Luma([paper]));
+    let inside = |v: f32, most: u32| (v.max(0.0) as u32).min(most);
+    let (x0, y0) = (inside(area.x0, image.width()), inside(area.y0, image.height()));
+    let (x1, y1) = (inside(area.x1.ceil(), image.width()), inside(area.y1.ceil(), image.height()));
+    for y in y0..y1 {
+        for x in x0..x1 {
+            out.put_pixel(x, y, *image.get_pixel(x, y));
+        }
+    }
+    out
+}
+
+/// Puts what was read in a part of the page in the place of one of its blocks, or where it belongs when there was
+/// none before. A block of text keeps its kind.
+pub fn put_read(lines: &[Line], block: Option<usize>, read: Vec<Line>, area: BBox) -> Vec<Line> {
+    let mut read: Vec<Line> = read.into_iter().filter(|l| !l.is_picture()).collect();
+    let mut out = lines.to_vec();
+    let old = block.and_then(|b| blocks(lines).get(b).cloned());
+    let next_table = lines.iter().filter_map(|l| Some(l.cell?.table + 1)).max().unwrap_or(0);
+    for l in &mut read {
+        l.id = 0;
+        if let Some(cell) = &mut l.cell {
+            cell.table += next_table;
+        }
+    }
+    let kind = old.as_ref().map(|o| &lines[o.start]).filter(|l| l.cell.is_none() && !l.is_picture());
+    for l in read.iter_mut().filter(|l| l.cell.is_none()) {
+        match kind {
+            Some(k) if k.role != Role::Table => l.role = k.role,
+            // Alone on the page, a few lines are easily taken for a header.
+            _ if matches!(l.role, Role::Header | Role::PageNumber) => l.role = Role::Body,
+            _ => {}
+        }
+    }
+    if let Some(first) = read.first_mut() {
+        first.starts_paragraph = true;
+    }
+    let at = match old {
+        Some(old) => {
+            out.drain(old.clone());
+            old.start
+        }
+        None => place_for(&out, &area),
+    };
+    if let Some(next) = out.get_mut(at).filter(|_| !read.is_empty()) {
+        next.starts_paragraph = true;
+    }
+    out.splice(at..at, read);
+    out
+}
+
+/// A line of a page beside what another reader sees in the same place.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Other {
+    /// The line on the page, or `None` when only the other reader has one there.
+    pub line: Option<i64>,
+    pub bbox: BBox,
+    pub text: String,
+}
+
+/// The lines in which another reading of the page differs.
+pub fn differences(lines: &[Line], other: &[Line]) -> Vec<Other> {
+    let mut left: Vec<&Line> = other.iter().filter(|l| !l.text.trim().is_empty()).collect();
+    let mut out = Vec::new();
+    for line in lines.iter().filter(|l| !l.is_picture()) {
+        let b = &line.bbox;
+        let beside = |o: &&Line| {
+            let o = &o.bbox;
+            b.overlap_y(o) > 0.5 * b.height().min(o.height()) && b.overlap_x(o) > 0.5 * o.width().min(b.width())
+        };
+        let (mut here, rest): (Vec<&Line>, Vec<&Line>) = left.into_iter().partition(beside);
+        left = rest;
+        here.sort_by(|x, y| x.bbox.x0.total_cmp(&y.bbox.x0));
+        if here.iter().any(|l| is_rtl(&l.text)) {
+            here.reverse();
+        }
+        let text = here.iter().map(|l| l.text.as_str()).collect::<Vec<_>>().join(" ");
+        if !text.is_empty() && !text.split_whitespace().eq(line.text.split_whitespace()) {
+            out.push(Other { line: Some(line.id), bbox: *b, text });
+        }
+    }
+    out.extend(left.into_iter().map(|l| Other { line: None, bbox: l.bbox, text: l.text.clone() }));
+    out.sort_by(|a, b| a.bbox.y0.total_cmp(&b.bbox.y0));
+    out
+}
+
+/// Takes the lines a person chose from another reading. Returns the page as it is then.
+pub fn take_lines(lines: &[Line], chosen: Vec<Other>) -> Vec<Line> {
+    let mut out = lines.to_vec();
+    for o in chosen {
+        match out.iter().position(|l| o.line.is_some_and(|id| l.id == id)) {
+            Some(i) => {
+                out[i] = Line { text: o.text, reviewed: true, ..out[i].clone() };
+            }
+            None => {
+                let at = place_for(&out, &o.bbox);
+                let new = Line { starts_paragraph: true, reviewed: true, ..Line::new(o.bbox, o.text) };
+                out.insert(at, new);
+            }
+        }
+    }
     out
 }
 
@@ -457,6 +595,11 @@ fn join_words(mut found: Vec<Found>) -> Vec<Found> {
                 let (a, b) = (o.text.chars().count() as f32, f.text.chars().count() as f32);
                 o.confidence = (o.confidence * a + f.confidence * b) / (a + b);
                 o.doubts.extend(f.doubts.iter().map(|d| d + words));
+                if o.words.len() == words as usize && f.words.len() == f.text.split_whitespace().count() {
+                    o.words.extend(f.words);
+                } else {
+                    o.words.clear();
+                }
                 o.guesses.extend(f.guesses);
                 o.text = format!("{} {}", o.text, f.text);
                 o.bbox = o.bbox.union(&f.bbox);
@@ -710,6 +853,43 @@ fn begins_with_number(line: &Line) -> bool {
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_part_read_again_takes_the_place_of_its_block() {
+        let line = |id, y: f32, role, text: &str| Line {
+            id,
+            role,
+            starts_paragraph: true,
+            ..Line::new(BBox::new(0., y, 100., y + 15.), text)
+        };
+        let page = [
+            line(1, 0., Role::Heading, "عنوان"),
+            line(2, 40., Role::Footnote, "حاشيه"),
+            line(3, 80., Role::Body, "نص"),
+        ];
+        let area = BBox::new(0., 40., 100., 55.);
+        let texts = |l: &[Line]| l.iter().map(|l| (l.text.clone(), l.role)).collect::<Vec<_>>();
+        let out = put_read(&page, Some(1), vec![line(7, 40., Role::Body, "حاشية")], area);
+        assert_eq!(texts(&out)[1], ("حاشية".into(), Role::Footnote));
+        assert_eq!((out.len(), out[1].id), (3, 0));
+        let new = BBox::new(0., 20., 100., 35.);
+        let out = put_read(&page, None, vec![line(0, 20., Role::Header, "جديد")], new);
+        assert_eq!(texts(&out)[1], ("جديد".into(), Role::Body));
+    }
+
+    #[test]
+    fn two_readings_are_compared_line_by_line() {
+        let line = |id, x: f32, y: f32, text: &str| Line { id, ..Line::new(BBox::new(x, y, x + 40., y + 15.), text) };
+        let mut page = vec![line(1, 0., 0., "سطر أول"), line(2, 0., 20., "سطر ثان")];
+        page[1].bbox.x1 = 100.;
+        let other =
+            [line(0, 0., 1., "سطر  أول"), line(0, 60., 21., "سطر"), line(0, 0., 21., "ثانٍ"), line(0, 0., 60., "ثالث")];
+        let found = differences(&page, &other);
+        let seen: Vec<_> = found.iter().map(|o| (o.line, o.text.as_str())).collect();
+        assert_eq!(seen, [(Some(2), "سطر ثانٍ"), (None, "ثالث")]);
+        let out = take_lines(&page, found);
+        assert_eq!(out.iter().map(|l| l.text.as_str()).collect::<Vec<_>>(), ["سطر أول", "سطر ثانٍ", "ثالث"]);
+    }
+
     fn line(x0: f32, y0: f32, x1: f32, role: Role, text: &str) -> (Option<usize>, Line) {
         let line = Line { role, ..Line::new(BBox::new(x0, y0, x1, y0 + 20.0), text) };
         (Some(role as usize), line)
@@ -813,6 +993,7 @@ mod tests {
             confidence: 1.0,
             doubts: vec![0],
             guesses: vec![],
+            words: vec![],
             role: None,
         };
         let words =

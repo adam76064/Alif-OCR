@@ -330,6 +330,7 @@ mod tests {
             confidence,
             doubts: Vec::new(),
             guesses: Vec::new(),
+            words: Vec::new(),
             role: None,
         };
         let line =
@@ -347,6 +348,7 @@ mod tests {
             confidence: 1.0,
             doubts: Vec::new(),
             guesses: Vec::new(),
+            words: Vec::new(),
             role: None,
         };
         let piece =

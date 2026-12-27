@@ -25,6 +25,7 @@ mod screen_ai;
 mod search;
 mod tables;
 mod tashkeel;
+mod words;
 mod yeh;
 
 pub use ai::{AiSettings, Price, Service, PRICES};
@@ -37,9 +38,10 @@ pub use book::{
 pub use font_match::{book_font, choose_font, chosen_font, Fonts};
 pub use hadith_books::fetch_hadiths;
 pub use lens::Unavailable;
-pub use page::{make_picture, make_table};
+pub use page::{differences, make_picture, make_table, put_read, take_lines, Other};
 pub use pdf::{Detail, PdfFile};
 pub use picture::open_picture;
+pub use reader::Strictness;
 pub use readers::Readers;
 pub use runtime::{find_folder, Runtime};
 pub use screen_ai::has_screen_ai;

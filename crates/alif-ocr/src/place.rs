@@ -241,6 +241,7 @@ mod tests {
             confidence: 0.9,
             doubts: vec![],
             guesses: vec![],
+            words: vec![],
             role: None,
         }
     }

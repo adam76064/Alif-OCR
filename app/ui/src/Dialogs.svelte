@@ -75,7 +75,7 @@
       <label for="font">{w("font")}</label>
       <select id="font"></select>
     </div>
-    <p class="note">{w("fontNote")}</p>
+    <p class="soft">{w("fontNote")}</p>
     <div class="buttons">
       <button value="ok" class="main">{w("saveNow")}</button>
       <button value="">{w("cancel")}</button>
@@ -92,17 +92,6 @@
       <button value="ok" class="main">{w("hadithGetYes")}</button>
       <button value="">{w("cancel")}</button>
     </div>
-  </form>
-</dialog>
-<dialog id="hadith" aria-labelledby="hadith-title">
-  <form method="dialog">
-    <h2 id="hadith-title">{w("hadithTitle")}</h2>
-    <p id="hadith-here" class="said" dir="rtl" lang="ar"></p>
-    <!-- svelte-ignore a11y_missing_content (review.js fills it in) -->
-    <h3 id="hadith-source"></h3>
-    <p id="hadith-there" class="said" dir="rtl" lang="ar"></p>
-    <p class="note">{w("hadithNote")}</p>
-    <div class="buttons"><button value="" class="main">{w("close")}</button></div>
   </form>
 </dialog>
 <dialog id="turning" aria-labelledby="turning-title">

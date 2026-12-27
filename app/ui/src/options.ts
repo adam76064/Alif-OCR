@@ -49,6 +49,8 @@ export const GROUPS: Group[] = [
     { step: "trim", name: "setTrim", note: "setSteps" },
   ] },
   { id: "help", name: "textHelp", icon: WandSparkles, options: [
+    { key: "view", name: "setView", choices: [["side", "viewSide"], ["lines", "viewLines"], ["words", "viewWords"]] },
+    { key: "strict", name: "setStrict", note: "setStrictMore", choices: [["few", "strictFew"], ["usual", "strictUsual"], ["many", "strictMany"]] },
     { key: "suggest", name: "setSuggest" },
     { key: "go_on", name: "setGoOn" },
     { key: "verses", name: "setVerses", note: "setVersesMore" },
@@ -75,8 +77,13 @@ export const KEYS: [string, string][] = [
   ["Alt 1 – 9", "keyChoice"],
   ["Alt 0", "keyAsRead"],
   ["Enter", "keyEnter"],
+  ["Alt ↑ ↓", "keyLines"],
+  ["1 – 3 / Enter", "keySingle"],
+  ["Ctrl D", "keyDone"],
   ["Ctrl PgUp / PgDn", "keyPages"],
   ["Ctrl B", "keyBold"],
+  ["Ctrl F", "replace"],
   ["Ctrl Z", "undo"],
+  ["Ctrl Y", "redo"],
   ["Ctrl S", "keySave"],
 ];

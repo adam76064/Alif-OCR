@@ -48,6 +48,7 @@ pub struct PicturePdf {
 /// A new file in the folder of `path`, which takes its name only when it is whole.
 pub(crate) fn beside(path: &Path) -> Result<tempfile::NamedTempFile> {
     let folder = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    #[cfg_attr(not(unix), allow(unused_mut))]
     let mut builder = tempfile::Builder::new();
     // Temporary files are private by default; the finished one should be like any other file.
     #[cfg(unix)]
@@ -201,6 +202,17 @@ pub fn cut(page: &[u8], place: &BBox) -> Result<Vec<u8>> {
     let part = page.crop_imm(x, y, (place.width() as u32).max(1), (place.height() as u32).max(1));
     let mut jpeg = Vec::new();
     JpegEncoder::new_with_quality(&mut jpeg, 92).encode_image(&part)?;
+    Ok(jpeg)
+}
+
+/// A page made small, as a JPEG of this many pixels across.
+pub fn small(page: &[u8], width: u32) -> Result<Vec<u8>> {
+    let page = image::load_from_memory(page).context("a saved page image is damaged")?;
+    let height = (page.height() * width / page.width().max(1)).clamp(1, 4 * width);
+    let mut jpeg = Vec::new();
+    // `thumbnail_exact` takes the mean of what it leaves out, so that thin letters stay visible.
+    let small = image::DynamicImage::ImageRgb8(page.thumbnail_exact(width, height).into_rgb8());
+    JpegEncoder::new_with_quality(&mut jpeg, 75).encode_image(&small)?;
     Ok(jpeg)
 }
 

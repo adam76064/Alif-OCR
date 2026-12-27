@@ -6,6 +6,7 @@
   import notice from "../../../NOTICE?raw";
   import { app, change, guard, toast, readers, w, watch, type Settings } from "./app.svelte.ts";
   import Dictionary from "./Dictionary.svelte";
+  import Poetry from "./Poetry.svelte";
   import { setHadiths, setUpAi } from "./consent.js";
   import Dialog from "./Dialog.svelte";
   import { kindsOfFile } from "./files.ts";
@@ -138,6 +139,7 @@
         {#if group.id === "look"}
           <p class="sample" lang="ar" dir="rtl">الكِتَابُ خَيْرُ جَلِيسٍ في الزَّمَان، ومن وجد كتابًا فقد وجد صديقًا.</p>
         {:else if group.id === "help"}
+          <Poetry />
           <Dictionary />
         {:else if group.id === "keys"}
           <dl class="keys">

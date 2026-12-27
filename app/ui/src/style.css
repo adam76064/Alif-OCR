@@ -505,6 +505,12 @@ button.good { color: var(--good); border-color: currentColor; }
 .dictionary { padding: .8rem 0; display: grid; gap: .7rem; }
 .dictionary form { display: flex; gap: .5rem; }
 .dictionary input { flex: 0 1 18rem; }
+.dictionary .buttons { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1rem; }
+.dictionary li .soft { padding-inline-start: .7rem; }
+.known { display: grid; gap: .6rem; padding: 0; margin: .6rem 0; list-style: none; }
+.known li { display: flex; align-items: center; gap: .8rem; border-bottom: 1px solid var(--line); padding-bottom: .5rem; }
+.known .said { flex: 1; min-width: 0; }
+.known p { margin: 0; }
 .dictionary ul { display: flex; flex-wrap: wrap; gap: .5rem; max-height: 20rem; overflow: auto; }
 .dictionary li { display: flex; align-items: center; background: var(--raised); border: 1px solid var(--line); border-radius: .4rem; padding-inline-start: .8rem; }
 

@@ -4,6 +4,7 @@
 mod export;
 mod library;
 mod pages;
+mod poetry;
 mod queue;
 mod reading;
 mod review;
@@ -684,6 +685,7 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .manage(App::default())
+        .manage(poetry::Poetry::default())
         .register_asynchronous_uri_scheme_protocol("page", |context, request, responder| {
             let app = context.app_handle().clone();
             // Beside the window, which goes on moving while small pictures are made.
@@ -790,6 +792,12 @@ fn main() {
             usual_settings,
             set_settings,
             delete_hadiths,
+            poetry::poem_collections,
+            poetry::add_poem_file,
+            poetry::remove_poems,
+            poetry::open_ashaar,
+            poetry::known_verses,
+            poetry::use_known_verses,
             review::undo,
             review::redo,
             review::set_done,

@@ -47,7 +47,7 @@ export function forgetBook() {
 }
 
 function empty() {
-  Object.assign(r, { page: null, picture: null, line: null, word: null, chosen: [], area: null, marking: null, panel: null, checks: {}, hadiths: {} });
+  Object.assign(r, { page: null, picture: null, line: null, word: null, chosen: [], area: null, marking: null, panel: null, checks: {}, hadiths: {}, poems: {} });
   p.draft = null;
   p.picked = [];
   p.from = null;

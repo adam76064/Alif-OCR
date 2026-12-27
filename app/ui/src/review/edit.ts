@@ -202,6 +202,7 @@ export const pictureAsPrinted = inTurn((id: number) => change("picture_as_printe
 
 export const fixVerse = inTurn((lines: number[]) => change("correct_verses", { id: r.page!.id, lines }));
 export const verseAsRead = inTurn((lines: number[]) => change("verses_as_read", { id: r.page!.id, lines }));
+export const useKnownVerses = inTurn((lines: number[]) => change("use_known_verses", { id: r.page!.id, lines }));
 export const settle = inTurn((name: string) => change("settle_finding", { id: r.page!.id, name }, [r.page!.id]));
 
 /** Notes that the page is right and goes to the next one that is not checked, or takes that back. */

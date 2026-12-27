@@ -16,6 +16,7 @@ mod lines;
 mod page;
 mod pdf;
 mod persian;
+mod poem_files;
 mod picture;
 mod place;
 mod printed;
@@ -41,6 +42,7 @@ pub use book::{
 };
 pub use font_match::{book_font, choose_font, chosen_font, Fonts};
 pub use hadith_books::fetch_hadiths;
+pub use poem_files::{add_poems, POEM_FILES};
 pub use lens::Unavailable;
 pub use page::{differences, make_picture, make_table, put_read, take_lines, Other};
 pub use pdf::{Detail, PdfFile};

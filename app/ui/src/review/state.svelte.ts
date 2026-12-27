@@ -46,8 +46,9 @@ export type Page = {
 export type Verse = { surah: number; first: number; last: number; lines: number[]; wrong: boolean; line: number; corrected: boolean };
 export type Checks = { verses: Verse[]; poems: number[]; tables: number[]; notes: number[]; hard: boolean; turned: boolean };
 export type Hadith = { lines: number[]; sources: { book: string; number: number }[]; words: [string, boolean][] };
+export type KnownVerse = { lines: number[]; poet: string; title: string; halves: [string, boolean][][]; same: boolean };
 export type View = "side" | "lines" | "words";
-export type Panel = { kind: "everywhere" | "replace" } | { kind: "compare"; reader: Reader } | { kind: "hadith"; hadith: Hadith };
+export type Panel = { kind: "everywhere" | "replace" } | { kind: "compare"; reader: Reader } | { kind: "hadith"; hadith: Hadith } | { kind: "poem"; verses: [number, KnownVerse][] };
 
 class Review {
   book = $state.raw<BookInfo | null>(null);
@@ -70,6 +71,8 @@ class Review {
   /** The place a block of text was given by hand, before it is read again. */
   area = $state.raw<{ block: number; box: Box } | null>(null);
   checks = $state.raw<Record<number, Checks>>({});
+  /** The verses that are in a collection of poetry, with their first lines. */
+  poems = $state.raw<Record<number, [number, KnownVerse][]>>({});
   hadiths = $state.raw<Record<number, [number, Hadith][]>>({});
   panel = $state.raw<Panel | null>(null);
   /** Something is being done that the person waits for. */

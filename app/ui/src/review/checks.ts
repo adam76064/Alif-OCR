@@ -3,7 +3,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { app, watch } from "../app.svelte.ts";
 import { setHadiths } from "../consent.js";
-import { at, changes, goTo, info, inTurn, r, saveTyping, show, spots, type Checks, type Hadith, type PageInfo } from "./state.svelte.ts";
+import { at, changes, goTo, info, inTurn, r, saveTyping, show, spots, type Checks, type Hadith, type KnownVerse, type PageInfo } from "./state.svelte.ts";
 
 export const KINDS = ["verse", "hadith", "poem", "table", "note", "hard"] as const;
 export type Kind = (typeof KINDS)[number];
@@ -41,6 +41,11 @@ export const lookOver = watch(async () => {
     if (!still()) return;
     r.checks = { ...r.checks, ...Object.fromEntries(found) };
   }
+  for (const id of read.filter((id) => !r.poems[id] && r.checks[id]?.poems.length)) {
+    const found = await invoke<[number, KnownVerse][]>("known_verses", { id });
+    if (!still()) return;
+    r.poems = { ...r.poems, [id]: found };
+  }
   if (!app.settings.hadiths) return;
   for (const id of read.filter((id) => !r.hadiths[id])) {
     const found = await hadithsOn(id);
@@ -64,9 +69,16 @@ export function lookAgain(pages: number[]) {
   const without = <T>(all: Record<number, T>) => Object.fromEntries(Object.entries(all).filter(([id]) => !pages.includes(Number(id))));
   r.checks = without(r.checks);
   r.hadiths = without(r.hadiths);
+  r.poems = without(r.poems);
   lookOver();
 }
 changes.tell = lookAgain;
+
+/** Looks up the verses again, because the collections changed. */
+export function lookForPoems() {
+  r.poems = {};
+  if (r.book) lookOver();
+}
 
 /** Goes to the next thing of a kind, in this page after the chosen line, or in a later one. */
 export const hunt = inTurn(async (kind: Kind) => {

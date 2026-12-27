@@ -13,6 +13,7 @@ pub mod notes;
 pub mod order;
 pub mod paragraphs;
 pub mod places;
+pub mod poems;
 pub mod project;
 pub mod quran;
 pub mod search;

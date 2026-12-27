@@ -18,6 +18,7 @@
   import { addTashkeel, readAgain, readable, setDone } from "./edit.ts";
   import Everywhere from "./Everywhere.svelte";
   import HadithPanel from "./HadithPanel.svelte";
+  import PoemPanel from "./PoemPanel.svelte";
   import { onKey } from "./keys.ts";
   import Lines from "./Lines.svelte";
   import Menu from "./Menu.svelte";
@@ -122,4 +123,5 @@
 {#if r.panel?.kind === "everywhere"}<Everywhere />
 {:else if r.panel?.kind === "replace"}<ReplacePanel />
 {:else if r.panel?.kind === "compare"}<Compare reader={r.panel.reader} />
-{:else if r.panel?.kind === "hadith"}<HadithPanel hadith={r.panel.hadith} />{/if}
+{:else if r.panel?.kind === "hadith"}<HadithPanel hadith={r.panel.hadith} />
+{:else if r.panel?.kind === "poem"}<PoemPanel verses={r.panel.verses} />{/if}

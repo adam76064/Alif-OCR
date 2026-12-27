@@ -543,8 +543,22 @@ impl Project {
                 let (b, role) = (&l.bbox, l.role.as_str());
                 db.execute(
                     "UPDATE line SET position = ?3, role = ?4, starts_paragraph = ?5, cell = ?6,
-                                     x0 = ?7, y0 = ?8, x1 = ?9, y1 = ?10 WHERE id = ?1 AND page_id = ?2",
-                    params![l.id, page_id, k as i64, role, l.starts_paragraph, cell, b.x0, b.y0, b.x1, b.y1],
+                                     x0 = ?7, y0 = ?8, x1 = ?9, y1 = ?10, text = ?11, reviewed = ?12
+                     WHERE id = ?1 AND page_id = ?2",
+                    params![
+                        l.id,
+                        page_id,
+                        k as i64,
+                        role,
+                        l.starts_paragraph,
+                        cell,
+                        b.x0,
+                        b.y0,
+                        b.x1,
+                        b.y1,
+                        l.text,
+                        l.reviewed
+                    ],
                 )?;
             }
             Ok(())

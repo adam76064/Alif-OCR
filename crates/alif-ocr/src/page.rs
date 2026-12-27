@@ -19,7 +19,7 @@ use alif_core::verse::{find_poems, Verse};
 use alif_core::{Align, BBox, Cell, Line, Page, Role};
 use anyhow::{ensure, Result};
 use image::GrayImage;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -463,7 +463,7 @@ pub fn put_read(lines: &[Line], block: Option<usize>, read: Vec<Line>, area: BBo
 }
 
 /// A line of a page beside what another reader sees in the same place.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Other {
     /// The line on the page, or `None` when only the other reader has one there.
     pub line: Option<i64>,

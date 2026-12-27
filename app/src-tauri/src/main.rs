@@ -4,15 +4,17 @@
 mod library;
 mod queue;
 mod reading;
+mod review;
 mod settings;
 
 use crate::reading::{Reading, Told, Work};
 use crate::settings::{books_folder, Settings};
+use alif_core::blocks::blocks;
 use alif_core::hadith::{Found, Hadiths};
 use alif_core::project::{Format, PageInfo};
-use alif_core::quran::{correct, find_verses, Verse};
+use alif_core::quran::{correct, find_verses};
 use alif_core::table::{cell_of, change_table, shape, Shape, TableChange};
-use alif_core::{link_notes, paragraphs, BBox, NewPage, Page, Project};
+use alif_core::{BBox, NewPage, Page, Project};
 use alif_export::{save_book, Kind};
 use alif_ocr::{
     choose_font, chosen_font, clean_files, count_pages, fetch_hadiths, find_folder, has_screen_ai, make_picture,
@@ -86,6 +88,8 @@ struct BookInfo {
     title: String,
     path: PathBuf,
     pages: Vec<PageInfo>,
+    /// Whether something can be taken back, and done again.
+    undo: (bool, bool),
     /// Pages of the chosen files that are not in the book yet.
     unopened: usize,
     /// The readers other than the built-in one that pages not read yet wait for.
@@ -286,7 +290,7 @@ fn clean(app: AppHandle, files: Vec<PathBuf>, steps: Steps, to: PathBuf) {
     let state = app.state::<App>();
     state.set_cleaning(Some(stop.clone()));
     reading::change(&app, |q| {
-        q.held = true;
+        q.held += 1;
         q.break_off();
     });
     let app = app.clone();
@@ -313,7 +317,7 @@ fn clean(app: AppHandle, files: Vec<PathBuf>, steps: Steps, to: PathBuf) {
         if cleaning.as_ref().is_none_or(|now| Arc::ptr_eq(now, &stop)) {
             *cleaning = None;
             drop(cleaning);
-            reading::change(&app, |q| q.held = false);
+            reading::change(&app, |q| q.held -= 1);
         }
     });
 }
@@ -394,6 +398,7 @@ fn book(app: State<App>) -> Answer<BookInfo> {
             path: b.path.clone(),
             online: waits_for(&b.project)?,
             pages,
+            undo: b.project.can_undo()?,
             trouble: app.reading.trouble(&b.path),
             reading: app.reading.is_coming(&b.path),
             unopened: plan.map_or(0, |p| p.total.saturating_sub(p.done).max(1)),
@@ -406,7 +411,7 @@ fn page(app: State<App>, id: i64) -> Answer<PageView> {
     app.with(|b| {
         let page = b.project.page(id)?;
         let count = page.lines.iter().filter_map(cell_of).map(|c| c.table + 1).max().unwrap_or(0);
-        Ok(PageView { tables: (0..count).map(|t| shape(&page.lines, t)).collect(), page })
+        Ok(PageView { tables: (0..count).map(|t| shape(&page.lines, t)).collect(), blocks: blocks(&page.lines), page })
     })
 }
 
@@ -415,6 +420,8 @@ struct PageView {
     #[serde(flatten)]
     page: Page,
     tables: Vec<Shape>,
+    /// The lines of each block.
+    blocks: Vec<std::ops::Range<usize>>,
 }
 
 #[tauri::command]
@@ -432,12 +439,6 @@ fn settle_word(app: State<App>, id: i64, word: u32, text: String) -> Answer<()> 
 #[tauri::command]
 fn format_lines(app: State<App>, ids: Vec<i64>, change: Format) -> Answer<()> {
     app.with(|b| b.project.format_lines(&ids, change))
-}
-
-/// The first lines of the footnotes on a page whose numbers are not found in its text.
-#[tauri::command]
-fn untied_notes(app: State<App>, id: i64) -> Answer<Vec<i64>> {
-    app.with(|b| Ok(link_notes(paragraphs(&b.project.page(id)?)).untied()))
 }
 
 /// Changes the table that a line, given by its place on the page, stands in.
@@ -470,14 +471,6 @@ fn new_picture(app: State<App>, id: i64, corners: [f32; 4]) -> Answer<()> {
         ensure!(place.width() >= 1.0 && place.height() >= 1.0, "the marked place is empty");
         b.project.arrange_lines(id, &make_picture(&page.lines, place))
     })
-}
-
-/// The verses of the Quran on a page.
-#[tauri::command(async)]
-fn verses(app: State<App>, id: i64) -> Answer<Vec<Verse>> {
-    // Not while holding the book: the first search takes a moment.
-    let page = app.with(|b| b.project.page(id))?;
-    Ok(find_verses(&page.lines))
 }
 
 fn hadith_file(app: &AppHandle) -> Result<PathBuf> {
@@ -567,9 +560,9 @@ fn picture_as_printed(app: State<App>, id: i64) -> Answer<()> {
     app.with(|b| b.project.set_picture(id, None))
 }
 
-/// The hadiths quoted on a page.
+/// The hadiths quoted on a page, each with the first line it stands in.
 #[tauri::command(async)]
-fn hadiths(app: AppHandle, state: State<App>, id: i64) -> Answer<Vec<Found>> {
+fn hadiths(app: AppHandle, state: State<App>, id: i64) -> Answer<Vec<(i64, Found)>> {
     let page = state.with(|b| b.project.page(id))?;
     let books = {
         let mut kept = state.hadiths.lock().unwrap_or_else(|e| e.into_inner());
@@ -587,7 +580,8 @@ fn hadiths(app: AppHandle, state: State<App>, id: i64) -> Answer<Vec<Found>> {
         }
         kept.clone().expect("just read")
     };
-    books.find(&page.lines).map_err(text)
+    let found = books.find(&page.lines).map_err(text)?;
+    Ok(found.into_iter().filter_map(|f| Some((page.lines.get(*f.lines.first()?)?.id, f))).collect())
 }
 
 /// Corrects the verses that touch some lines of a page, given by their places on it.
@@ -639,15 +633,6 @@ fn add_tashkeel(app: State<App>, id: i64, lines: Vec<i64>) -> Answer<bool> {
     })
 }
 
-/// Takes back the last edit and returns the page and line it was on.
-#[tauri::command]
-fn undo(app: State<App>) -> Answer<Option<(i64, i64)>> {
-    app.with(|b| match b.project.undo()? {
-        Some(line) => Ok(Some((b.project.page_of(line)?, line))),
-        None => Ok(None),
-    })
-}
-
 /// The fonts the saved text can have.
 #[derive(Serialize)]
 struct FontChoice {
@@ -678,30 +663,41 @@ fn export(app: State<App>, path: PathBuf, font: Option<String>) -> Answer<()> {
     app.with(|b| save_book(&b.project, &path, font.as_deref()))
 }
 
+/// A page is asked for by its number, and other pictures by a word and a number: "thumb-" for a small one of a page,
+/// "picture-" for one put in by a person, "part-" for a part of a page.
+fn picture(app: &App, path: &str) -> tauri::http::Response<Vec<u8>> {
+    let path = path.trim_start_matches('/');
+    let (kind, id) = path.split_once('-').unwrap_or(("page", path));
+    let what = id;
+    let id = id.parse().unwrap_or(-1);
+    let image = match kind {
+        "part" => review::part(app, what),
+        "thumb" => review::thumb(app, id),
+        "picture" => app.with(|b| b.project.picture(id)),
+        _ => app.with(|b| b.project.image(id)),
+    };
+    let answer = tauri::http::Response::builder();
+    match image {
+        Ok(image) => answer
+            .header("Content-Type", "image/jpeg")
+            .header("Cache-Control", "no-store")
+            // The window fetches a page once and shows it in many places.
+            .header("Access-Control-Allow-Origin", "*")
+            .body(image),
+        Err(_) => answer.status(404).body(Vec::new()),
+    }
+    .expect("a plain answer")
+}
+
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .manage(App::default())
-        .register_uri_scheme_protocol("page", |context, request| {
-            // A page is asked for by its number, a picture put in by a person by "picture-" and its number.
-            let path = request.uri().path().trim_start_matches('/');
-            let (picture, id) = path.strip_prefix("picture-").map_or((false, path), |id| (true, id));
-            let id = id.parse().unwrap_or(-1);
-            let answer = tauri::http::Response::builder();
-            match context.app_handle().state::<App>().with(|b| {
-                if picture {
-                    b.project.picture(id)
-                } else {
-                    b.project.image(id)
-                }
-            }) {
-                Ok(image) => {
-                    answer.header("Content-Type", "image/jpeg").header("Cache-Control", "no-store").body(image)
-                }
-                Err(_) => answer.status(404).body(Vec::new()),
-            }
-            .expect("a plain answer")
+        .register_asynchronous_uri_scheme_protocol("page", |context, request, responder| {
+            let app = context.app_handle().clone();
+            // Beside the window, which goes on moving while small pictures are made.
+            std::thread::spawn(move || responder.respond(picture(&app.state(), request.uri().path())));
         })
         .setup(|app| {
             if let Some(window) = app.get_webview_window("main") {
@@ -769,11 +765,9 @@ fn main() {
             edit_line,
             settle_word,
             format_lines,
-            untied_notes,
             table,
             new_table,
             new_picture,
-            verses,
             has_hadiths,
             get_hadiths,
             search_picture,
@@ -783,7 +777,6 @@ fn main() {
             correct_verses,
             verses_as_read,
             add_tashkeel,
-            undo,
             fonts,
             set_font,
             export,
@@ -791,6 +784,24 @@ fn main() {
             usual_settings,
             set_settings,
             delete_hadiths,
+            review::undo,
+            review::redo,
+            review::set_done,
+            review::settle_finding,
+            review::history,
+            review::checks,
+            review::change_block,
+            review::change_line,
+            review::same_doubts,
+            review::fix_words,
+            review::find,
+            review::replace,
+            review::dictionary,
+            review::learn,
+            review::forget_word,
+            review::read_area,
+            review::compare,
+            review::take,
             library::library,
             library::pause,
             library::rename_book,

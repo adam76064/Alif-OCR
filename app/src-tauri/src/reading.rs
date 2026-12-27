@@ -1,7 +1,10 @@
 //! Reads the books of the queue, one after the other, beside the window.
 
 use crate::queue::Queue;
+use crate::review::Dictionary;
+use crate::settings::Settings;
 use crate::{ai_settings, library, settings, text, waits_for, App, SAVE_TO};
+use alif_core::places::know;
 use alif_core::Project;
 use alif_export::{save_book, Kind};
 use alif_ocr::{add_planned, book_font, find_folder, read_waiting, unopened, Reader, Readers, Runtime};
@@ -118,14 +121,21 @@ pub fn let_go(app: &AppHandle, path: &Path) {
 /// Stops the work and waits for it, because the reading library must not be taken away while it runs. The queue
 /// is kept for the next start.
 pub fn finish(app: &AppHandle) {
-    let state = app.state::<App>();
     {
+        let state = app.state::<App>();
         let mut inner = state.reading.lock();
-        inner.queue.held = true;
+        inner.queue.held += 1;
         inner.queue.break_off();
     }
     // Until the thread is over, as it takes the models down last.
-    wait(|| state.reading.lock().worker.as_ref().is_none_or(|w| w.is_finished()));
+    wait(|| idle(app) && BUSY.try_lock().is_ok());
+}
+
+/// Held while the readers do something the person waits for. One at a time, as the models take much memory.
+static BUSY: Mutex<()> = Mutex::new(());
+
+fn idle(app: &AppHandle) -> bool {
+    app.state::<App>().reading.lock().worker.as_ref().is_none_or(|w| w.is_finished())
 }
 
 fn wait(done: impl Fn() -> bool) {
@@ -133,6 +143,36 @@ fn wait(done: impl Fn() -> bool) {
     while !done() && started.elapsed() < Duration::from_secs(60) {
         std::thread::sleep(Duration::from_millis(20));
     }
+}
+
+/// Uses the readers for something the person waits for. The queue lets go of its own first and goes on after it.
+pub fn with_readers<T>(app: &AppHandle, work: impl FnOnce(&mut Readers) -> Result<T>) -> Result<T> {
+    let _one = BUSY.lock().unwrap_or_else(|e| e.into_inner());
+    change(app, |q| {
+        q.held += 1;
+        q.break_off();
+    });
+    wait(|| idle(app));
+    let work = || -> Result<T> {
+        let mut readers = load(app, settings::load(app).quiet)?;
+        if app.path().app_config_dir().is_ok_and(|d| d.join("ai.json").is_file()) {
+            // Only used when the person chose it.
+            let _ = readers.use_ai(ai_settings(app)?);
+        }
+        work(&mut readers)
+    };
+    let done = work();
+    change(app, |q| q.held -= 1);
+    done
+}
+
+fn load(app: &AppHandle, quiet: bool) -> Result<Readers> {
+    let cores = std::thread::available_parallelism().map_or(2, |n| n.get());
+    let runtime = find_folder("runtime", "ALIF_RUNTIME")?;
+    let runtime = Runtime::load(&runtime, if quiet { (cores / 2).max(1) } else { 0 })?;
+    let mut readers = Readers::load(&runtime, &find_folder("models", "ALIF_MODELS")?)?;
+    readers.mark(settings::load(app).strict);
+    Ok(readers)
 }
 
 fn read_all(app: &AppHandle) {
@@ -219,22 +259,28 @@ impl Job {
         self.app.state::<App>().reading.lock().adding = false;
         if project.pages()?.iter().any(|p| p.wanted.is_some()) {
             self.tell(Work::Preparing);
-            let quiet = settings::load(&self.app).quiet;
+            let Settings { quiet, strict, .. } = settings::load(&self.app);
             let readers = match readers.take() {
                 Some((same, kept)) if same == quiet => readers.insert((quiet, kept)),
                 old => {
                     drop(old);
-                    let cores = std::thread::available_parallelism().map_or(2, |n| n.get());
-                    let runtime = Runtime::load(&runtime, if quiet { (cores / 2).max(1) } else { 0 })?;
-                    readers.insert((quiet, Readers::load(&runtime, &find_folder("models", "ALIF_MODELS")?)?))
+                    readers.insert((quiet, load(&self.app, quiet)?))
                 }
             };
             let readers = &mut readers.1;
+            readers.mark(strict);
             readers.stop_with(self.stop.clone());
             if waits_for(&project)?.contains(&Reader::Ai) {
                 readers.use_ai(ai_settings(&self.app)?)?;
             }
-            let mut read = |reader: Reader, image: &_| readers.read(reader, image);
+            let own = Dictionary::load(&self.app);
+            let mut read = |reader: Reader, image: &_| {
+                let (engine, mut page) = readers.read(reader, image)?;
+                for line in &mut page.lines {
+                    know(line, |word| own.has(word));
+                }
+                Ok((engine, page))
+            };
             let all = read_waiting(&mut project, &mut read, &mut |done, total| {
                 self.tell(Work::Reading { done, total });
                 self.going()

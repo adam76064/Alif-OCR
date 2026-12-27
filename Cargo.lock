@@ -32,6 +32,7 @@ dependencies = [
  "alif-ocr",
  "anyhow",
  "arboard",
+ "image",
  "serde",
  "serde_json",
  "tauri",

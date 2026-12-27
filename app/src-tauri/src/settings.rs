@@ -1,6 +1,6 @@
 //! What the person chose for the whole app, kept in one file on this computer.
 
-use alif_ocr::{Reader, Steps};
+use alif_ocr::{Reader, Steps, Strictness};
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -30,6 +30,10 @@ pub struct Settings {
     /// Correct clear verses of the Quran while reading.
     pub verses: bool,
     pub hadiths: bool,
+    /// "side", "lines" or "words": how a page is shown beside its text at first.
+    pub view: String,
+    /// How soon a word is marked as doubtful.
+    pub strict: Strictness,
     /// Suggest other words for the doubtful ones.
     pub suggest: bool,
     /// Go on to the next doubtful word after settling one.
@@ -57,6 +61,8 @@ impl Default for Settings {
             steps: Steps::for_reading(),
             verses: true,
             hadiths: false,
+            view: "side".into(),
+            strict: Strictness::Usual,
             suggest: true,
             go_on: true,
             lens: false,

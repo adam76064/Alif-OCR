@@ -10,8 +10,8 @@ pub struct Queue {
     now: Option<(PathBuf, Arc<AtomicBool>)>,
     /// The person stopped the reading.
     pub paused: bool,
-    /// Other work needs the computer for a while.
-    pub held: bool,
+    /// How many other jobs need the computer for a while.
+    pub held: usize,
 }
 
 impl Queue {
@@ -68,7 +68,7 @@ impl Queue {
 
     /// The next book to read, with what tells its reader to stop. Nothing while the one before is not done.
     pub fn next(&mut self) -> Option<(PathBuf, Arc<AtomicBool>)> {
-        if self.paused || self.held || self.now.is_some() || self.waiting.is_empty() {
+        if self.paused || self.held > 0 || self.now.is_some() || self.waiting.is_empty() {
             return None;
         }
         let next = (self.waiting.remove(0), Arc::default());

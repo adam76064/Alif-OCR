@@ -6,7 +6,7 @@ mod json;
 mod pictures;
 mod text;
 
-pub use pictures::{cut as cut_picture, write_picture, PicturePdf};
+pub use pictures::{cut as cut_picture, small as small_picture, write_picture, PicturePdf};
 
 use alif_core::{Picture, Project};
 use anyhow::{bail, Context, Result};

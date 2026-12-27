@@ -8,7 +8,7 @@ use serde::Serialize;
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct Checks {
-    pub verses: Vec<Verse>,
+    pub verses: Vec<Seen>,
     /// The first line of every poem and of every table.
     pub poems: Vec<i64>,
     pub tables: Vec<i64>,
@@ -20,6 +20,26 @@ pub struct Checks {
     pub turned: bool,
 }
 
+/// A verse of the Quran on a page.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Seen {
+    #[serde(flatten)]
+    pub verse: Verse,
+    /// The first line it stands in.
+    pub line: i64,
+    /// The app corrected it, and nobody has looked at it since.
+    pub corrected: bool,
+}
+
+fn seen(lines: &[Line], verse: Verse) -> Option<Seen> {
+    let corrected = |l: &Line| !l.reviewed && l.text != l.ocr_text;
+    Some(Seen {
+        line: lines.get(*verse.lines.first()?)?.id,
+        corrected: !verse.wrong && verse.lines.iter().filter_map(|&i| lines.get(i)).any(corrected),
+        verse,
+    })
+}
+
 /// `engine` is the one that read the page.
 pub fn look_over(page: &Page, engine: &str) -> Checks {
     let firsts = |role: Role| {
@@ -28,7 +48,7 @@ pub fn look_over(page: &Page, engine: &str) -> Checks {
     };
     let turned = looks_turned(&page.lines);
     Checks {
-        verses: find_verses(&page.lines),
+        verses: find_verses(&page.lines).into_iter().filter_map(|v| seen(&page.lines, v)).collect(),
         poems: firsts(Role::Verse),
         tables: firsts(Role::Table),
         notes: link_notes(paragraphs(page)).untied(),

@@ -38,10 +38,11 @@
       .filter((g) => g.options.length || has(g.name));
   });
 
-  const isOn = (o: Option) => Boolean(o.step ? app.settings.steps[o.step] : app.settings[o.key!]);
+  const valueOf = (o: Option) => (o.step ? app.settings.steps[o.step] : o.file ? app.settings.export[o.file] : app.settings[o.key!]);
   const set = guard((o: Option, value: unknown) => {
     if (o.key === "hadiths") return setHadiths(value as boolean);
     if (o.step) return change({ steps: { ...app.settings.steps, [o.step]: value as boolean } });
+    if (o.file) return change({ export: { ...app.settings.export, [o.file]: value } });
     const part: Partial<Settings> = { [o.key!]: value };
     // The usual reader cannot be one that is turned off.
     if ((o.key === "lens" || o.key === "ai") && !value && app.settings.reader === o.key) part.reader = "offline";
@@ -56,6 +57,7 @@
       else if (key && key !== "language") part[key] = usual[key];
     }
     if (group.id === "general") part.folder = null;
+    if (group.id === "saving") part.export = usual.export;
     if (group.id === "online" && ["lens", "ai"].includes(app.settings.reader)) part.reader = "offline";
     await change(part);
     if ("folder" in part) await refresh();
@@ -107,11 +109,11 @@
   {:else if o.choices}
     <div class="tabs" role="group" aria-label={w(o.name)}>
       {#each o.choices as [value, name]}
-        <button aria-pressed={app.settings[o.key!] === value} onclick={() => set(o, value)}>{w(name)}</button>
+        <button aria-pressed={valueOf(o) === value} onclick={() => set(o, value)}>{w(name)}</button>
       {/each}
     </div>
   {:else}
-    <Switch on={isOn(o)} label={w(o.name)} change={(on) => set(o, on)} />
+    <Switch on={Boolean(valueOf(o))} label={w(o.name)} change={(on) => set(o, on)} />
   {/if}
 {/snippet}
 

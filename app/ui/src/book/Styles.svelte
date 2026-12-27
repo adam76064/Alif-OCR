@@ -1,5 +1,9 @@
 <script lang="ts">
   // How every kind of text looks in the whole book, and the paper.
+  import AlignCenter from "@lucide/svelte/icons/text-align-center";
+  import AlignEnd from "@lucide/svelte/icons/text-align-end";
+  import AlignJustify from "@lucide/svelte/icons/text-align-justify";
+  import AlignStart from "@lucide/svelte/icons/text-align-start";
   import FileDown from "@lucide/svelte/icons/file-down";
   import X from "@lucide/svelte/icons/x";
   import { go } from "../actions.ts";
@@ -9,6 +13,8 @@
   import type { StyleName } from "./look.ts";
   import { STYLES } from "./schema.ts";
   import { b, chooseFont, lookChanged, USUAL_FONT } from "./state.svelte.ts";
+
+  const ALIGNMENTS = [["justify", "alignJustify", AlignJustify], ["start", "alignStart", AlignStart], ["center", "alignCenter", AlignCenter], ["end", "alignEnd", AlignEnd]] as const;
 
   let shown = $state<StyleName>("body");
   // The kind of text the cursor is in is the one shown.
@@ -53,8 +59,8 @@
     {@render number(w("spaceAfter"), style.after, 0, 30, 1, (value) => (style.after = value))}
     <div class="field"><span>{w("alignment")}</span>
       <div class="tabs" role="group" aria-label={w("alignment")}>
-        {#each [["justify", "alignJustify"], ["start", "alignStart"], ["center", "alignCenter"], ["end", "alignEnd"]] as [value, name]}
-          <button aria-pressed={style.align === value} onclick={() => set(() => (style.align = value))}>{w(name)}</button>
+        {#each ALIGNMENTS as [value, name, Icon]}
+          <button aria-label={w(name)} title={w(name)} aria-pressed={style.align === value} onclick={() => set(() => (style.align = value))}><Icon /></button>
         {/each}
       </div></div>
     <div class="field"><span>{w("textColour")}</span><Colours label={w("textColour")} now={style.color} pick={(color) => set(() => (style.color = color))} /></div>

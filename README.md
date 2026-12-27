@@ -85,6 +85,21 @@ also after closing the book.
 A book from an earlier version is brought up to date when it is opened. A copy of it stays in the folder `Backup`
 beside it.
 
+## The book
+
+The Book screen shows the whole book as one text, ready to be formatted: headings, quotes, poetry, lists, tables,
+footnotes, colours and fonts. "Styles for the whole book" changes how every heading or footnote looks at once, and the
+paper. What is changed here stays when a page is corrected later: the correction goes into the book, and where both
+changed the same words, the words of the Book screen win. It does not work the other way round, so the PDF you can
+search and the JSON data, which are made from the pages, do not get what was changed only here.
+
+## The files
+
+The Export screen makes a Word file, a PDF you can search, an EPUB, plain text, JSON data and page pictures, several
+at once if you like, and shows what they will look like. In Word the text can flow freely or keep the pages of the
+scan. Word breaks lines a little differently from the preview, and fills in the page numbers of the table of contents
+when it asks to update the fields.
+
 ## Tashkeel
 
 The app can add tashkeel, only when you ask: to a paragraph or a page in the window, or to a whole book with

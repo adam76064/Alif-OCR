@@ -14,13 +14,15 @@ import type { Component } from "svelte";
 import type { Settings as Values } from "./app.svelte.ts";
 
 /** Values and the keys of their names. */
-type Choices = [string | number, string][];
+type Choices = [string | number | boolean, string][];
 export type Option = {
   name: string;
   note?: string;
   key?: keyof Values;
   /** One of the steps before reading. */
   step?: keyof Values["steps"];
+  /** One of the choices for the files of new books. */
+  file?: keyof Values["export"];
   choices?: Choices;
   /** Something of its own that Settings.svelte draws. */
   special?: string;
@@ -65,7 +67,15 @@ export const GROUPS: Group[] = [
     { key: "ai", name: "aiReader", note: "aiReaderMore" },
     { name: "setAi", special: "ai" },
   ] },
-  { id: "saving", name: "saving", icon: FileDown, options: [{ key: "file", name: "setFile", special: "file" }] },
+  { id: "saving", name: "saving", icon: FileDown, note: "savingNote", options: [
+    { key: "file", name: "setFile", special: "file" },
+    { file: "same_pages", name: "layout", choices: [[false, "layoutFlow"], [true, "layoutSame"]] },
+    { file: "title_page", name: "titlePage", note: "inWordAndEpub" },
+    { file: "contents", name: "tableOfContents", note: "contentsMore" },
+    { file: "cover", name: "coverPicture", note: "coverMore" },
+    { file: "tashkeel", name: "keepTashkeel" },
+    { file: "digits", name: "digits", choices: [["printed", "digitsPrinted"], ["arabic", "digitsArabic"], ["latin", "digitsLatin"]] },
+  ] },
   { id: "keys", name: "shortcuts", icon: Keyboard, options: [] },
   { id: "storage", name: "storage", icon: HardDrive, options: [] },
   { id: "about", name: "about", icon: Info, options: [] },

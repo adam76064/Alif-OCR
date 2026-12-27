@@ -159,7 +159,7 @@
         {@render choice(w("keepTashkeel"), "", "tashkeel")}
         <div class="row"><strong>{w("digits")}</strong>
           <div class="tabs" role="group" aria-label={w("digits")}>
-            {#each [["printed", w("digitsPrinted")], ["arabic", "٠١٢٣"], ["latin", "0123"]] as [value, name]}
+            {#each [["printed", w("digitsPrinted")], ["arabic", w("digitsArabic")], ["latin", w("digitsLatin")]] as [value, name]}
               <button aria-pressed={options.digits === value} onclick={() => set({ digits: value as Options["digits"] })}>{name}</button>
             {/each}
           </div></div>

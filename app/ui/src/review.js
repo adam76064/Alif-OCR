@@ -1,192 +1,39 @@
-"use strict";
-const { invoke, convertFileSrc } = window.__TAURI__.core;
-const { listen } = window.__TAURI__.event;
-const dialog = window.__TAURI__.dialog;
+// The review of a book: its pages, the text beside the picture, and everything that changes them.
+
+import { convertFileSrc, invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+import * as dialog from "@tauri-apps/plugin-dialog";
+import { app, guard, inWords, problem, w, watch } from "./app.svelte.ts";
+import { agreeTo, ask, setHadiths } from "./consent.js";
+import { PICTURES, pickTarget } from "./files.ts";
+
 const $ = (id) => document.getElementById(id);
 
 const SURE = 0.85; // below this a line without marked words is still marked for checking
 const TYPING_PAUSE = 700; // ms before a change is saved while typing
 const PATIENCE = 20000; // ms without news from an online service before the person is told
-const PICTURES = ["png", "jpg", "jpeg", "tif", "tiff", "bmp", "webp"];
 
-let language = localStorage.getItem("language") ?? (navigator.language.startsWith("ar") ? "ar" : "en");
 let book = null; // { title, path, pages }
 let current = null; // { id, page }
 let zoom = null; // null fits the width
 let lastWork = null;
 let turned = 0; // counts turned pages, whose pictures must be loaded again
-let working = false; // pages are being opened or read
-
-const w = (key, ...values) => {
-  const word = WORDS[language][key];
-  return typeof word === "function" ? word(...values) : word;
-};
-
-// ---- words and messages
-
-function showLanguage() {
-  document.documentElement.lang = language;
-  document.documentElement.dir = language === "ar" ? "rtl" : "ltr";
-  for (const el of document.querySelectorAll("[data-t]")) el.textContent = w(el.dataset.t);
-  for (const el of document.querySelectorAll("[data-hint]")) el.title = w(el.dataset.hint);
-  for (const el of document.querySelectorAll("[data-label]")) el.setAttribute("aria-label", w(el.dataset.label));
-  $("language").lang = language === "ar" ? "en" : "ar";
-  if (lastWork) showWork(lastWork);
-  if (book) {
-    showPages();
-    showLines();
-  }
-}
 
 function say(text, done, total) {
-  $("status").hidden = !text;
-  $("status-text").textContent = text ?? "";
-  const bar = $("progress");
-  bar.hidden = done === undefined;
-  if (done !== undefined) {
-    bar.max = total;
-    bar.value = done;
-  }
+  app.note = text ? { text, done, total } : null;
 }
-
-function problem(error) {
-  $("problem").hidden = !error;
-  $("problem-text").textContent = error ? inWords(String(error)) : "";
-}
-
-/** Errors come in English; the interface may not be. */
-function inWords(error) {
-  for (const [form, say] of w("errors")) {
-    const found = error.match(form);
-    if (found) return say(found[1], error);
-  }
-  return error[0].toUpperCase() + error.slice(1);
-}
-
-const guard = (work) => async (...values) => {
-  try {
-    problem(null);
-    await work(...values);
-  } catch (e) {
-    problem(e);
-  }
-};
-
-// ---- opening and saving
-
-async function pickFiles() {
-  return dialog.open({ multiple: true, filters: [{ name: w("documents"), extensions: ["pdf", ...PICTURES] }] });
-}
-
-async function start(files, saveTo) {
-  await saveTyping();
-  // A saved book can be picked here too, where the system lets people see every file.
-  const path = files.find((f) => /\.alif$/i.test(f));
-  if (path) return openAndShow("open_book", { path }, true);
-  const reader = document.querySelector("[name=reader]:checked").value;
-  if (!(await agreeTo(reader, () => invoke("pages_in", { files })))) return;
-  await openAndShow("new_book", { files, saveTo, fix: $("fix").checked, reader, verses: $("fix-verses").checked });
-}
-
-// ScreenAI is only offered where the person has a copy of it.
-let hasScreenAi = false;
-const askForScreenAi = invoke("screen_ai").then((has) => {
-  hasScreenAi = has;
-  for (const el of document.querySelectorAll("[data-screen-ai]")) el.hidden = !has;
-});
-
-/** Shows a dialog and waits for the person. */
-async function ask(panel) {
-  panel.returnValue = "";
-  panel.showModal();
-  await new Promise((done) => panel.addEventListener("close", done, { once: true }));
-  return panel.returnValue === "ok";
-}
-
-/**
- * No page is sent anywhere before this returns true. `count` tells how many pages it is about.
- */
-async function agreeTo(reader, count, replaces = false) {
-  if (reader === "lens") {
-    $("lens-replaces").hidden = !replaces;
-    return ask($("lens"));
-  }
-  return reader !== "ai" || agreeToAi(count, replaces);
-}
-
-let ai = null; // the saved AI settings, without the key, and the models whose prices are known
-let aiPages = null; // how many pages are about to be sent
-
-async function agreeToAi(count, replaces) {
-  ai = await invoke("ai");
-  aiPages = null;
-  $("ai-replaces").hidden = !replaces;
-  $("ai-problem").hidden = true;
-  $("ai-key").value = "";
-  $("ai-service").value = ai.service;
-  $("ai-address").value = ai.address;
-  showService(ai.model);
-  // Counting the pages of large files takes a moment, and files that cannot be opened are told of later.
-  Promise.resolve(count()).catch(() => null).then((pages) => {
-    aiPages = pages;
-    showCost();
-  });
-  return ask($("ai"));
-}
-
-/** Shows what belongs to the chosen service. */
-function showService(model) {
-  const service = $("ai-service").value;
-  const known = ai.known.filter((k) => k.service === service);
-  $("ai-models").replaceChildren(...known.map((k) => new Option("", k.model)));
-  $("ai-model").value = model || known[0]?.model || "";
-  $("ai-free").hidden = service !== "gemini";
-  $("ai-address").hidden = $("ai-address").labels[0].hidden = service !== "other";
-  showKey();
-  showCost();
-}
-
-function showKey() {
-  const kept = ai.has_key && $("ai-service").value === ai.service && $("ai-address").value === ai.address;
-  $("ai-forget").hidden = !ai.has_key;
-  $("ai-key").placeholder = kept ? w("aiKept") : "";
-  $("ai-key-help").textContent = w("aiKeyHelp", w("aiKeyFrom")[$("ai-service").value]);
-}
-
-function showCost() {
-  const model = $("ai-model").value.trim();
-  const known = ai.known.find((k) => k.service === $("ai-service").value && k.model === model);
-  $("ai-cost").textContent = known ? w("aiCost", aiPages, ...known.page.map((p) => p * (aiPages ?? 100))) : w("aiCostUnknown", aiPages);
-}
-
-$("ai").querySelector("form").addEventListener("submit", async (e) => {
-  if (e.submitter?.value !== "ok") return;
-  // It stays open until the settings are right.
-  e.preventDefault();
-  const [service, model, address, key] = ["service", "model", "address", "key"].map((f) => $(`ai-${f}`).value.trim());
-  try {
-    await invoke("set_ai", { settings: { service, model, address: service === "other" ? address : "", key } });
-    $("ai-key").value = "";
-    $("ai").close("ok");
-  } catch (error) {
-    $("ai-problem").textContent = inWords(String(error));
-    $("ai-problem").hidden = false;
-  }
-});
 
 async function readAgain(reader) {
   await saveTyping();
   const { id } = current;
   if (!(await agreeTo(reader, () => 1, current.page.lines.length > 0))) return;
   await invoke("read_again", { id, reader });
-  working = true;
   book = await invoke("book");
   showPages();
 }
 
 const retry = guard(async () => {
   await invoke("read_again", { id: current.id, reader: "offline" });
-  working = true;
   book = await invoke("book");
   await showPage(current.id);
 });
@@ -196,76 +43,12 @@ const resume = (offline) => guard(async () => {
   const replaces = (reader) => book.pages.some((p) => p.engine && p.wanted === reader);
   if (!offline) for (const reader of book.online) if (!(await agreeTo(reader, unread, replaces(reader)))) return;
   await invoke("resume", { offline });
-  working = true;
   book = await invoke("book");
   showPages();
 })();
 
-const openFiles = guard(async () => {
-  const files = await pickFiles();
-  if (files) await start(files, null);
-});
-
-const straightToWord = guard(async () => {
-  const files = await pickFiles();
-  if (!files) return;
-  const saveTo = await pickTarget(files[0].replace(/\.[^.\\/]*$/, ""));
-  if (saveTo) await start(files, saveTo);
-});
-
-const openBook = guard(async () => {
-  const path = await dialog.open({ filters: [{ name: w("book"), extensions: ["alif"] }] });
-  if (!path) return;
-  await saveTyping();
-  await openAndShow("open_book", { path }, true);
-});
-
-const cleanOnly = guard(async () => {
-  const panel = $("cleaning");
-  if (!(await ask(panel))) return;
-  const steps = Object.fromEntries([...$("steps").querySelectorAll("input")].map((i) => [i.name, i.checked]));
-  const files = await pickFiles();
-  if (!files) return;
-  const name = `${files[0].replace(/\.[^.\\/]*$/, "")} - ${w("cleanName")}`;
-  const kind = panel.querySelector("[name=kind]:checked").value;
-  const filters = [{ name: w("pdf"), extensions: ["pdf"] }];
-  // The folder is made by the app, so its name is asked for the same way as a file's.
-  let to = await dialog.save(kind === "pdf" ? { defaultPath: `${name}.pdf`, filters } : { defaultPath: name });
-  if (!to) return;
-  if (kind === "pdf" && !/\.pdf$/i.test(to)) to += ".pdf";
-  if (kind === "folder") to = to.replace(/\.pdf$/i, "");
-  await invoke("clean", { files, steps, to });
-});
-
-const stopCleaning = guard(async () => {
-  await invoke("stop_cleaning");
-  lastWork = null;
-  $("stop").hidden = true;
-  say(w("stopped"));
-});
-
-const goHome = guard(async () => {
-  await saveTyping();
-  await invoke("close_book");
-  book = current = lastWork = null;
-  say(null);
-  $("title").textContent = "";
-  $("start").hidden = false;
-  $("review").hidden = $("home").hidden = $("paused").hidden = true;
-  $("save").disabled = $("undo").disabled = true;
-});
-
 // The font of a Word file when none is like the book.
 const USUAL_FONT = "Times New Roman";
-
-async function pickTarget(name) {
-  const path = await dialog.save({
-    defaultPath: `${name}.docx`,
-    filters: [["word", "docx"], ["searchable", "pdf"], ["ebook", "epub"], ["plain", "txt"], ["data", "json"]]
-      .map(([name, ending]) => ({ name: w(name), extensions: [ending] })),
-  });
-  return path && !/\.(docx|pdf|epub|txt|json)$/i.test(path) ? `${path}.docx` : path;
-}
 
 // The font for the Arabic text of a Word or EPUB file, or undefined when the person changes their mind.
 async function pickFont() {
@@ -282,7 +65,7 @@ async function pickFont() {
   return list.value || closest;
 }
 
-const save = guard(async () => {
+export const save = guard(async () => {
   await saveTyping();
   const path = await pickTarget(book.path.replace(/\.alif$/, ""));
   if (!path) return;
@@ -294,15 +77,51 @@ const save = guard(async () => {
   say(missing ? w("savedPart", path, missing) : w("savedTo", path));
 });
 
+/** Shows the open book again, or opens another one. */
+export const openBook = guard(async (path) => {
+  if (book?.path !== path) {
+    await saveTyping();
+    await openAndShow("open_book", { path });
+  }
+  if (book) app.screen = "review";
+});
+
+export async function closeBook() {
+  if (!book) return;
+  await saveTyping();
+  await invoke("close_book");
+  forgetBook();
+}
+
+/** Empties the review, once its book is closed or gone. */
+export function forgetBook() {
+  clearTimeout(slow);
+  book = current = lastWork = app.open = null;
+  say(null);
+  $("lines").replaceChildren();
+  $("boxes").replaceChildren();
+  $("pages").replaceChildren();
+  $("image").removeAttribute("src");
+  $("paused").hidden = true;
+  if (app.screen === "review") app.screen = "library";
+}
+
+/** Follows a new name of the book. */
+export function renamed(path, title) {
+  if (book?.path !== path) return;
+  book.title = title;
+  app.open.title = title;
+}
+
 let changing = false; // one book is making way for another
 
-async function openAndShow(command, what, fromFile) {
+async function openAndShow(command, what) {
   changing = true;
   try {
     await invoke(command, what);
     lastWork = null;
     say(null);
-    await showBook(fromFile);
+    await showBook();
   } finally {
     changing = false;
   }
@@ -317,14 +136,10 @@ async function openAndShow(command, what, fromFile) {
   await showTrouble();
 }
 
-async function showBook(fromFile = false) {
+async function showBook() {
   book = await invoke("book");
-  working = unread() > 0 && !(fromFile && book.online.length);
   current = null;
-  $("start").hidden = true;
-  $("review").hidden = $("home").hidden = false;
-  $("save").disabled = $("undo").disabled = false;
-  $("title").textContent = book.title;
+  app.open = { title: book.title, path: book.path };
   $("lines").replaceChildren();
   $("boxes").replaceChildren();
   $("image").removeAttribute("src");
@@ -342,8 +157,6 @@ let slow; // tells of a service that takes long to answer
 
 function showWork(work) {
   lastWork = work;
-  $("stop").hidden = work.step !== "cleaning";
-  if (work.step === "cleaning") say(w("cleaning", work.done, work.total), work.done, work.total);
   if (work.step === "opening") say(w("opening", work.done, work.total), work.done, work.total);
   if (work.step === "preparing") say(w("preparing"));
   clearTimeout(slow);
@@ -361,18 +174,17 @@ function sayFinished(saved) {
   else say(failed ? w("finishedPart", failed) : w("finished"));
 }
 
-listen("work", guard(async ({ payload }) => {
-  working = !["finished", "failed"].includes(payload.step);
+const showProgress = watch(async ({ payload }) => {
+  if (!book || payload.path !== book.path) return;
   if (payload.step === "failed") {
     lastWork = null;
-    $("stop").hidden = true;
+    clearTimeout(slow);
     say(null);
-    problem(payload.message);
-    if (book && !changing) await showTrouble();
+    if (!changing) await showTrouble();
     return;
   }
   showWork(payload);
-  if (!book || changing) return;
+  if (changing) return;
   const before = current && state(book.pages.find((p) => p.id === current.id));
   book = await invoke("book");
   showPages();
@@ -380,18 +192,32 @@ listen("work", guard(async ({ payload }) => {
   if (!current && book.pages.length) await showPage(book.pages[0].id);
   else if (current && before !== state(book.pages.find((p) => p.id === current.id))) await showPage(current.id);
   else if (current && payload.step === "finished") await refreshKinds();
-}));
+});
+
+/** The queue was paused or went on, or another book took its turn. */
+const followQueue = watch(async () => {
+  if (!book || changing) return;
+  const { path } = book;
+  const now = await invoke("book").catch(() => null);
+  if (now?.path !== path || book?.path !== path) return;
+  book = now;
+  if (!book.reading && lastWork && !["finished", "failed"].includes(lastWork.step)) {
+    lastWork = null;
+    clearTimeout(slow);
+    say(null);
+  }
+  showPages();
+});
 
 /** Tells why the work on the book failed, if it did. */
 async function showTrouble() {
   const now = await invoke("book").catch(() => null);
   if (!now?.trouble) return;
   book = now;
-  working = false;
   const { trouble } = book;
   if (book.pages.length) showPages();
   // Nothing could be opened, so there is no book to show.
-  else await goHome();
+  else await closeBook();
   problem(trouble);
 }
 
@@ -429,7 +255,7 @@ function showPages() {
   $("doubts").textContent = book.pages.some((p) => p.engine) ? w("doubts", left) : "";
   $("next-doubt").disabled = !left;
   const waiting = unread();
-  $("paused").hidden = working || !waiting;
+  $("paused").hidden = book.reading || !waiting;
   $("paused-text").textContent = w({ lens: "pausedLens", ai: "pausedAi" }[book.online[0]] ?? "paused", waiting);
   $("go-on").textContent = w({ lens: "goLens", ai: "goAi" }[book.online[0]] ?? "goOn");
   $("go-offline").hidden = !book.online.length;
@@ -581,7 +407,7 @@ function showLines() {
     note.className = "note";
     note.textContent = w("wrongWay");
     texts.append(note);
-  } else if (hardToRead(info, lines)) {
+  } else if (app.settings.offer && hardToRead(info, lines)) {
     const note = document.createElement("p");
     note.className = "note hard";
     const offer = (words, reader) => {
@@ -591,8 +417,14 @@ function showLines() {
       return button;
     };
     note.append(w("hard"));
-    if (hasScreenAi) note.append(offer("hardScreenAi", "screen_ai"));
-    note.append(offer("hardLens", "lens"));
+    if (app.hasScreenAi) note.append(offer("hardScreenAi", "screen_ai"));
+    if (app.settings.lens) note.append(offer("hardLens", "lens"));
+    else {
+      const more = document.createElement("button");
+      more.textContent = w("hardSettings");
+      more.onclick = () => Object.assign(app, { group: "online", screen: "settings" });
+      note.append(more);
+    }
     texts.append(note);
   }
   const tables = new Map();
@@ -713,11 +545,11 @@ function showPicture(line, f) {
 /** Looks for clearer copies with Google. They are shown in a window of their own. */
 const searchPicture = guard(async (id) => {
   if (!(await ask($("search-picture")))) return;
-  if (!working) say(w("searching"));
+  if (!book?.reading) say(w("searching"));
   try {
     await invoke("search_picture", { id, title: w("searchWindow"), language: document.documentElement.lang });
   } finally {
-    if (!working) say(null);
+    if (!book?.reading) say(null);
   }
 });
 
@@ -822,15 +654,15 @@ async function showVerses() {
 
 /** Tells where the hadiths on the page are found, when the person asked for that. */
 async function showHadiths() {
-  if (!$("find-hadiths").checked) return;
+  if (!app.settings.hadiths) return;
   const { id } = current;
   let found;
   try {
     found = await invoke("hadiths", { id });
   } catch (e) {
     if (!/^the hadith file/.test(e)) throw e;
-    $("hadith-broken").hidden = false;
-    return findHadiths(true);
+    await setHadiths(true, true);
+    return showHadiths();
   }
   if (current?.id !== id) return;
   const { lines } = current.page;
@@ -850,7 +682,6 @@ async function showHadiths() {
 
 /** Shows a hadith as the book on the screen has it, and as its first source does. */
 function compare({ lines, sources, words }) {
-  $("hadith-title").textContent = w("hadithTitle");
   $("hadith-here").textContent = lines.map((i) => field(current.page.lines[i].id).value).join(" ");
   $("hadith-source").textContent = w("hadithSource", sources[0].book, sources[0].number);
   $("hadith-there").replaceChildren(
@@ -864,33 +695,6 @@ function compare({ lines, sources, words }) {
   $("hadith").showModal();
 }
 
-/** Turns the search for hadiths on or off. The books are fetched the first time. */
-const findHadiths = guard(async (on) => {
-  const box = $("find-hadiths");
-  if (on && !(await invoke("has_hadiths"))) {
-    box.checked = false;
-    const yes = await ask($("get-hadiths"));
-    $("hadith-broken").hidden = true;
-    if (!yes) return;
-    box.disabled = true;
-    try {
-      say(w("hadithGetting"), 0, 100);
-      await invoke("get_hadiths");
-      say(w("hadithReady"));
-    } catch (e) {
-      say(null);
-      throw e;
-    } finally {
-      box.disabled = false;
-    }
-    box.checked = true;
-  }
-  localStorage.setItem("hadiths", box.checked ? "yes" : "");
-  if (current) await showPage(current.id, cursor);
-});
-
-listen("hadiths", ({ payload }) => say(w("hadithGetting"), payload, 100));
-
 /** Adds tashkeel to some lines, or to the whole page when none are given. */
 async function addTashkeel(lines) {
   if (!current) return;
@@ -899,7 +703,7 @@ async function addTashkeel(lines) {
   const line = cursor;
   const { scrollTop } = $("text-side");
   $("tashkeel").disabled = true;
-  if (!working) say(null);
+  if (!book?.reading) say(null);
   try {
     if (!(await invoke("add_tashkeel", { id, lines }))) return say(w("tashkeelNone"));
   } finally {
@@ -1021,7 +825,7 @@ function setMarking(on) {
   $("mark-picture").setAttribute("aria-pressed", on);
   $("marked")?.remove();
   corner = null;
-  if (!working) say(on ? w("markHow") : null);
+  if (!book?.reading) say(on ? w("markHow") : null);
 }
 
 /** Where the mouse is on the page, from 0 to 1 each way. */
@@ -1036,38 +840,11 @@ function markedBox(e) {
   return [Math.min(x, corner[0]), Math.min(y, corner[1]), Math.max(x, corner[0]), Math.max(y, corner[1])];
 }
 
-$("mark-picture").onclick = () => setMarking(!$("sheet").classList.contains("marking"));
-$("sheet").addEventListener("pointerdown", (e) => {
-  if (!$("sheet").classList.contains("marking") || e.button) return;
-  e.preventDefault();
-  $("sheet").setPointerCapture(e.pointerId);
-  corner = placeOf(e);
-  const box = document.createElement("div");
-  box.id = "marked";
-  $("sheet").append(box);
-});
-$("sheet").addEventListener("pointermove", (e) => {
-  if (!corner) return;
-  const [x0, y0, x1, y1] = markedBox(e);
-  $("marked").style.cssText = `left:${100 * x0}%;top:${100 * y0}%;width:${100 * (x1 - x0)}%;height:${100 * (y1 - y0)}%`;
-});
-$("sheet").addEventListener("pointerup", guard(async (e) => {
-  if (!corner) return;
-  const [x0, y0, x1, y1] = markedBox(e);
-  const { width, height } = current.page;
-  setMarking(false);
-  // A mere click marks nothing.
-  if ((x1 - x0) * width < 8 || (y1 - y0) * height < 8) return;
-  await arrange("new_picture", { corners: [x0 * width, y0 * height, x1 * width, y1 * height] });
-  goTo(Math.max(...current.page.lines.map((l) => l.id)));
-}));
-
 const turnPage = guard(async () => {
   await saveTyping();
   if (current.page.lines.some((l) => l.reviewed) && !(await ask($("turning")))) return;
   const { id } = current;
   await invoke("turn", { id });
-  working = true;
   book = await invoke("book");
   turned++;
   current = null;
@@ -1116,7 +893,7 @@ function showChoices() {
     el.append(button);
     return button;
   };
-  (guess?.instead ?? []).forEach((other, i) => (add(letters.replace(asRead(line, guess.word), () => other), other, i + 1).className = "word"));
+  ((app.settings.suggest && guess?.instead) || []).forEach((other, i) => (add(letters.replace(asRead(line, guess.word), () => other), other, i + 1).className = "word"));
   add(read, w("asRead"), 0);
   $("choices")?.remove();
   f.parentElement.append(el);
@@ -1143,14 +920,12 @@ const settle = guard(async (text) => {
   await showNotes();
   await showVerses();
   await showHadiths();
-  if (!$("next-doubt").disabled) await nextDoubt();
+  if (app.settings.go_on && !$("next-doubt").disabled) await nextDoubt();
 });
-
-document.addEventListener("selectionchange", showChoices);
 
 let typing = null; // { id, timer } of a change not saved yet
 
-async function saveTyping() {
+export async function saveTyping() {
   if (!typing) return;
   clearTimeout(typing.timer);
   const { id } = typing;
@@ -1174,57 +949,7 @@ async function saveLine(id, text) {
   await showHadiths();
 }
 
-$("lines").addEventListener("input", (e) => {
-  const f = e.target;
-  if (f.value.includes("\n")) f.value = f.value.replace(/\s*\n\s*/g, " ");
-  growAll([f]);
-  showDoubts(current.page.lines.find((l) => l.id === Number(f.dataset.id)), f);
-  if (typing) clearTimeout(typing.timer);
-  typing = { id: Number(f.dataset.id), timer: setTimeout(guard(saveTyping), TYPING_PAUSE) };
-});
-
-$("lines").addEventListener("focusin", (e) => {
-  const id = Number(e.target.dataset.id);
-  // Shift adds everything from the line before to this one.
-  if (shift && cursor !== null && cursor !== id) {
-    const ids = current.page.lines.map((l) => l.id);
-    const both = [...paragraphOf(cursor), ...paragraphOf(id), ...chosen].map((i) => ids.indexOf(i));
-    cursor = id;
-    choose(ids.slice(Math.min(...both), Math.max(...both) + 1));
-  } else if (cursor !== id || !chosen.includes(id)) {
-    cursor = id;
-    choose(paragraphOf(id));
-  }
-  $("boxes").querySelector(".now")?.classList.remove("now");
-  const b = box(e.target.dataset.id);
-  b?.classList.add("now");
-  b?.scrollIntoView({ block: "center", inline: "nearest" });
-});
-
 let shift = false;
-for (const kind of ["mousedown", "keydown", "keyup"]) {
-  document.addEventListener(kind, (e) => (shift = e.shiftKey && (kind === "mousedown" || e.altKey)), true);
-}
-
-$("lines").addEventListener("focusout", guard(saveTyping));
-
-// Enter accepts the line and goes to the next one; the arrows move without accepting.
-$("lines").addEventListener("keydown", (e) => {
-  const fields = [...$("lines").querySelectorAll("textarea:not([hidden])")];
-  const at = fields.indexOf(e.target);
-  if (e.key === "Enter" && !e.isComposing) {
-    e.preventDefault();
-    if (typing) clearTimeout(typing.timer);
-    typing = null;
-    const saved = guard(saveLine)(Number(e.target.dataset.id), e.target.value);
-    if (e.ctrlKey || e.metaKey) saved.then(nextDoubt);
-    else fields[at + 1]?.focus();
-  } else if (e.altKey && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
-    e.preventDefault();
-    fields[at + (e.key === "ArrowDown" ? 1 : -1)]?.focus();
-  }
-});
-
 /** Goes to a line in the text. A picture cannot take typing, so it is only shown. */
 function goTo(id) {
   const f = field(id);
@@ -1232,10 +957,8 @@ function goTo(id) {
   else f?.focus();
 }
 
-$("boxes").addEventListener("click", (e) => goTo(e.target.dataset.id));
-
 /** Goes to the next unsure word after the cursor, on this page or a later one, and selects it. */
-const nextDoubt = guard(async () => {
+export const nextDoubt = guard(async () => {
   await saveTyping();
   const here = document.activeElement?.closest?.("#lines textarea");
   const { lines } = current.page;
@@ -1258,11 +981,11 @@ const nextDoubt = guard(async () => {
   inPage(0, 0);
 });
 
-const undo = guard(async () => {
+export const undo = guard(async () => {
   await saveTyping();
   const last = await invoke("undo");
   if (!last) return;
-  if (!working) say(null);
+  if (!book?.reading) say(null);
   book = await invoke("book");
   await showPage(last[0], last[1]);
 });
@@ -1279,116 +1002,177 @@ function changeZoom(by) {
   showZoom();
 }
 
-// ---- buttons
+// ---- buttons and keys
 
-$("open").onclick = $("start-review").onclick = openFiles;
-$("start-auto").onclick = straightToWord;
-$("start-clean").onclick = cleanOnly;
-$("stop").onclick = stopCleaning;
-$("home").onclick = goHome;
-$("open-book").onclick = $("start-book").onclick = openBook;
-$("save").onclick = save;
-$("undo").onclick = undo;
-$("again").onchange = guard(async (e) => {
-  const reader = e.target.value;
-  // It works like a button that opens a list.
-  e.target.value = "";
-  await readAgain(reader);
-});
-$("find-hadiths").onchange = (e) => findHadiths(e.target.checked);
-$("tashkeel").onchange = guard(async (e) => {
-  const where = e.target.value;
-  e.target.value = "";
-  // An empty list would mean the whole page.
-  if (where === "paragraph" && !chosen.length) return say(w("tashkeelChoose"));
-  await addTashkeel(where === "page" ? [] : chosen);
-});
-$("ai-service").onchange = () => showService();
-$("ai-model").oninput = showCost;
-$("ai-address").oninput = showKey;
-// Enter would press the first button, and lose the key just typed.
-for (const input of $("ai").querySelectorAll("input")) {
-  input.onkeydown = (e) => {
-    if (e.key !== "Enter") return;
+/** Connects the review with its markup, once that is there. */
+export async function attach() {
+  $("mark-picture").onclick = () => setMarking(!$("sheet").classList.contains("marking"));
+  $("sheet").addEventListener("pointerdown", (e) => {
+    if (!$("sheet").classList.contains("marking") || e.button) return;
     e.preventDefault();
-    $("ai").querySelector("[value=ok]").focus();
-  };
-}
-$("ai-forget").onclick = guard(async () => {
-  await invoke("forget_ai");
-  ai.has_key = false;
-  $("ai-key").value = "";
-  showKey();
-});
-$("go-on").onclick = () => resume(false);
-$("go-offline").onclick = () => resume(true);
-$("turn").onclick = turnPage;
-$("kind").onchange = (e) => changeKind(e.target.value);
-$("bold").onclick = (e) => format({ bold: e.currentTarget.getAttribute("aria-pressed") !== "true" });
-$("starts").onclick = (e) => format({ starts: e.currentTarget.getAttribute("aria-pressed") !== "true" }, [cursor]);
-for (const b of $("table").querySelectorAll("button")) b.onclick = () => changeTable(b.dataset.change);
-for (const b of document.querySelectorAll("#format button, #table button")) b.onmousedown = (e) => e.preventDefault();
-for (const b of $("format").querySelectorAll("[data-align]")) {
-  b.onclick = () => format({ align: b.getAttribute("aria-pressed") === "true" ? null : b.dataset.align });
-}
-$("next-doubt").onclick = nextDoubt;
-// Keeps the cursor in the text, so the search goes on from there.
-$("next-doubt").onmousedown = (e) => e.preventDefault();
-$("previous").onclick = () => turn(-1);
-$("next").onclick = () => turn(1);
-$("larger").onclick = () => changeZoom(1.25);
-$("smaller").onclick = () => changeZoom(0.8);
-$("fit").onclick = () => {
-  zoom = null;
-  showZoom();
-};
-$("problem-close").onclick = () => problem(null);
-$("language").onclick = guard(async () => {
-  await saveTyping();
-  language = language === "ar" ? "en" : "ar";
-  localStorage.setItem("language", language);
-  showLanguage();
-});
+    $("sheet").setPointerCapture(e.pointerId);
+    corner = placeOf(e);
+    const box = document.createElement("div");
+    box.id = "marked";
+    $("sheet").append(box);
+  });
+  $("sheet").addEventListener("pointermove", (e) => {
+    if (!corner) return;
+    const [x0, y0, x1, y1] = markedBox(e);
+    $("marked").style.cssText = `left:${100 * x0}%;top:${100 * y0}%;width:${100 * (x1 - x0)}%;height:${100 * (y1 - y0)}%`;
+  });
+  $("sheet").addEventListener("pointerup", guard(async (e) => {
+    if (!corner) return;
+    const [x0, y0, x1, y1] = markedBox(e);
+    const { width, height } = current.page;
+    setMarking(false);
+    // A mere click marks nothing.
+    if ((x1 - x0) * width < 8 || (y1 - y0) * height < 8) return;
+    await arrange("new_picture", { corners: [x0 * width, y0 * height, x1 * width, y1 * height] });
+    goTo(Math.max(...current.page.lines.map((l) => l.id)));
+  }));
+  document.addEventListener("selectionchange", showChoices);
+  $("lines").addEventListener("input", (e) => {
+    const f = e.target;
+    if (f.value.includes("\n")) f.value = f.value.replace(/\s*\n\s*/g, " ");
+    growAll([f]);
+    showDoubts(current.page.lines.find((l) => l.id === Number(f.dataset.id)), f);
+    if (typing) clearTimeout(typing.timer);
+    typing = { id: Number(f.dataset.id), timer: setTimeout(guard(saveTyping), TYPING_PAUSE) };
+  });
 
-document.addEventListener("keydown", (e) => {
-  if (e.altKey && !e.ctrlKey && !e.metaKey && /^(Digit|Numpad)\d$/.test(e.code)) {
-    const choice = $("choices")?.querySelector(`[data-key="${e.code.slice(-1)}"]`);
-    if (choice) {
-      e.preventDefault();
-      choice.click();
+  $("lines").addEventListener("focusin", (e) => {
+    const id = Number(e.target.dataset.id);
+    // Shift adds everything from the line before to this one.
+    if (shift && cursor !== null && cursor !== id) {
+      const ids = current.page.lines.map((l) => l.id);
+      const both = [...paragraphOf(cursor), ...paragraphOf(id), ...chosen].map((i) => ids.indexOf(i));
+      cursor = id;
+      choose(ids.slice(Math.min(...both), Math.max(...both) + 1));
+    } else if (cursor !== id || !chosen.includes(id)) {
+      cursor = id;
+      choose(paragraphOf(id));
     }
-    return;
+    $("boxes").querySelector(".now")?.classList.remove("now");
+    const b = box(e.target.dataset.id);
+    b?.classList.add("now");
+    b?.scrollIntoView({ block: "center", inline: "nearest" });
+  });
+  for (const kind of ["mousedown", "keydown", "keyup"]) {
+    document.addEventListener(kind, (e) => (shift = e.shiftKey && (kind === "mousedown" || e.altKey)), true);
   }
-  if (e.key === "Escape" && $("sheet").classList.contains("marking")) return setMarking(false);
-  if (e.key === "F8") {
-    e.preventDefault();
-    if (current && !$("next-doubt").disabled) nextDoubt();
-    return;
-  }
-  if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
-  const keys = { b: () => current && !$("bold").disabled && $("bold").click(), o: openFiles, s: () => book && save(), z: () => book && !typing && undo() };
-  // The key's place is used too, so shortcuts work with an Arabic keyboard.
-  const key = keys[e.key.toLowerCase()] ? e.key.toLowerCase() : e.code.replace("Key", "").toLowerCase();
-  if (e.key === "PageDown" || e.key === "PageUp") {
-    e.preventDefault();
-    if (current) turn(e.key === "PageDown" ? 1 : -1);
-  } else if (keys[key] && !e.shiftKey && !(key === "z" && typing)) {
-    e.preventDefault();
-    keys[key]();
-  }
-});
 
-listen("closing", async () => {
-  await guard(saveTyping)();
-  await invoke("quit");
-});
+  $("lines").addEventListener("focusout", guard(saveTyping));
 
-window.addEventListener("resize", () => growAll());
-showLanguage();
-// The books may have been deleted since.
-if (localStorage.getItem("hadiths")) invoke("has_hadiths").then((has) => ($("find-hadiths").checked = has));
-// The window can be reloaded while a book is open.
-askForScreenAi.then(() => invoke("book")).then(async () => {
-  await showBook(true);
-  await showTrouble();
-}, () => {});
+  // Enter accepts the line and goes to the next one; the arrows move without accepting.
+  $("lines").addEventListener("keydown", (e) => {
+    const fields = [...$("lines").querySelectorAll("textarea:not([hidden])")];
+    const at = fields.indexOf(e.target);
+    if (e.key === "Enter" && !e.isComposing) {
+      e.preventDefault();
+      if (typing) clearTimeout(typing.timer);
+      typing = null;
+      const saved = guard(saveLine)(Number(e.target.dataset.id), e.target.value);
+      if (e.ctrlKey || e.metaKey) saved.then(nextDoubt);
+      else fields[at + 1]?.focus();
+    } else if (e.altKey && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
+      e.preventDefault();
+      fields[at + (e.key === "ArrowDown" ? 1 : -1)]?.focus();
+    }
+  });
+  $("boxes").addEventListener("click", (e) => goTo(e.target.dataset.id));
+  // ---- buttons
+
+  $("again").onchange = guard(async (e) => {
+    const reader = e.target.value;
+    // It works like a button that opens a list.
+    e.target.value = "";
+    await readAgain(reader);
+  });
+  $("tashkeel").onchange = guard(async (e) => {
+    const where = e.target.value;
+    e.target.value = "";
+    // An empty list would mean the whole page.
+    if (where === "paragraph" && !chosen.length) return say(w("tashkeelChoose"));
+    await addTashkeel(where === "page" ? [] : chosen);
+  });
+  $("go-on").onclick = () => resume(false);
+  $("go-offline").onclick = () => resume(true);
+  $("turn").onclick = turnPage;
+  $("kind").onchange = (e) => changeKind(e.target.value);
+  $("bold").onclick = (e) => format({ bold: e.currentTarget.getAttribute("aria-pressed") !== "true" });
+  $("starts").onclick = (e) => format({ starts: e.currentTarget.getAttribute("aria-pressed") !== "true" }, [cursor]);
+  for (const b of $("table").querySelectorAll("button")) b.onclick = () => changeTable(b.dataset.change);
+  for (const b of document.querySelectorAll("#format button, #table button")) b.onmousedown = (e) => e.preventDefault();
+  for (const b of $("format").querySelectorAll("[data-align]")) {
+    b.onclick = () => format({ align: b.getAttribute("aria-pressed") === "true" ? null : b.dataset.align });
+  }
+  $("next-doubt").onclick = nextDoubt;
+  // Keeps the cursor in the text, so the search goes on from there.
+  $("next-doubt").onmousedown = (e) => e.preventDefault();
+  $("previous").onclick = () => turn(-1);
+  $("next").onclick = () => turn(1);
+  $("larger").onclick = () => changeZoom(1.25);
+  $("smaller").onclick = () => changeZoom(0.8);
+  $("fit").onclick = () => {
+    zoom = null;
+    showZoom();
+  };
+  document.addEventListener("keydown", (e) => {
+      if (app.screen !== "review" || !current || document.querySelector("dialog[open]")) return;
+    if (e.altKey && !e.ctrlKey && !e.metaKey && /^(Digit|Numpad)\d$/.test(e.code)) {
+      const choice = $("choices")?.querySelector(`[data-key="${e.code.slice(-1)}"]`);
+      if (choice) {
+        e.preventDefault();
+        choice.click();
+      }
+      return;
+    }
+    if (e.key === "Escape" && $("sheet").classList.contains("marking")) return setMarking(false);
+    if (e.key === "F8") {
+      e.preventDefault();
+      if (!$("next-doubt").disabled) nextDoubt();
+      return;
+    }
+    if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+    const keys = { b: () => !$("bold").disabled && $("bold").click(), s: save, z: () => !typing && undo() };
+    // The key's place is used too, so shortcuts work with an Arabic keyboard.
+    const key = keys[e.key.toLowerCase()] ? e.key.toLowerCase() : e.code.replace("Key", "").toLowerCase();
+    if (e.key === "PageDown" || e.key === "PageUp") {
+      e.preventDefault();
+      turn(e.key === "PageDown" ? 1 : -1);
+    } else if (keys[key] && !e.shiftKey && !(key === "z" && typing)) {
+      e.preventDefault();
+      keys[key]();
+    }
+  });
+
+  listen("closing", async () => {
+    await guard(saveTyping)();
+    await invoke("quit");
+  });
+
+  // The fields are as tall as their text, which depends on the width.
+  let width = 0;
+  new ResizeObserver(([{ contentRect }]) => {
+    if (contentRect.width === width) return;
+    width = contentRect.width;
+    requestAnimationFrame(() => growAll());
+  }).observe($("lines"));
+  listen("work", showProgress);
+  listen("queue", followQueue);
+  // The window can be reloaded while a book is open, and a book can be given to the program at its start.
+  if (await invoke("book").catch(() => null)) {
+    await showBook();
+    app.screen = "review";
+    await showTrouble();
+  }
+}
+
+/** Shows the page again, in another language or with other settings. */
+export function redraw() {
+  if (lastWork) showWork(lastWork);
+  if (!book) return;
+  showPages();
+  showLines();
+}

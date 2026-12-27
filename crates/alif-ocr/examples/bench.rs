@@ -16,6 +16,7 @@ fn main() -> anyhow::Result<()> {
         &runtime,
         Detail::READING,
         steps.as_ref(),
+        &[],
         0,
         &mut |_, _| true,
         &mut |new| {

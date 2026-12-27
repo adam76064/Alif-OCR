@@ -32,7 +32,7 @@ pub use alif_clean::Steps;
 pub use alif_core::project::Reader;
 pub use book::{
     add_files, add_planned, better_copied, better_picture, clean_files, count_pages, draw_pages, plan_files,
-    read_offline, read_waiting, turn_page, unopened, PagePicture, Plan, Progress, CORRECT_VERSES,
+    read_offline, read_waiting, turn_page, unopened, PagePicture, PageRange, Plan, Progress, CORRECT_VERSES,
 };
 pub use font_match::{book_font, choose_font, chosen_font, Fonts};
 pub use hadith_books::fetch_hadiths;

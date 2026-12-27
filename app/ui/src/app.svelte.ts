@@ -1,0 +1,134 @@
+// What every part of the window shares: the settings, the words, and what is shown now.
+
+import { invoke } from "@tauri-apps/api/core";
+import { WORDS } from "./words.js";
+
+export type Reader = "offline" | "screen_ai" | "lens" | "ai";
+export type Steps = { split: boolean; straighten: boolean; trim: boolean; whiten: boolean; specks: boolean; black_white: boolean };
+export type Settings = {
+  language: "ar" | "en" | null;
+  start: string;
+  colours: string;
+  size: number;
+  font: string;
+  text_size: number;
+  folder: string | null;
+  reader: Reader;
+  offer: boolean;
+  quiet: boolean;
+  steps: Steps;
+  verses: boolean;
+  hadiths: boolean;
+  suggest: boolean;
+  go_on: boolean;
+  lens: boolean;
+  ai: boolean;
+  file: string;
+};
+export type Work = { step: string; done?: number; total?: number; saved?: string | null; message?: string };
+export type Book = {
+  path: string;
+  changed: number;
+  book: { title: string; pages: number; waiting: number; failed: number; doubts: number } | null;
+  unopened: number;
+  online: Reader[];
+  trouble: string | null;
+  elsewhere: boolean;
+};
+export type Library = {
+  folder: string;
+  books: Book[];
+  queue: { books: string[]; paused: boolean; work: Work | null };
+  last: string | null;
+};
+/** Something told in a strip under the top bar, with a bar when it takes a while. */
+export type Note = { text: string; done?: number; total?: number; stop?: () => void } | null;
+export type Screen = "library" | "review" | "settings";
+
+export const app = $state({
+  settings: {} as Settings,
+  screen: "library" as Screen,
+  /** The page of the settings that is shown. */
+  group: "general",
+  /** The book open in the review. */
+  open: null as { title: string; path: string } | null,
+  library: null as Library | null,
+  /** What the review tells about its book. */
+  note: null as Note,
+  /** Work that is about no book in the library. */
+  task: null as Note,
+  problem: null as string | null,
+  toast: null as { text: string; undo?: () => void } | null,
+  hasScreenAi: false,
+  /** Files a new book is about to be made from. */
+  files: null as string[] | null,
+  finder: false,
+});
+
+/** The words for a key in the chosen language. */
+export function w(key: string, ...values: unknown[]): any {
+  const word = (WORDS as any)[app.settings.language ?? "en"][key];
+  return typeof word === "function" ? word(...values) : word;
+}
+
+export async function loadSettings() {
+  const saved = await invoke<Settings>("settings");
+  if (!saved.language) {
+    // Before there was a file of settings, the window kept these itself.
+    saved.language = (localStorage.getItem("language") as "ar" | "en") ?? (navigator.language.startsWith("ar") ? "ar" : "en");
+    saved.hadiths = Boolean(localStorage.getItem("hadiths"));
+  }
+  if (saved.hadiths) saved.hadiths = await invoke<boolean>("has_hadiths");
+  app.hasScreenAi = await invoke<boolean>("screen_ai");
+  app.settings = saved;
+}
+
+export async function change(part: Partial<Settings>) {
+  Object.assign(app.settings, part);
+  await invoke("set_settings", { settings: $state.snapshot(app.settings) });
+}
+
+/** The reader for new books: the usual one, unless it is not there any more or was turned off. */
+export function usualReader(): Reader {
+  const { reader, lens, ai } = app.settings;
+  const there = { offline: true, screen_ai: app.hasScreenAi, lens, ai }[reader];
+  return there ? reader : "offline";
+}
+
+export function problem(error: unknown) {
+  app.problem = error ? inWords(String(error)) : null;
+}
+
+/** Errors come in English; the interface may not be. */
+export function inWords(error: string): string {
+  for (const [form, say] of w("errors")) {
+    const found = error.match(form);
+    if (found) return say(found[1], error);
+  }
+  return error.replace(/^./, (c) => c.toUpperCase());
+}
+
+/** Work that goes on by itself. The person is told of its errors, but keeps those told before. */
+export const watch = <T extends unknown[]>(work: (...values: T) => unknown) => async (...values: T) => {
+  try {
+    await work(...values);
+  } catch (e) {
+    problem(e);
+  }
+};
+
+/** Something the person does. An error told before is done with. */
+export const guard = <T extends unknown[]>(work: (...values: T) => unknown) =>
+  watch((...values: T) => {
+    problem(null);
+    return work(...values);
+  });
+
+let toastTimer: ReturnType<typeof setTimeout>;
+export function toast(text: string, undo?: () => void) {
+  app.toast = { text, undo };
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => (app.toast = null), undo ? 9000 : 5000);
+}
+
+export const nameOf = (path: string) => path.replace(/^.*[\\/]/, "").replace(/\.[^.]*$/, "");

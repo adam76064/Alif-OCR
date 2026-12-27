@@ -1,0 +1,82 @@
+// The settings: what each one is called, and where it stands.
+
+import FileDown from "@lucide/svelte/icons/file-down";
+import Globe from "@lucide/svelte/icons/globe";
+import HardDrive from "@lucide/svelte/icons/hard-drive";
+import Info from "@lucide/svelte/icons/info";
+import Keyboard from "@lucide/svelte/icons/keyboard";
+import Palette from "@lucide/svelte/icons/palette";
+import ScanText from "@lucide/svelte/icons/scan-text";
+import Settings from "@lucide/svelte/icons/settings";
+import WandSparkles from "@lucide/svelte/icons/wand-sparkles";
+import type { Component } from "svelte";
+import type { Settings as Values } from "./app.svelte.ts";
+
+/** Values and the keys of their names. */
+type Choices = [string | number, string][];
+export type Option = {
+  name: string;
+  note?: string;
+  key?: keyof Values;
+  /** One of the steps before reading. */
+  step?: keyof Values["steps"];
+  choices?: Choices;
+  /** Something of its own that Settings.svelte draws. */
+  special?: string;
+};
+export type Group = { id: string; name: string; icon: Component; note?: string; options: Option[] };
+
+export const FONTS = ["Amiri", "Noto Naskh Arabic", "Scheherazade New", "Traditional Arabic"];
+
+export const GROUPS: Group[] = [
+  { id: "general", name: "general", icon: Settings, options: [
+    { key: "language", name: "setLanguage", note: "setLanguageMore", choices: [["ar", "arabic"], ["en", "english"]] },
+    { name: "setFolder", special: "folder" },
+    { key: "start", name: "setStart", choices: [["library", "library"], ["last", "startLast"]] },
+  ] },
+  { id: "look", name: "appearance", icon: Palette, options: [
+    { key: "colours", name: "setColours", choices: [["system", "coloursSystem"], ["light", "coloursLight"], ["dark", "coloursDark"]] },
+    { key: "size", name: "setSize", note: "setSizeMore", choices: [[0.9, "small"], [1, "normal"], [1.15, "large"], [1.3, "veryLarge"]] },
+    { key: "font", name: "setFont", note: "setFontMore", special: "font" },
+    { key: "text_size", name: "setTextSize", choices: [[1.15, "small"], [1.35, "normal"], [1.65, "large"], [2, "veryLarge"]] },
+  ] },
+  { id: "reading", name: "readingGroup", icon: ScanText, options: [
+    { key: "reader", name: "setReader", special: "reader" },
+    { key: "offer", name: "setOffer" },
+    { key: "quiet", name: "setQuiet", note: "setQuietMore" },
+    { step: "split", name: "setSplit", note: "setSteps" },
+    { step: "straighten", name: "setStraighten", note: "setSteps" },
+    { step: "trim", name: "setTrim", note: "setSteps" },
+  ] },
+  { id: "help", name: "textHelp", icon: WandSparkles, options: [
+    { key: "suggest", name: "setSuggest" },
+    { key: "go_on", name: "setGoOn" },
+    { key: "verses", name: "setVerses", note: "setVersesMore" },
+    { key: "hadiths", name: "setHadiths", note: "setHadithsMore" },
+  ] },
+  { id: "online", name: "online", icon: Globe, note: "onlineNote", options: [
+    { key: "lens", name: "lens", note: "lensMore" },
+    { key: "ai", name: "aiReader", note: "aiReaderMore" },
+    { name: "setAi", special: "ai" },
+  ] },
+  { id: "saving", name: "saving", icon: FileDown, options: [{ key: "file", name: "setFile", special: "file" }] },
+  { id: "keys", name: "shortcuts", icon: Keyboard, options: [] },
+  { id: "storage", name: "storage", icon: HardDrive, options: [] },
+  { id: "about", name: "about", icon: Info, options: [] },
+];
+
+export const KEYS: [string, string][] = [
+  ["Ctrl K", "keyFind"],
+  ["Ctrl N", "keyNew"],
+  ["Ctrl O", "openOther"],
+  ["Ctrl 1 – 2", "goTo"],
+  ["Ctrl ,", "settings"],
+  ["F8", "keyDoubt"],
+  ["Alt 1 – 9", "keyChoice"],
+  ["Alt 0", "keyAsRead"],
+  ["Enter", "keyEnter"],
+  ["Ctrl PgUp / PgDn", "keyPages"],
+  ["Ctrl B", "keyBold"],
+  ["Ctrl Z", "undo"],
+  ["Ctrl S", "keySave"],
+];

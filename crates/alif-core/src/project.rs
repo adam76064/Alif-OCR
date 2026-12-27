@@ -6,7 +6,7 @@ use crate::table::cell_of;
 use crate::verse::verse_starts;
 use crate::{Align, BBox, Better, Line, Page, Role};
 use anyhow::{bail, Context, Result};
-use rusqlite::{params, Connection, OptionalExtension};
+use rusqlite::{params, Connection, OpenFlags, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
@@ -81,6 +81,19 @@ pub struct PageInfo {
     /// The reader this page is waiting for. A page can be read again, so it may have text already.
     pub wanted: Option<Reader>,
     pub error: Option<String>,
+    /// Unsure words in lines nobody has reviewed yet.
+    pub doubts: u32,
+}
+
+/// What a list of books tells about one.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Summary {
+    pub title: String,
+    pub pages: u32,
+    /// Pages still waiting to be read.
+    pub waiting: u32,
+    /// Pages that could not be read.
+    pub failed: u32,
     /// Unsure words in lines nobody has reviewed yet.
     pub doubts: u32,
 }
@@ -183,6 +196,38 @@ impl Project {
             upgrade(&mut db)?;
         }
         Ok(Self { db })
+    }
+
+    /// Looks into a book without changing it, not even to bring one from an earlier version up to date.
+    pub fn look(path: &Path) -> Result<Self> {
+        let db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        db.busy_timeout(std::time::Duration::from_secs(5))?;
+        let format: i64 = db.pragma_query_value(None, "user_version", |r| r.get(0))?;
+        match format {
+            0 => bail!("{} is not an Alif-OCR project", path.display()),
+            f if f > FORMAT => bail!("this project was made by a newer version of Alif-OCR"),
+            _ => Ok(Self { db }),
+        }
+    }
+
+    pub fn summary(&self) -> Result<Summary> {
+        let format: i64 = self.db.pragma_query_value(None, "user_version", |r| r.get(0))?;
+        let waits = if format < 3 { "engine IS NULL AND error IS NULL" } else { "wanted IS NOT NULL" };
+        let doubts = if format < 2 { "0" } else { "json_array_length(doubts)" };
+        let query = format!(
+            "SELECT (SELECT value FROM meta WHERE key = 'title'),
+                    COUNT(*), COALESCE(SUM({waits}), 0), COALESCE(SUM(error IS NOT NULL), 0),
+                    (SELECT COALESCE(SUM({doubts}), 0) FROM line WHERE reviewed = 0 AND position >= 0)
+             FROM page"
+        );
+        Ok(self.db.query_row(&query, [], |r| {
+            Ok(Summary { title: r.get(0)?, pages: r.get(1)?, waiting: r.get(2)?, failed: r.get(3)?, doubts: r.get(4)? })
+        })?)
+    }
+
+    pub fn set_title(&mut self, title: &str) -> Result<()> {
+        self.db.execute("UPDATE meta SET value = ?1 WHERE key = 'title'", [title])?;
+        Ok(())
     }
 
     pub fn title(&self) -> Result<String> {
@@ -914,6 +959,29 @@ mod tests {
             let wanted: Vec<_> = p.pages().unwrap().into_iter().map(|p| p.wanted).collect();
             assert_eq!(wanted, [None, Some(Reader::Offline)]);
         }
+    }
+
+    #[test]
+    fn a_summary_counts_without_changing_the_book() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.alif");
+        let mut p = Project::create(&path, "كتاب").unwrap();
+        let ids: Vec<i64> = (0..3).map(|_| p.add_page(b"x", 1, 1, Reader::Offline).unwrap()).collect();
+        let lines = [Line { doubts: vec![0, 1], ..line("كلمة أخرى") }, line("سطر")];
+        p.set_page_result(ids[0], "e", &lines).unwrap();
+        p.set_page_error(ids[1], "broken").unwrap();
+        p.set_title("اسم جديد").unwrap();
+        let seen = Project::look(&path).unwrap().summary().unwrap();
+        assert_eq!(seen, Summary { title: "اسم جديد".into(), pages: 3, waiting: 1, failed: 1, doubts: 2 });
+        assert!(Project::look(&path).unwrap().set_title("لا").is_err());
+        assert!(Project::look(&dir.path().join("none.alif")).is_err());
+        // A book from the first version has neither doubts nor waiting pages.
+        p.db.execute_batch(
+            "ALTER TABLE page DROP COLUMN wanted; ALTER TABLE line DROP COLUMN doubts; PRAGMA user_version = 1",
+        )
+        .unwrap();
+        let old = Project::look(&path).unwrap().summary().unwrap();
+        assert_eq!((old.pages, old.waiting, old.doubts), (3, 1, 0));
     }
 
     #[test]

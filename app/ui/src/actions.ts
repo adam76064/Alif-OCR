@@ -1,0 +1,79 @@
+// Everything that can be done from anywhere, for the search and for the keys.
+
+import BookOpen from "@lucide/svelte/icons/book-open";
+import FileDown from "@lucide/svelte/icons/file-down";
+import FolderOpen from "@lucide/svelte/icons/folder-open";
+import Languages from "@lucide/svelte/icons/languages";
+import LibraryIcon from "@lucide/svelte/icons/library";
+import Moon from "@lucide/svelte/icons/moon";
+import Pause from "@lucide/svelte/icons/pause";
+import Play from "@lucide/svelte/icons/play";
+import Plus from "@lucide/svelte/icons/plus";
+import SettingsIcon from "@lucide/svelte/icons/settings";
+import Sparkles from "@lucide/svelte/icons/sparkles";
+import SpellCheck from "@lucide/svelte/icons/spell-check";
+import Undo2 from "@lucide/svelte/icons/undo-2";
+import type { Component } from "svelte";
+import { app, change, guard, w } from "./app.svelte.ts";
+import { cleanOnly, newBook, openOther } from "./files.ts";
+import { setPaused, show, titleOf } from "./library.ts";
+import { GROUPS } from "./options.ts";
+import { nextDoubt, openBook, save, saveTyping, undo } from "./review.js";
+
+export type Action = { name: string; icon: Component; run: () => unknown; keys?: string };
+
+/** Shows another screen. What was typed is saved first. */
+export const go = guard(async (screen: typeof app.screen, group?: string) => {
+  if (screen === "review" && !app.open) return;
+  await saveTyping();
+  if (group) app.group = group;
+  app.screen = screen;
+});
+
+export const otherLanguage = guard(async () => {
+  await saveTyping();
+  await change({ language: app.settings.language === "ar" ? "en" : "ar" });
+});
+
+const isDark = () =>
+  app.settings.colours === "dark" || (app.settings.colours === "system" && matchMedia("(prefers-color-scheme: dark)").matches);
+
+export function actions(): Action[] {
+  const { open, library } = app;
+  const all: (Action | false | null | undefined)[] = [
+    { name: w("newBook"), icon: Plus, run: newBook, keys: "Ctrl N" },
+    { name: w("library"), icon: LibraryIcon, run: () => go("library"), keys: "Ctrl 1" },
+    open && { name: `${w("review")}: ${open.title}`, icon: SpellCheck, run: () => go("review"), keys: "Ctrl 2" },
+    open && { name: w("nextDoubt"), icon: SpellCheck, run: () => go("review").then(nextDoubt), keys: "F8" },
+    open && { name: w("saveBook"), icon: FileDown, run: () => go("review").then(save), keys: "Ctrl S" },
+    open && { name: w("undo"), icon: Undo2, run: () => go("review").then(undo), keys: "Ctrl Z" },
+    { name: w("cleanOnly"), icon: Sparkles, run: cleanOnly },
+    { name: w("openOther"), icon: FolderOpen, run: openOther, keys: "Ctrl O" },
+    !!library?.queue.books.length && !library.queue.paused && { name: w("pause"), icon: Pause, run: () => setPaused(true) },
+    library?.queue.paused && { name: w("goOnReading"), icon: Play, run: () => setPaused(false) },
+    { name: w("openFolder"), icon: FolderOpen, run: () => show(null) },
+    { name: w("otherLanguage"), icon: Languages, run: otherLanguage },
+    { name: `${w("setColours")}: ${w(isDark() ? "coloursLight" : "coloursDark")}`, icon: Moon, run: guard(() => change({ colours: isDark() ? "light" : "dark" })) },
+    ...GROUPS.map(({ id, name, icon }) => ({ name: `${w("settings")}: ${w(name)}`, icon: icon ?? SettingsIcon, run: () => go("settings", id) })),
+    ...(library?.books ?? []).filter((b) => b.book).map((b) => ({ name: titleOf(b), icon: BookOpen, run: () => openBook(b.path) })),
+  ];
+  return all.filter((a) => a) as Action[];
+}
+
+/** Whether a key was meant for a letter. Its place counts too, so shortcuts work with an Arabic keyboard. */
+const isKey = (e: KeyboardEvent, letter: string) => e.key.toLowerCase() === letter || e.code === `Key${letter.toUpperCase()}`;
+
+/** The keys that work on every screen. */
+export function onKey(e: KeyboardEvent) {
+  if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey || document.querySelector("dialog[open]")) return;
+  const run = isKey(e, "k") ? () => (app.finder = true)
+    : isKey(e, "n") ? newBook
+    : isKey(e, "o") ? openOther
+    : e.code === "Digit1" ? () => go("library")
+    : e.code === "Digit2" ? () => go("review")
+    : e.code === "Comma" ? () => go("settings")
+    : null;
+  if (!run) return;
+  e.preventDefault();
+  run();
+}

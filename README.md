@@ -25,7 +25,7 @@ The download is a .zip file. Unpack it first, then:
   Security, and choose "Open Anyway".
 
 Keep the files in the folder together. Your books are saved in `Alif-OCR` in your Documents folder, or in your home folder
-if there is no Documents folder.
+if there is no Documents folder. You can choose another folder in the settings.
 
 ## Building
 
@@ -37,8 +37,10 @@ You need [Rust](https://rustup.rs). The models and libraries are not stored here
     cargo run --release -p alif-cli -- read book.pdf -o book.docx
     cargo run --release -p alif-cli -- clean book.pdf -o clean.pdf
 
-The window needs [Tauri's system libraries](https://tauri.app/start/prerequisites/):
+The window needs [Node](https://nodejs.org) 22.18 or later and
+[Tauri's system libraries](https://tauri.app/start/prerequisites/):
 
+    (cd app/ui && npm ci && npm run build)
     cargo build --release -p alif-screen-ai   # only to read with ScreenAI
     cargo run --release -p alif-app --features custom-protocol
 
@@ -52,7 +54,7 @@ The window needs [Tauri's system libraries](https://tauri.app/start/prerequisite
 | `crates/alif-screen-ai` | A small program that runs ScreenAI from Chrome |
 | `crates/alif-export` | Writes Word, PDF, EPUB, text and JSON files |
 | `crates/alif-cli` | The `alif` command |
-| `app` | The window: `ui` is what you see, `src-tauri` connects it to the crates |
+| `app` | The window: `ui` is what you see, in Svelte, and `src-tauri` keeps the library, the queue and the settings, and connects it to the crates |
 
 ## ScreenAI
 
@@ -83,7 +85,8 @@ not an official Google service and can stop working.
 ## Handwriting
 
 The built-in reader is made for print. On a sample manuscript it got about 23 letters in 100 wrong, Google Lens about 3.
-When a page was too hard, the window says so and offers to send that page to Google Lens, after asking.
+When a page was too hard, the window says so and offers to read that page with ScreenAI or, once you have
+turned it on in the settings, with Google Lens, after asking.
 
 ## Fonts
 

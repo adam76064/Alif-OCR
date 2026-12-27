@@ -26,6 +26,10 @@ jobs:
       - if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev librsvg2-dev
       - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm, cache-dependency-path: app/ui/package-lock.json }
+      - run: npm ci && npm run check && npm test && npm run build
+        working-directory: app/ui
       - run: cargo build --release -p alif-app -p alif-screen-ai --features alif-app/custom-protocol
       - uses: actions/cache@v4
         with:

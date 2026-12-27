@@ -21,7 +21,7 @@
   import { b } from "./book/state.svelte.ts";
   import Dialogs from "./Dialogs.svelte";
   import Export from "./export/Export.svelte";
-  import { take } from "./files.ts";
+  import { take, takeAsked } from "./files.ts";
   import Finder from "./Finder.svelte";
   import Help from "./Help.svelte";
   import Library from "./Library.svelte";
@@ -72,6 +72,7 @@
       if (app.settings.start === "last" && !app.open && app.library?.last) openBook(app.library.last);
     });
     lookDaily();
+    listen("asked", takeAsked).then(takeAsked);
     getCurrentWebview().onDragDropEvent(({ payload }) => {
       dropping = payload.type === "enter" || payload.type === "over";
       if (payload.type === "drop" && !document.querySelector("dialog[open]")) guard(take)(payload.paths);

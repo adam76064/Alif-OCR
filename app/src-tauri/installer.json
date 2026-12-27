@@ -1,0 +1,14 @@
+{
+  "bundle": {
+    "active": true,
+    "publisher": "Alif-OCR",
+    "homepage": "https://github.com/adam76064/Alif-OCR",
+    "category": "Productivity",
+    "shortDescription": "Turns scanned books into text",
+    "longDescription": "An Arabic-first OCR app: scanned books become text to check, edit and save as Word, PDF or EPUB.",
+    "resources": { "../../installer-files/": "./" },
+    "fileAssociations": [{ "ext": ["alif"], "name": "Alif-OCR book", "description": "Alif-OCR book", "role": "Editor", "mimeType": "application/x-alif-ocr" }],
+    "windows": { "nsis": { "installMode": "currentUser", "languages": ["English", "Arabic"], "displayLanguageSelector": false } },
+    "linux": { "deb": { "section": "text", "files": { "/usr/share/mime/packages/alif-ocr.xml": "mime.xml" } } }
+  }
+}

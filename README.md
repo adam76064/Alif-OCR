@@ -13,20 +13,25 @@ computer. Nothing is sent anywhere unless you choose one of these readers:
 
 **Early development.** There is no release yet. Each upload is built for Windows, Linux and Macs with an Apple chip under
 [Actions](https://github.com/adam76064/Alif-OCR/actions/workflows/app.yml): open the newest one with a green tick and take
-the file at the bottom (you must be signed in to GitHub). The apps are not signed, so Windows and Mac warn once.
+a file at the bottom (you must be signed in to GitHub). The apps are not signed, so Windows and Mac warn once.
 
-## Starting it
+## Installing it
 
-The download is a .zip file. Unpack it first, then:
+GitHub packs each download in a .zip file. Unpack it first, then:
 
-- **Windows:** open the folder and start `Alif-OCR.exe`. At the warning, choose "More info", then "Run anyway".
-- **Linux:** unpack the `Alif-OCR.tar.gz` inside too (`tar -xzf Alif-OCR.tar.gz`) and start `Alif-OCR/Alif-OCR`. It needs
-  WebKitGTK 4.1, which many desktops already have. If it does not start, install it: `libwebkit2gtk-4.1-0` on Ubuntu and
-  Debian, `webkit2gtk4.1` on Fedora, `webkit2gtk-4.1` on Arch.
-- **Mac:** unpack the `Alif-OCR.zip` inside too and open Alif-OCR. After the warning, open System Settings, Privacy &
-  Security, and choose "Open Anyway".
+- **Windows:** `Alif-OCR-Windows-installer` has a setup file. It installs the app for you alone and needs no administrator.
+  At the warning, choose "More info", then "Run anyway". To run it without installing, take `Alif-OCR-Windows` instead,
+  and start `Alif-OCR.exe` in its folder.
+- **Linux:** `Alif-OCR-Linux-installer` has a .deb package for Ubuntu 22.04, Debian 12 and later, and an .AppImage that
+  runs elsewhere once you allow it to (`chmod +x`). `Alif-OCR-Linux` is a plain folder; it needs WebKitGTK 4.1:
+  `libwebkit2gtk-4.1-0` on Ubuntu and Debian, `webkit2gtk4.1` on Fedora, `webkit2gtk-4.1` on Arch.
+- **Mac:** open the .dmg file in `Alif-OCR-Mac` and drag Alif-OCR to Applications. After the warning at its first start,
+  open System Settings, Privacy & Security, and choose "Open Anyway".
 
-Keep the files in the folder together. Your books are saved in `Alif-OCR` in your Documents folder, or in your home folder
+Once installed, a double click on a book (`.alif`) opens it in the app. A newer version is installed over the older one and
+keeps your books and settings.
+
+Without the installer, keep the files in the folder together. Your books are saved in `Alif-OCR` in your Documents folder, or in your home folder
 if there is no Documents folder. You can choose another folder in the settings.
 
 New here? The empty library offers two sample pages and a short tour, and F1 opens the help.
@@ -55,6 +60,10 @@ The window needs [Node](https://nodejs.org) 22.18 or later and
     (cd app/ui && npm ci && npm run build)
     cargo build --release -p alif-screen-ai   # only to read with ScreenAI
     cargo run --release -p alif-app --features custom-protocol
+
+To make an installer, put `models`, `runtime`, `NOTICE` and the program `alif-screen-ai` in a folder `installer-files`, build
+the app as above and run, in `app/src-tauri`, `../ui/node_modules/.bin/tauri bundle --config installer.json`. A tag such as
+`v0.2.0` builds everything and makes a draft release, which stays hidden until someone publishes it.
 
 ## Parts
 

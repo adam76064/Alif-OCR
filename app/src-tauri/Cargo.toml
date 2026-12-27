@@ -9,7 +9,7 @@ name = "Alif-OCR"
 path = "src/main.rs"
 
 [build-dependencies]
-tauri-build = "2"
+tauri-build = { version = "2", features = [] }
 
 [dependencies]
 alif-core = { path = "../../crates/alif-core" }
@@ -20,9 +20,10 @@ image.workspace = true
 arboard = { version = "3", features = ["wayland-data-control"] }
 serde.workspace = true
 serde_json.workspace = true
-tauri = "2"
+tauri = { version = "2", features = [] }
 tauri-plugin-dialog = "2"
 tauri-plugin-opener = "2"
+tauri-plugin-single-instance = "2"
 keyring = { version = "3", features = ["windows-native", "apple-native", "sync-secret-service", "crypto-rust"] }
 starship-battery = "0.10"
 

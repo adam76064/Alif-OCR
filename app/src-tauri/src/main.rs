@@ -43,6 +43,8 @@ struct App {
     hadiths: Mutex<Option<Arc<Hadiths<File>>>>,
     /// The picture that was copied last, to be looked at before it is used.
     copied: Mutex<Vec<u8>>,
+    /// Files opened with the app while it was running already. The window takes them.
+    asked: Mutex<Vec<PathBuf>>,
 }
 
 struct Book {
@@ -649,8 +651,27 @@ fn picture(app: &App, path: &str) -> tauri::http::Response<Vec<u8>> {
     .expect("a plain answer")
 }
 
+/// Opens files in the app that is running, as if they were dropped on its window.
+fn ask(app: &AppHandle, files: impl IntoIterator<Item = PathBuf>) {
+    app.state::<App>().asked.lock().unwrap_or_else(|e| e.into_inner()).extend(files);
+    let _ = app.emit("asked", ());
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.unminimize();
+        let _ = window.set_focus();
+    }
+}
+
+#[tauri::command]
+fn take_asked(app: State<App>) -> Vec<PathBuf> {
+    std::mem::take(&mut app.asked.lock().unwrap_or_else(|e| e.into_inner()))
+}
+
 fn main() {
     tauri::Builder::default()
+        // Two at once would read the same books. This one has to come first.
+        .plugin(tauri_plugin_single_instance::init(|app, args, folder| {
+            ask(app, args.iter().skip(1).map(|a| Path::new(&folder).join(a)).filter(|p| p.is_file()));
+        }))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .manage(App::default())
@@ -718,6 +739,7 @@ fn main() {
             ai::forget_ai,
             ai::ai_spent,
             sample_pages,
+            take_asked,
             look_for_update,
             open_downloads,
             pages_in,
@@ -801,10 +823,13 @@ fn main() {
         ])
         .build(tauri::generate_context!())
         .expect("the window could not be opened")
-        .run(|app, event| {
-            if let tauri::RunEvent::Exit = event {
+        .run(|app, event| match event {
+            tauri::RunEvent::Exit => {
                 app.state::<App>().set_cleaning(None);
                 reading::finish(app);
             }
+            #[cfg(target_os = "macos")]
+            tauri::RunEvent::Opened { urls } => ask(app, urls.iter().filter_map(|url| url.to_file_path().ok())),
+            _ => {}
         });
 }

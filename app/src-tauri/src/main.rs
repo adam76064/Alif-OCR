@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 //! The Alif-OCR window. Screens are in `app/ui`; the work is done by the crates.
 
+mod export;
 mod library;
 mod pages;
 mod queue;
@@ -16,9 +17,9 @@ use alif_core::project::{Format, PageInfo};
 use alif_core::quran::{correct, find_verses};
 use alif_core::table::{cell_of, change_table, shape, Shape, TableChange};
 use alif_core::{BBox, NewPage, Page, Project};
-use alif_export::{save_book, Kind};
+use alif_export::Kind;
 use alif_ocr::{
-    choose_font, chosen_font, clean_files, count_pages, fetch_hadiths, find_folder, has_screen_ai, make_picture,
+    chosen_font, clean_files, count_pages, fetch_hadiths, find_folder, has_screen_ai, make_picture,
     make_table, plan_files, read_offline, redraw_all, unopened, AiSettings, Fonts, PageRange, Reader, Runtime, Service,
     Steps, Vowels, CORRECT_VERSES, PRICES,
 };
@@ -648,20 +649,6 @@ fn fonts(app: State<App>) -> Answer<FontChoice> {
     })
 }
 
-/// Keeps the font for the files of this book. Without a name, it is the one most like the book.
-#[tauri::command]
-fn set_font(app: State<App>, name: Option<String>) -> Answer<()> {
-    app.with(|b| choose_font(&mut b.project, name.as_deref()))
-}
-
-#[tauri::command(async)]
-fn export(app: State<App>, path: PathBuf, font: Option<String>) -> Answer<()> {
-    app.with(|b| {
-        redraw_all(&mut b.project, &mut |_, _| true)?;
-        save_book(&b.project, &path, font.as_deref())
-    })
-}
-
 /// A page is asked for by its number, and other pictures by a word and a number: "thumb-" for a small one of a page,
 /// "picture-" for one put in by a person, "scan-" for the scan of a page, "part-" for a part of a page.
 fn picture(app: &App, path: &str) -> tauri::http::Response<Vec<u8>> {
@@ -785,8 +772,16 @@ fn main() {
             verses_as_read,
             add_tashkeel,
             fonts,
-            set_font,
-            export,
+            export::book_text,
+            export::save_text,
+            export::set_look,
+            export::set_details,
+            export::set_options,
+            export::set_font,
+            export::preview,
+            export::preview_book,
+            export::taken,
+            export::export,
             settings,
             usual_settings,
             set_settings,

@@ -75,7 +75,7 @@ export const KEYS: [string, string][] = [
   ["Ctrl K", "keyFind"],
   ["Ctrl N", "keyNew"],
   ["Ctrl O", "openOther"],
-  ["Ctrl 1 – 2", "goTo"],
+  ["Ctrl 1 – 5", "goTo"],
   ["Ctrl ,", "settings"],
   ["F8", "keyDoubt"],
   ["Alt 1 – 9", "keyChoice"],
@@ -91,4 +91,7 @@ export const KEYS: [string, string][] = [
   ["Ctrl Z", "undo"],
   ["Ctrl Y", "redo"],
   ["Ctrl S", "keySave"],
+  ["Ctrl Alt 0 – 3", "keyStyles"],
+  ["Ctrl Alt F", "addNote"],
+  ["Ctrl Enter", "addPageBreak"],
 ];

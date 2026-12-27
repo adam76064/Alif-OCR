@@ -68,20 +68,6 @@
     </div>
   </form>
 </dialog>
-<dialog id="fonts" aria-labelledby="fonts-title">
-  <form method="dialog">
-    <h2 id="fonts-title">{w("fontTitle")}</h2>
-    <div class="fields">
-      <label for="font">{w("font")}</label>
-      <select id="font"></select>
-    </div>
-    <p class="soft">{w("fontNote")}</p>
-    <div class="buttons">
-      <button value="ok" class="main">{w("saveNow")}</button>
-      <button value="">{w("cancel")}</button>
-    </div>
-  </form>
-</dialog>
 <dialog id="get-hadiths" aria-labelledby="get-hadiths-title">
   <form method="dialog">
     <h2 id="get-hadiths-title">{w("hadithGet")}</h2>

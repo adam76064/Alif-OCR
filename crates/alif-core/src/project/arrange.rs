@@ -127,7 +127,10 @@ fn set_shape(db: &Connection, id: i64, new: &Shape) -> Result<()> {
         return Ok(());
     }
     if old.scan.is_none() {
-        db.execute("INSERT INTO scan (width, height, image) SELECT width, height, image FROM page WHERE id = ?1", [id])?;
+        db.execute(
+            "INSERT INTO scan (width, height, image) SELECT width, height, image FROM page WHERE id = ?1",
+            [id],
+        )?;
         db.execute("UPDATE page SET scan = ?2 WHERE id = ?1", params![id, db.last_insert_rowid()])?;
     }
     put_shape(db, id, new)?;
@@ -205,7 +208,8 @@ pub(super) fn put_page(
     to: Option<&str>,
     places: &mut BTreeMap<i64, i64>,
 ) -> Result<usize> {
-    let parse = |s: Option<&str>| -> Result<Vec<Value>> { Ok(s.map(serde_json::from_str).transpose()?.unwrap_or_default()) };
+    let parse =
+        |s: Option<&str>| -> Result<Vec<Value>> { Ok(s.map(serde_json::from_str).transpose()?.unwrap_or_default()) };
     let (from, to) = (parse(from)?, parse(to)?);
     if to.is_empty() {
         places.insert(id, -1);
@@ -314,7 +318,8 @@ mod tests {
         assert_eq!((info.wanted, info.engine, info.stale), (Some(Reader::Offline), None, true));
         assert!(texts(&p, id).is_empty());
         assert_eq!(p.scan(id).unwrap(), [0]);
-        let drawn = NewPage { image: vec![9], width: 8, height: 8, error: None, printed: vec![], shape, sideways: false };
+        let drawn =
+            NewPage { image: vec![9], width: 8, height: 8, error: None, printed: vec![], shape, sideways: false };
         assert!(!p.set_drawn(id, &Shape::default(), &drawn).unwrap());
         assert!(p.set_drawn(id, &shape, &drawn).unwrap());
         assert_eq!((p.image(id).unwrap(), p.scan(id).unwrap()), (vec![9], vec![0]));

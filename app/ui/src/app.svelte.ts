@@ -26,6 +26,8 @@ export type Settings = {
   lens: boolean;
   ai: boolean;
   file: string;
+  /** How the files of a book are made, unless the person chose otherwise for it. */
+  export: { same_pages: boolean; title_page: boolean; contents: boolean; cover: boolean; tashkeel: boolean; digits: string; range: null };
 };
 export type Work = { step: string; done?: number; total?: number; saved?: string | null; message?: string };
 export type Book = {
@@ -45,7 +47,7 @@ export type Library = {
 };
 /** Something told in a strip under the top bar, with a bar when it takes a while. */
 export type Note = { text: string; done?: number; total?: number; stop?: () => void } | null;
-export type Screen = "library" | "pages" | "review" | "settings";
+export type Screen = "library" | "pages" | "review" | "book" | "export" | "settings";
 
 export const app = $state({
   settings: {} as Settings,

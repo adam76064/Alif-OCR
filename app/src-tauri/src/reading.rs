@@ -303,7 +303,8 @@ impl Job {
         let to = project.note(SAVE_TO)?.map(PathBuf::from);
         if let Some(to) = &to {
             let font = if Kind::of(to)?.has_font() { book_font(&project)? } else { None };
-            save_book(&project, to, font.as_deref())?;
+            let options = alif_export::options(&project)?.unwrap_or(settings::load(&self.app).export);
+            save_book(&project, to, &options, font.as_deref())?;
             // Only once: later changes are saved when the person asks.
             project.set_note(SAVE_TO, None)?;
         }

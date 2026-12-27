@@ -1,253 +1,302 @@
 //! A small Word file writer. Arabic is stored the way Word itself does it: right-to-left
 //! paragraphs, with every run marked by its direction.
 
+mod parts;
+
+use crate::book::Book;
 use crate::Cut;
 use alif_core::bidi::is_rtl;
-use alif_core::table::{shape, Shape};
-use alif_core::{link_notes, paragraphs, Align, Cell, Note, Page, PageText, Paragraph, Picture, Role};
+use alif_core::flow::{plain, Block, Half, Inline, Kind, List, Mark, NoteMark, PictureLook, Style, TableLook};
+use alif_core::flow::{Row, TableCell};
+use alif_core::Align;
 use anyhow::Result;
-use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::io::{Seek, Write};
-use std::ops::Range;
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipWriter};
 
-const TYPES: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Default Extension="jpg" ContentType="image/jpeg"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/><Override PartName="/word/settings.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml"/><Override PartName="/word/footnotes.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footnotes+xml"/></Types>"#;
-
-const RELS: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>"#;
-
-const DOCUMENT_RELS: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings" Target="settings.xml"/><Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/footnotes" Target="footnotes.xml"/>"#;
-
-const SETTINGS: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<w:settings xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:footnotePr><w:numRestart w:val="eachPage"/><w:footnote w:id="-1"/><w:footnote w:id="0"/></w:footnotePr><w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/></w:compat></w:settings>"#;
-
-/// Word asks for these two: the line above the notes, and the one above a note that goes on.
-const SEPARATORS: &str = r#"<w:footnote w:type="separator" w:id="-1"><w:p><w:pPr><w:bidi/><w:spacing w:after="0" w:line="240" w:lineRule="auto"/></w:pPr><w:r><w:separator/></w:r></w:p></w:footnote><w:footnote w:type="continuationSeparator" w:id="0"><w:p><w:pPr><w:bidi/><w:spacing w:after="0" w:line="240" w:lineRule="auto"/></w:pPr><w:r><w:continuationSeparator/></w:r></w:p></w:footnote>"#;
-
-/// A table without lines: first half, a gap, second half.
-const VERSES: &str = r#"<w:tbl><w:tblPr><w:bidiVisual/><w:tblW w:w="5000" w:type="pct"/><w:jc w:val="center"/><w:tblLayout w:type="fixed"/></w:tblPr><w:tblGrid><w:gridCol w:w="4600"/><w:gridCol w:w="438"/><w:gridCol w:w="4600"/></w:tblGrid>"#;
-
-/// The settings of a table from the book, up to its columns.
-const TABLE: &str = r#"<w:tblW w:w="5000" w:type="pct"/><w:tblBorders><w:top w:val="single" w:sz="4" w:space="0" w:color="auto"/><w:left w:val="single" w:sz="4" w:space="0" w:color="auto"/><w:bottom w:val="single" w:sz="4" w:space="0" w:color="auto"/><w:right w:val="single" w:sz="4" w:space="0" w:color="auto"/><w:insideH w:val="single" w:sz="4" w:space="0" w:color="auto"/><w:insideV w:val="single" w:sz="4" w:space="0" w:color="auto"/></w:tblBorders><w:tblLayout w:type="fixed"/></w:tblPr><w:tblGrid>"#;
+/// Word's units in a centimetre, for text and for pictures.
+const TWIPS: f32 = 567.0;
+const EMUS: f32 = 360_000.0;
 
 /// A paragraph too small to see, for where Word needs one.
 const TINY: &str = r#"<w:spacing w:before="0" w:after="0" w:line="20" w:lineRule="exact"/></w:pPr></w:p>"#;
 
-const STYLES: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman" w:cs="Times New Roman"/><w:sz w:val="26"/><w:szCs w:val="30"/><w:lang w:val="en-US" w:bidi="ar-SA"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:after="120" w:line="300" w:lineRule="auto"/></w:pPr></w:pPrDefault></w:docDefaults>
-<w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/></w:style>
-<w:style w:type="paragraph" w:styleId="Heading1"><w:name w:val="heading 1"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:pPr><w:keepNext/><w:spacing w:before="240"/><w:outlineLvl w:val="0"/></w:pPr><w:rPr><w:b/><w:bCs/><w:sz w:val="32"/><w:szCs w:val="36"/></w:rPr></w:style>
-<w:style w:type="paragraph" w:styleId="PageNote"><w:name w:val="Page Note"/><w:basedOn w:val="Normal"/><w:pPr><w:spacing w:after="40"/></w:pPr><w:rPr><w:sz w:val="20"/><w:szCs w:val="24"/></w:rPr></w:style>
-<w:style w:type="paragraph" w:styleId="FootnoteText"><w:name w:val="footnote text"/><w:basedOn w:val="Normal"/><w:pPr><w:spacing w:after="40"/></w:pPr><w:rPr><w:sz w:val="20"/><w:szCs w:val="24"/></w:rPr></w:style>
-<w:style w:type="character" w:styleId="FootnoteReference"><w:name w:val="footnote reference"/><w:rPr><w:vertAlign w:val="superscript"/></w:rPr></w:style>
-<w:style w:type="paragraph" w:styleId="Verse"><w:name w:val="Verse"/><w:basedOn w:val="Normal"/><w:pPr><w:spacing w:after="60"/></w:pPr></w:style>
-<w:style w:type="paragraph" w:styleId="TableText"><w:name w:val="Table Text"/><w:basedOn w:val="Normal"/><w:pPr><w:spacing w:after="0"/></w:pPr></w:style>
-<w:style w:type="paragraph" w:styleId="Caption"><w:name w:val="caption"/><w:basedOn w:val="Normal"/><w:pPr><w:jc w:val="center"/></w:pPr><w:rPr><w:sz w:val="22"/><w:szCs w:val="26"/></w:rPr></w:style>
-</w:styles>"#;
+const NEW_PAGE: &str = "<w:pageBreakBefore/>";
 
-/// Sizes in Word's units, 914,400 to an inch: a sheet of A4, and the most a picture can take of it.
-const SHEET: f32 = 7_560_310.0;
-const WIDEST: f32 = 6_120_130.0;
-const TALLEST: f32 = 8_800_000.0;
-
-/// Writes a Word file with one Word page for each book page.
-pub fn write(pages: &[Page], font: Option<&str>, cut: Cut, out: impl Write + Seek) -> Result<()> {
+/// Writes a Word file.
+pub(crate) fn write(book: &Book, cut: Cut, out: impl Write + Seek) -> Result<()> {
+    let written = document(book);
     let mut zip = ZipWriter::new(out);
-    let Book { body: document, notes: footnotes, pictures, .. } = document(pages);
-    let mut links = DOCUMENT_RELS.to_owned();
-    for n in 1..=pictures.len() {
-        let _ = write!(
-            links,
-            r#"<Relationship Id="picture{n}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/picture{n}.jpg"/>"#
-        );
-    }
-    links.push_str("</Relationships>");
-    let styles = match font {
-        Some(font) => STYLES.replacen(
-            r#"w:cs="Times New Roman""#,
-            &format!(r#"w:cs="{}""#, escape(font).replace('"', "&quot;")),
-            1,
-        ),
-        None => STYLES.to_owned(),
-    };
     let files = [
-        ("[Content_Types].xml", TYPES),
-        ("_rels/.rels", RELS),
-        ("word/_rels/document.xml.rels", &links),
-        ("word/styles.xml", &styles),
-        ("word/settings.xml", SETTINGS),
-        ("word/footnotes.xml", &footnotes),
-        ("word/document.xml", &document),
+        ("[Content_Types].xml", parts::TYPES.to_owned()),
+        ("_rels/.rels", parts::RELS.to_owned()),
+        ("docProps/core.xml", parts::properties(book)),
+        ("word/_rels/document.xml.rels", parts::links(written.pictures.len())),
+        ("word/styles.xml", parts::styles(book)),
+        ("word/settings.xml", parts::SETTINGS.to_owned()),
+        ("word/numbering.xml", parts::numbering(&written.lists)),
+        ("word/header1.xml", parts::header(&book.title)),
+        ("word/footer1.xml", parts::FOOTER.to_owned()),
+        ("word/footnotes.xml", written.notes),
+        ("word/document.xml", written.body),
     ];
     for (name, content) in files {
         zip.start_file(name, SimpleFileOptions::default())?;
         zip.write_all(content.as_bytes())?;
     }
-    for (n, (page, picture)) in pictures.iter().enumerate() {
+    for (n, picture) in written.pictures.iter().enumerate() {
         let packed = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
         zip.start_file(format!("word/media/picture{}.jpg", n + 1), packed)?;
-        zip.write_all(&cut(*page, picture)?)?;
+        zip.write_all(&cut(picture)?)?;
     }
     zip.finish()?.flush()?;
     Ok(())
 }
 
-/// The text of the book, its footnotes and its pictures.
-fn document(pages: &[Page]) -> Book {
+/// The text of the book, its footnotes, pictures and lists.
+fn document(book: &Book) -> Writer {
     const OPEN: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 "#;
-    const SPACE: &str = r#"xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main""#;
-    let mut book = Book {
+    const SPACE: &str = r#"xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships""#;
+    let (width, height) = book.look.paper.centimetres();
+    let margin = book.look.paper.margin.clamp(0.0, 0.4 * width);
+    let mut writer = Writer {
         body: format!("{OPEN}<w:document {SPACE}><w:body>"),
-        notes: format!("{OPEN}<w:footnotes {SPACE}>{SEPARATORS}"),
+        notes: format!("{OPEN}<w:footnotes {SPACE}>{}", parts::SEPARATORS),
         count: 0,
-        numbered: true,
+        headings: 0,
         pictures: Vec::new(),
+        lists: Vec::new(),
+        new_page: false,
+        room: (width - 2.0 * margin, height - 2.0 * margin),
+        paper: width,
     };
-    for (n, page) in pages.iter().enumerate() {
-        book.page(page, n);
+    writer.front(book);
+    if book.options.same_pages {
+        for (n, (_, blocks)) in book.flow.clone().by_pages().iter().enumerate() {
+            writer.new_page |= n > 0;
+            writer.blocks(blocks);
+        }
+    } else {
+        writer.blocks(&book.flow.content);
     }
-    book.body.push_str(r#"<w:sectPr><w:footnotePr><w:numRestart w:val="eachPage"/></w:footnotePr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1134" w:right="1134" w:bottom="1134" w:left="1134" w:header="567" w:footer="567" w:gutter="0"/><w:bidi/></w:sectPr></w:body></w:document>"#);
-    book.notes.push_str("</w:footnotes>");
-    book
+    let paper = &book.look.paper;
+    let running = paper.running && !book.title.trim().is_empty();
+    let header = if running { r#"<w:headerReference w:type="default" r:id="rId5"/>"# } else { "" };
+    let footer = if paper.numbers { r#"<w:footerReference w:type="default" r:id="rId6"/>"# } else { "" };
+    let count = if paper.notes_by_page || book.options.same_pages { "eachPage" } else { "continuous" };
+    let [w, h, m] = [width, height, margin].map(|cm| (cm * TWIPS) as u32);
+    let edge = (m / 2).max(283);
+    // The first page, often a title, has neither header nor number.
+    let title = if book.options.title_page { "<w:titlePg/>" } else { "" };
+    let _ = write!(
+        writer.body,
+        r#"<w:sectPr>{header}{footer}<w:footnotePr><w:numRestart w:val="{count}"/></w:footnotePr><w:pgSz w:w="{w}" w:h="{h}"/><w:pgMar w:top="{m}" w:right="{m}" w:bottom="{m}" w:left="{m}" w:header="{edge}" w:footer="{edge}" w:gutter="0"/>{title}<w:bidi/></w:sectPr></w:body></w:document>"#
+    );
+    writer.notes.push_str("</w:footnotes>");
+    writer
 }
 
-struct Book {
+struct Writer {
     body: String,
     notes: String,
+    /// The notes and headings written so far.
     count: usize,
-    /// Whether Word numbers the notes of this page itself.
-    numbered: bool,
-    /// The page of each picture, and the picture.
-    pictures: Vec<(usize, Picture)>,
+    headings: usize,
+    pictures: Vec<PictureLook>,
+    /// Whether each list is numbered.
+    lists: Vec<List>,
+    /// The next thing begins on a new page.
+    new_page: bool,
+    /// The width and height between the margins, in centimetres.
+    room: (f32, f32),
+    /// The width of the paper.
+    paper: f32,
 }
 
-impl Book {
-    fn page(&mut self, page: &Page, number: usize) {
-        let mut new_page = number > 0;
-        let text = link_notes(paragraphs(page));
-        // Word's own numbers are used unless they could clash with a note that is still plain
-        // text, or the book marks its notes with stars. Then the book's marks are kept.
-        self.numbered = text.notes.iter().all(|n| !n.mark.contains('*')) && text.untied().is_empty();
-        if text.paragraphs.is_empty() {
-            let _ =
-                write!(self.body, "<w:p>{}</w:p>", if new_page { "<w:pPr><w:pageBreakBefore/></w:pPr>" } else { "" });
+impl Writer {
+    /// The title page and the table of contents.
+    fn front(&mut self, book: &Book) {
+        if book.options.title_page {
+            let _ = write!(self.body, "{}</w:p>", titled("Title", &book.title));
+            for line in book.details.lines() {
+                let _ = write!(self.body, "{}</w:p>", titled("Subtitle", line));
+            }
+            self.new_page = true;
         }
-        let (mut in_notes, mut in_verses) = (false, false);
-        for (i, p) in text.paragraphs.iter().enumerate() {
-            if let Some(cell) = p.cell {
-                // The first paragraph of a table writes it whole.
-                if i == 0 || text.paragraphs[i - 1].cell.is_none_or(|c| c.table != cell.table) {
-                    if std::mem::take(&mut in_verses) {
-                        let _ = write!(self.body, "</w:tbl><w:p><w:pPr>{TINY}");
-                    }
-                    if std::mem::take(&mut new_page) {
-                        let _ = write!(self.body, "<w:p><w:pPr><w:pageBreakBefore/>{TINY}");
-                    }
-                    self.table(&text, i, &shape(&page.lines, cell.table));
-                }
-                continue;
+        if !book.has_contents() {
+            return;
+        }
+        let headings: Vec<_> = book.flow.headings().collect();
+        let field = |kind| format!(r#"<w:r><w:fldChar w:fldCharType="{kind}"/></w:r>"#);
+        let begin = r#"<w:r><w:fldChar w:fldCharType="begin" w:dirty="true"/></w:r>"#;
+        for (n, (_, level, text)) in headings.iter().enumerate() {
+            let extra = if n == 0 { self.break_here() } else { "" };
+            let look = Kind::default();
+            self.body.push_str(&opening(&look, right_to_left(text), Some(&format!("TOC{level}")), extra));
+            if n == 0 {
+                // Word fills in the numbers of the pages itself.
+                let _ = write!(
+                    self.body,
+                    r#"{begin}<w:r><w:instrText xml:space="preserve"> TOC \o "1-3" \h \z \u </w:instrText></w:r>{}"#,
+                    field("separate")
+                );
             }
-            let notes: Vec<&Note> = text.notes.iter().filter(|n| n.paragraph == i).collect();
-            let halves = p.text.split_once('\t').filter(|_| p.role == Role::Verse);
-            if in_verses && halves.is_none() {
-                self.body.push_str("</w:tbl>");
-                in_verses = false;
+            let runs = text_runs(text, right_to_left(text), "");
+            let _ = write!(self.body, r#"<w:hyperlink w:anchor="_Toc{}">{runs}</w:hyperlink>"#, n + 1);
+            if n + 1 == headings.len() {
+                self.body.push_str(&field("end"));
             }
-            if let Some((first, _)) = halves {
-                if !std::mem::replace(&mut in_verses, true) {
-                    if std::mem::take(&mut new_page) {
-                        let _ = write!(self.body, "<w:p><w:pPr><w:pageBreakBefore/>{TINY}");
-                    }
-                    self.body.push_str(VERSES);
-                }
-                self.verse(p, first.len(), &notes);
-                continue;
-            }
-            let mut extra = String::new();
-            if std::mem::take(&mut new_page) {
-                extra.push_str("<w:pageBreakBefore/>");
-            }
-            if let Some(picture) = p.picture {
-                self.pictures.push((number, picture));
-                self.picture(&extra, picture.place.width() / page.width as f32, picture.shape());
-                continue;
-            }
-            if p.role == Role::Footnote && !std::mem::replace(&mut in_notes, true) {
-                extra.push_str(r#"<w:pBdr><w:top w:val="single" w:sz="4" w:space="4" w:color="auto"/></w:pBdr>"#);
-            }
-            self.body.push_str(&opening(p, style(p.role), &extra));
-            self.pieces(p, 0..p.text.len(), &notes);
             self.body.push_str("</w:p>");
         }
-        if in_verses {
-            let _ = write!(self.body, "</w:tbl><w:p><w:pPr>{TINY}");
+        self.new_page = true;
+    }
+
+    fn break_here(&mut self) -> &'static str {
+        if std::mem::take(&mut self.new_page) {
+            NEW_PAGE
+        } else {
+            ""
         }
     }
 
-    /// Writes the last picture of the list. `part` is how much of the width of the page it takes.
-    fn picture(&mut self, extra: &str, part: f32, shape: f32) {
+    /// Before a table, which cannot begin a page itself.
+    fn break_before_table(&mut self) {
+        if std::mem::take(&mut self.new_page) {
+            let _ = write!(self.body, "<w:p><w:pPr>{NEW_PAGE}{TINY}");
+        }
+    }
+
+    fn blocks(&mut self, blocks: &[Block]) {
+        for (i, block) in blocks.iter().enumerate() {
+            let before = i.checked_sub(1).map(|i| &blocks[i]);
+            match block {
+                Block::Paragraph { attrs, content } => {
+                    if let Some(list) = attrs.list {
+                        let goes_on =
+                            matches!(before, Some(Block::Paragraph { attrs, .. }) if attrs.list == Some(list));
+                        if !goes_on {
+                            self.lists.push(list);
+                        }
+                    }
+                    let first_note = attrs.style == Style::Note
+                        && !matches!(before, Some(Block::Paragraph { attrs, .. }) if attrs.style == Style::Note);
+                    self.paragraph(attrs, content, None, first_note);
+                }
+                Block::Verse { content, .. } => {
+                    if !matches!(before, Some(Block::Verse { .. })) {
+                        self.break_before_table();
+                        let _ = write!(self.body, "{}", parts::verses(self.room.0));
+                    }
+                    self.verse(content);
+                    if !matches!(blocks.get(i + 1), Some(Block::Verse { .. })) {
+                        let _ = write!(self.body, "</w:tbl><w:p><w:pPr>{TINY}");
+                    }
+                }
+                Block::Table { attrs, content } => {
+                    self.break_before_table();
+                    self.table(attrs, content);
+                }
+                Block::Picture { attrs } => self.picture(attrs),
+                Block::PageBreak => self.new_page = true,
+            }
+        }
+    }
+
+    fn paragraph(&mut self, kind: &Kind, content: &[Inline], style: Option<&str>, first_note: bool) {
+        let rtl = right_to_left(&plain(content));
+        let mut extra = self.break_here().to_owned();
+        if kind.list.is_some() {
+            let _ = write!(extra, r#"<w:numPr><w:ilvl w:val="0"/><w:numId w:val="{}"/></w:numPr>"#, self.lists.len());
+        }
+        if first_note {
+            extra.push_str(r#"<w:pBdr><w:top w:val="single" w:sz="4" w:space="4" w:color="auto"/></w:pBdr>"#);
+        }
+        self.body.push_str(&opening(kind, rtl, style.or(style_name(kind.style)), &extra));
+        let heading = kind.style.level().is_some() && !plain(content).trim().is_empty();
+        if heading {
+            self.headings += 1;
+            let n = self.headings;
+            let _ = write!(self.body, r#"<w:bookmarkStart w:id="{n}" w:name="_Toc{n}"/>"#);
+        }
+        self.line(content, rtl);
+        if heading {
+            let _ = write!(self.body, r#"<w:bookmarkEnd w:id="{}"/>"#, self.headings);
+        }
+        self.body.push_str("</w:p>");
+    }
+
+    fn line(&mut self, content: &[Inline], rtl: bool) {
+        for inline in content {
+            match inline {
+                Inline::Text { text, marks } => self.body.push_str(&text_runs(text, rtl, &look(marks))),
+                Inline::Break => self.body.push_str("<w:r><w:br/></w:r>"),
+                Inline::Page { .. } => {}
+                Inline::Note { attrs, content } => self.note(attrs, content),
+            }
+        }
+    }
+
+    fn picture(&mut self, look: &PictureLook) {
+        self.pictures.push(look.clone());
         let n = self.pictures.len();
-        let width = (part * SHEET).min(WIDEST).min(TALLEST / shape);
-        let (w, h) = (width as u32, (width * shape) as u32);
+        let extra = self.break_here();
+        let shape = look.shape.max(0.001);
+        // Its part of the paper, but never more than the room between the margins.
+        let width = (look.width * self.paper).min(self.room.0).min(0.95 * self.room.1 / shape);
+        let (w, h) = ((width * EMUS) as u32, (width * shape * EMUS) as u32);
         let _ = write!(
             self.body,
-            r#"<w:p><w:pPr>{extra}<w:jc w:val="center"/></w:pPr><w:r><w:drawing><wp:inline xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" distT="0" distB="0" distL="0" distR="0"><wp:extent cx="{w}" cy="{h}"/><wp:docPr id="{n}" name="Picture {n}"/><a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:nvPicPr><pic:cNvPr id="{n}" name="picture{n}.jpg"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" r:embed="picture{n}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="{w}" cy="{h}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>"#
+            r#"<w:p><w:pPr>{extra}<w:jc w:val="center"/></w:pPr><w:r><w:drawing><wp:inline xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" distT="0" distB="0" distL="0" distR="0"><wp:extent cx="{w}" cy="{h}"/><wp:docPr id="{n}" name="Picture {n}"/><a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:nvPicPr><pic:cNvPr id="{n}" name="picture{n}.jpg"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="picture{n}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="{w}" cy="{h}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>"#
         );
     }
 
-    /// Writes the table that begins with paragraph `from`.
-    fn table(&mut self, text: &PageText, from: usize, shape: &Shape) {
-        const WIDTH: f32 = 9638.0;
-        let table = text.paragraphs[from].cell.map(|c| c.table);
-        let mut cells: BTreeMap<(u16, u16), (Cell, Vec<usize>)> = BTreeMap::new();
-        for (i, p) in text.paragraphs.iter().enumerate().skip(from) {
-            match p.cell.filter(|c| Some(c.table) == table) {
-                Some(c) => cells.entry((c.row, c.col)).or_insert((c, Vec::new())).1.push(i),
-                None => break,
-            }
+    fn table(&mut self, look: &TableLook, rows: &[Row]) {
+        let cells = grid(rows);
+        let cols = cells.iter().map(Vec::len).max().unwrap_or(0);
+        if cols == 0 {
+            return;
         }
-        let widths: Vec<u32> = shape.widths.iter().map(|w| (w * WIDTH) as u32).collect();
-        let _ = write!(self.body, "<w:tbl><w:tblPr>{}{TABLE}", if shape.rtl { "<w:bidiVisual/>" } else { "" });
+        let room = self.room.0 * TWIPS;
+        let part = |i: usize| match look.widths.len() == cols {
+            true => look.widths[i],
+            false => 1.0 / cols as f32,
+        };
+        let widths: Vec<u32> = (0..cols).map(|i| (part(i) * room) as u32).collect();
+        let _ = write!(self.body, "<w:tbl><w:tblPr>{}{}", if look.rtl { "<w:bidiVisual/>" } else { "" }, parts::TABLE);
         for w in &widths {
             let _ = write!(self.body, r#"<w:gridCol w:w="{w}"/>"#);
         }
         self.body.push_str("</w:tblGrid>");
-        for row in 0..shape.rows {
+        for (r, row) in cells.iter().enumerate() {
             self.body.push_str("<w:tr>");
             let mut col = 0;
-            while (col as usize) < widths.len() {
+            while col < cols {
                 // A cell that goes on from a row above is written again, empty, in every row.
-                let covers = |c: &Cell| c.col == col && c.row <= row && row < c.row + c.rows;
-                let (cell, inside) =
-                    cells.values().find(|(c, _)| covers(c)).map_or((None, &[][..]), |(c, i)| (Some(*c), i));
-                let cols = cell.map_or(1, |c| c.cols.max(1));
-                let width: u32 = widths.iter().skip(col as usize).take(cols as usize).sum();
+                let place = row.get(col).copied().flatten();
+                let span = place.map_or(1, |p| p.cell.attrs.colspan.max(1) as usize).min(cols - col);
+                let width: u32 = widths[col..col + span].iter().sum();
                 let _ = write!(self.body, r#"<w:tc><w:tcPr><w:tcW w:w="{width}" w:type="dxa"/>"#);
-                if cols > 1 {
-                    let _ = write!(self.body, r#"<w:gridSpan w:val="{cols}"/>"#);
+                if span > 1 {
+                    let _ = write!(self.body, r#"<w:gridSpan w:val="{span}"/>"#);
                 }
-                let first = cell.is_none_or(|c| c.row == row);
-                if cell.is_some_and(|c| c.rows > 1) {
+                let first = place.is_none_or(|p| p.row == r);
+                if place.is_some_and(|p| p.cell.attrs.rowspan > 1) {
                     self.body.push_str(if first { r#"<w:vMerge w:val="restart"/>"# } else { "<w:vMerge/>" });
                 }
                 self.body.push_str("</w:tcPr>");
-                if !first || inside.is_empty() {
+                let inside = place.filter(|_| first).map_or(&[][..], |p| &p.cell.content);
+                if inside.is_empty() {
                     self.body.push_str(r#"<w:p><w:pPr><w:pStyle w:val="TableText"/></w:pPr></w:p>"#);
                 }
-                for &i in inside.iter().filter(|_| first) {
-                    let p = &text.paragraphs[i];
-                    let notes: Vec<&Note> = text.notes.iter().filter(|n| n.paragraph == i).collect();
-                    self.body.push_str(&opening(p, Some("TableText"), ""));
-                    self.pieces(p, 0..p.text.len(), &notes);
-                    self.body.push_str("</w:p>");
+                for block in inside {
+                    if let Block::Paragraph { attrs, content } = block {
+                        self.paragraph(&Kind { list: None, ..attrs.clone() }, content, Some("TableText"), false);
+                    }
                 }
                 self.body.push_str("</w:tc>");
-                col += cols;
+                col += span;
             }
             self.body.push_str("</w:tr>");
         }
@@ -255,101 +304,164 @@ impl Book {
         let _ = write!(self.body, "</w:tbl><w:p><w:pPr>{TINY}");
     }
 
-    fn verse(&mut self, p: &Paragraph, half: usize, notes: &[&Note]) {
+    fn verse(&mut self, halves: &[Half]) {
+        let [half, gap] = parts::verse_widths(self.room.0);
+        let part = |i: usize| halves.get(i).map_or(&[][..], |h| &h.content);
         self.body.push_str("<w:tr>");
-        for (k, part) in [0..half, half..half, half + 1..p.text.len()].into_iter().enumerate() {
-            let width = if k == 1 { 438 } else { 4600 };
+        for (width, content) in [(half, part(0)), (gap, &[]), (half, part(1))] {
             let _ = write!(self.body, r#"<w:tc><w:tcPr><w:tcW w:w="{width}" w:type="dxa"/></w:tcPr>"#);
-            self.body.push_str(&opening(p, Some("Verse"), ""));
-            self.pieces(p, part, notes);
-            self.body.push_str("</w:p></w:tc>");
+            self.paragraph(&Kind::default(), content, Some("Verse"), false);
+            self.body.push_str("</w:tc>");
         }
         self.body.push_str("</w:tr>");
     }
 
-    /// Writes a part of a paragraph, with the marks of its notes turned into real ones.
-    fn pieces(&mut self, p: &Paragraph, part: Range<usize>, notes: &[&Note]) {
-        let rtl = right_to_left(&p.text);
-        let mut from = part.start;
-        for note in notes.iter().filter(|n| part.start <= n.place.start && n.place.end <= part.end) {
-            self.body.push_str(&text_runs(&p.text[from..note.place.start], rtl, p.bold));
-            self.note(note);
-            from = note.place.end;
-        }
-        self.body.push_str(&text_runs(&p.text[from..part.end], rtl, p.bold));
-    }
-
-    fn note(&mut self, note: &Note) {
+    fn note(&mut self, mark: &NoteMark, content: &[Inline]) {
         self.count += 1;
         let id = self.count;
         let look = r#"<w:rPr><w:rStyle w:val="FootnoteReference"/><w:rtl/></w:rPr>"#;
-        let mark = escape(&note.mark);
-        let (link, mark) = if self.numbered {
-            (format!(r#"<w:footnoteReference w:id="{id}"/>"#), "<w:footnoteRef/>".to_owned())
-        } else {
-            let mark = format!("<w:t>{mark}</w:t>");
-            (format!(r#"<w:footnoteReference w:customMarkFollows="1" w:id="{id}"/>{mark}"#), mark)
+        let (link, mark) = match &mark.mark {
+            None => (format!(r#"<w:footnoteReference w:id="{id}"/>"#), "<w:footnoteRef/>".to_owned()),
+            Some(mark) => {
+                let mark = format!("<w:t>{}</w:t>", escape(mark));
+                (format!(r#"<w:footnoteReference w:customMarkFollows="1" w:id="{id}"/>{mark}"#), mark)
+            }
         };
         let _ = write!(self.body, "<w:r>{look}{link}</w:r>");
-        let _ = write!(self.notes, r#"<w:footnote w:id="{id}">"#);
-        for (k, p) in note.text.iter().enumerate() {
-            self.notes.push_str(&opening(p, Some("FootnoteText"), ""));
-            let rtl = right_to_left(&p.text);
-            if k == 0 {
-                let _ = write!(self.notes, r#"<w:r>{look}{mark}</w:r>{}"#, text_runs(" ", rtl, false));
-            }
-            self.notes.push_str(&text_runs(&p.text, rtl, p.bold));
-            self.notes.push_str("</w:p>");
-        }
-        self.notes.push_str("</w:footnote>");
+        let rtl = right_to_left(&plain(content));
+        // The text of the note is written like any other, but into the notes.
+        let body = std::mem::take(&mut self.body);
+        self.line(content, rtl);
+        let text = std::mem::replace(&mut self.body, body);
+        let _ = write!(
+            self.notes,
+            r#"<w:footnote w:id="{id}">{}<w:r>{look}{mark}</w:r>{}{text}</w:p></w:footnote>"#,
+            opening(&Kind::default(), rtl, Some("FootnoteText"), ""),
+            text_runs(" ", rtl, "")
+        );
     }
+}
+
+/// A cell and the row it begins in.
+#[derive(Clone, Copy)]
+struct Placed<'a> {
+    row: usize,
+    cell: &'a TableCell,
+}
+
+/// What stands in every place of a table. Cells over several rows or columns are there several times.
+fn grid(rows: &[Row]) -> Vec<Vec<Option<Placed<'_>>>> {
+    let mut grid: Vec<Vec<Option<Placed>>> = vec![Vec::new(); rows.len()];
+    for (r, row) in rows.iter().enumerate() {
+        let mut col = 0;
+        for cell in &row.content {
+            while grid[r].get(col).is_some_and(Option::is_some) {
+                col += 1;
+            }
+            let (high, wide) = (cell.attrs.rowspan.max(1) as usize, cell.attrs.colspan.max(1) as usize);
+            for line in grid.iter_mut().skip(r).take(high) {
+                if line.len() < col + wide {
+                    line.resize(col + wide, None);
+                }
+                line[col..col + wide].fill(Some(Placed { row: r, cell }));
+            }
+            col += wide;
+        }
+    }
+    grid
 }
 
 pub(crate) fn right_to_left(text: &str) -> bool {
     is_rtl(text) || !text.contains(|c: char| c.is_alphabetic())
 }
 
-fn style(role: Role) -> Option<&'static str> {
-    match role {
-        Role::Heading => Some("Heading1"),
-        Role::Footnote => Some("PageNote"),
-        Role::Caption => Some("Caption"),
-        Role::Verse => Some("Verse"),
-        _ => None,
+fn style_name(style: Style) -> Option<&'static str> {
+    match style {
+        Style::Body => None,
+        Style::Heading1 => Some("Heading1"),
+        Style::Heading2 => Some("Heading2"),
+        Style::Heading3 => Some("Heading3"),
+        Style::Quote => Some("Quote"),
+        Style::Caption => Some("Caption"),
+        Style::Note => Some("PageNote"),
     }
 }
 
 /// Starts a paragraph. Word wants these settings in exactly this order.
-fn opening(p: &Paragraph, style: Option<&str>, extra: &str) -> String {
+fn opening(kind: &Kind, rtl: bool, style: Option<&str>, extra: &str) -> String {
     let mut x = String::from("<w:p><w:pPr>");
     if let Some(style) = style {
         let _ = write!(x, r#"<w:pStyle w:val="{style}"/>"#);
     }
     x.push_str(extra);
-    if right_to_left(&p.text) {
-        x.push_str("<w:bidi/>");
-    }
-    // In a right-to-left paragraph Word calls the right side "left".
-    let side = match p.align {
-        Some(Align::Start) => Some("left"),
-        Some(Align::Center) => Some("center"),
-        Some(Align::End) => Some("right"),
-        Some(Align::Justify) => Some("both"),
-        None if matches!(p.role, Role::Body | Role::Footnote) => Some("both"),
-        None => None,
-    };
-    if let Some(side) = side {
+    // The styles are right to left.
+    x.push_str(if rtl { "<w:bidi/>" } else { r#"<w:bidi w:val="0"/>"# });
+    if let Some(side) = kind.align.map(side) {
         let _ = write!(x, r#"<w:jc w:val="{side}"/>"#);
     }
     x.push_str("</w:pPr>");
     x
 }
 
-fn text_runs(text: &str, rtl: bool, bold: bool) -> String {
+/// In a right-to-left paragraph Word calls the right side "left".
+fn side(align: Align) -> &'static str {
+    match align {
+        Align::Start => "left",
+        Align::Center => "center",
+        Align::End => "right",
+        Align::Justify => "both",
+    }
+}
+
+/// A paragraph of the title page, begun and with its text.
+fn titled(style: &str, text: &str) -> String {
+    let rtl = right_to_left(text);
+    opening(&Kind::default(), rtl, Some(style), "") + &text_runs(text, rtl, "")
+}
+
+/// What a person set for some words, in the order Word wants it.
+fn look(marks: &[Mark]) -> String {
+    let mut parts: Vec<(u8, String)> = marks
+        .iter()
+        .map(|mark| match mark {
+            Mark::Font { attrs } => {
+                let f = quoted(&attrs.font);
+                (0, format!(r#"<w:rFonts w:ascii="{f}" w:hAnsi="{f}" w:cs="{f}"/>"#))
+            }
+            Mark::Bold => (1, "<w:b/><w:bCs/>".into()),
+            Mark::Italic => (2, "<w:i/><w:iCs/>".into()),
+            Mark::Color { attrs } => (3, format!(r#"<w:color w:val="{}"/>"#, color(&attrs.color))),
+            Mark::Size { attrs } => (4, sizes(attrs.size)),
+            Mark::Underline => (5, r#"<w:u w:val="single"/>"#.into()),
+        })
+        .collect();
+    parts.sort_by_key(|p| p.0);
+    parts.into_iter().map(|p| p.1).collect()
+}
+
+/// The size of the Arabic letters in points; Latin ones look as large when they are a little smaller.
+fn sizes(points: f32) -> String {
+    let half = (2.0 * points).round() as u32;
+    let latin = (2.0 * points * 13.0 / 15.0).round() as u32;
+    format!(r#"<w:sz w:val="{latin}"/><w:szCs w:val="{half}"/>"#)
+}
+
+/// `#9c2f22` as Word writes it. Anything else is the usual colour.
+fn color(css: &str) -> String {
+    match css.strip_prefix('#') {
+        Some(hex) if hex.len() == 6 && hex.chars().all(|c| c.is_ascii_hexdigit()) => hex.to_uppercase(),
+        _ => "auto".into(),
+    }
+}
+
+fn quoted(text: &str) -> String {
+    escape(text).replace('"', "&quot;")
+}
+
+fn text_runs(text: &str, rtl: bool, look: &str) -> String {
     let mut x = String::new();
-    let bold = if bold { "<w:b/><w:bCs/>" } else { "" };
     for (run_rtl, text) in runs(text, rtl) {
-        let look = format!("{bold}{}", if run_rtl { "<w:rtl/>" } else { "" });
+        let look = format!("{look}{}", if run_rtl { "<w:rtl/>" } else { "" });
         let look = if look.is_empty() { look } else { format!("<w:rPr>{look}</w:rPr>") };
         let _ = write!(x, r#"<w:r>{look}<w:t xml:space="preserve">{}</w:t></w:r>"#, escape(&text));
     }
@@ -423,7 +535,18 @@ pub(crate) fn escape(text: &str) -> String {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use alif_core::{BBox, Line};
+    use crate::book::tests::book;
+    use alif_core::{BBox, Cell, Line, Page, Role};
+
+    fn document(pages: &[Page]) -> Writer {
+        super::document(&book(pages))
+    }
+
+    fn by_pages(pages: &[Page]) -> Writer {
+        let mut book = book(pages);
+        book.options.same_pages = true;
+        super::document(&book)
+    }
 
     pub fn page(lines: &[(Role, bool, &str)]) -> Page {
         let line = |&(role, starts_paragraph, text): &(Role, bool, &str)| Line {
@@ -436,11 +559,11 @@ pub(crate) mod tests {
 
     #[test]
     fn directions_are_marked() {
-        let Book { body: x, .. } =
+        let Writer { body: x, .. } =
             document(&[page(&[(Role::Body, true, "قال word ثم <قام> & جلس"), (Role::Body, true, "English only 12")])]);
-        assert!(x.contains(r#"<w:bidi/><w:jc w:val="both"/></w:pPr><w:r><w:rPr><w:rtl/></w:rPr><w:t xml:space="preserve">قال </w:t></w:r><w:r><w:t xml:space="preserve">word</w:t></w:r>"#), "{x}");
+        assert!(x.contains(r#"<w:bidi/></w:pPr><w:r><w:rPr><w:rtl/></w:rPr><w:t xml:space="preserve">قال </w:t></w:r><w:r><w:t xml:space="preserve">word</w:t></w:r>"#), "{x}");
         assert!(x.contains("&lt;قام&gt; &amp; جلس"));
-        assert!(x.contains(r#"<w:p><w:pPr><w:jc w:val="both"/></w:pPr><w:r><w:t xml:space="preserve">English only 12</w:t></w:r></w:p>"#));
+        assert!(x.contains(r#"<w:p><w:pPr><w:bidi w:val="0"/></w:pPr><w:r><w:t xml:space="preserve">English only 12</w:t></w:r></w:p>"#));
     }
 
     #[test]
@@ -454,7 +577,7 @@ pub(crate) mod tests {
 
     #[test]
     fn empty_pages_and_control_characters_are_fine() {
-        let Book { body: x, .. } = document(&[page(&[]), page(&[(Role::Body, true, "a\u{1}b")])]);
+        let Writer { body: x, .. } = by_pages(&[page(&[]), page(&[(Role::Body, true, "نص")]), page(&[(Role::Body, true, "a\u{1}b")])]);
         assert!(x.contains("ab") && x.contains("pageBreakBefore"));
     }
 
@@ -477,7 +600,7 @@ pub(crate) mod tests {
 
     #[test]
     fn tables_keep_their_merged_and_empty_cells() {
-        let Book { body: x, .. } = document(&[table_page()]);
+        let Writer { body: x, .. } = document(&[table_page()]);
         assert_eq!(x.matches("<w:tr>").count(), 3, "{x}");
         assert_eq!(x.matches("<w:tc>").count(), 5);
         assert!(x.contains(r#"<w:tbl><w:tblPr><w:bidiVisual/><w:tblW"#));
@@ -494,15 +617,17 @@ pub(crate) mod tests {
         second.lines[1].bbox = BBox::new(100., 200., 600., 450.);
         let pages = [page(&[(Role::Body, true, "أول")]), second];
         let mut file = std::io::Cursor::new(Vec::new());
-        let cut = |page: usize, p: &Picture| Ok(format!("{page} {}", p.place.x1).into_bytes());
-        write(&pages, Some("Sakkal & \"Co\""), &cut, &mut file).unwrap();
+        let cut = |p: &PictureLook| Ok(format!("{} {}", p.page, p.place.x1).into_bytes());
+        let mut book = book(&pages);
+        book.font = Some("Sakkal & \"Co\"".into());
+        write(&book, &cut, &mut file).unwrap();
         let mut zip = zip::ZipArchive::new(file).unwrap();
         let mut read = |name: &str| std::io::read_to_string(zip.by_name(name).unwrap()).unwrap();
-        assert_eq!(read("word/media/picture1.jpg"), "1 600");
+        assert_eq!(read("word/media/picture1.jpg"), "2 600");
         assert!(read("word/styles.xml").contains(r#"w:hAnsi="Times New Roman" w:cs="Sakkal &amp; &quot;Co&quot;"/>"#));
         assert!(read("word/_rels/document.xml.rels").contains(r#"Id="picture1""#));
         // Half as wide as the sheet, and half as tall as wide.
-        assert!(read("word/document.xml").contains(r#"<wp:extent cx="3780155" cy="1890077"/>"#));
+        assert!(read("word/document.xml").contains(r#"<wp:extent cx="3780000" cy="1890000"/>"#));
     }
 
     #[test]
@@ -513,10 +638,10 @@ pub(crate) mod tests {
             (Role::Footnote, true, "١ الفرند : جوهر"),
             (Role::Footnote, true, "٢ بلا موضع"),
         ];
-        let Book { body: x, .. } = document(&[page(&verse[..3])]);
+        let Writer { body: x, .. } = document(&[page(&verse[..3])]);
         assert!(x.contains(r#"جودة الصقل</w:t></w:r><w:r><w:rPr><w:rStyle w:val="FootnoteReference"/><w:rtl/></w:rPr><w:footnoteReference w:id="1"/></w:r>"#), "{x}");
         // The second note has no place in the text, so the book's own numbers are kept.
-        let Book { body: x, notes, .. } = document(&[page(&verse), page(&verse[..2])]);
+        let Writer { body: x, notes, .. } = document(&[page(&verse), page(&verse[..2])]);
         assert_eq!((x.matches("<w:tbl>").count(), x.matches("</w:tbl>").count()), (2, 2));
         assert!(x.contains(r#"جودة الصقل</w:t></w:r><w:r><w:rPr><w:rStyle w:val="FootnoteReference"/><w:rtl/></w:rPr><w:footnoteReference w:customMarkFollows="1" w:id="1"/><w:t>١</w:t></w:r>"#), "{x}");
         assert!(notes.contains("الفرند : جوهر") && !x.contains("جوهر"));

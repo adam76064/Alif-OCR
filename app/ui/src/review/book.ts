@@ -3,6 +3,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { app, guard, problem, w, watch, type Reader, type Work } from "../app.svelte.ts";
+import { saveText } from "../book/state.svelte.ts";
 import { agreeTo } from "../consent.js";
 import { p } from "../pages/state.svelte.ts";
 import { lookAgain, lookOver } from "./checks.ts";
@@ -21,6 +22,7 @@ export const unread = () => (r.book ? r.book.pages.filter((p) => p.wanted).lengt
 export const openBook = guard(async (path: string) => {
   if (r.book?.path !== path) {
     await saveTyping();
+    await saveText();
     await openAndShow(path);
   }
   if (r.book) app.screen = "review";
@@ -29,6 +31,7 @@ export const openBook = guard(async (path: string) => {
 export async function closeBook() {
   if (!r.book) return;
   await saveTyping();
+  await saveText();
   await invoke("close_book");
   forgetBook();
 }
@@ -40,7 +43,7 @@ export function forgetBook() {
   empty();
   r.book = app.open = null;
   say(null);
-  if (app.screen === "review" || app.screen === "pages") app.screen = "library";
+  if (app.screen !== "settings") app.screen = "library";
 }
 
 function empty() {
@@ -180,6 +183,7 @@ export async function follow() {
   listen("queue", followQueue);
   listen("closing", async () => {
     await guard(saveTyping)();
+    await guard(saveText)();
     await invoke("quit");
   });
   // The window can be reloaded while a book is open, and a book can be given to the program at its start.

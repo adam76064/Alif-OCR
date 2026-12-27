@@ -4,6 +4,7 @@
 pub mod bidi;
 pub mod blocks;
 pub mod checks;
+pub mod flow;
 pub mod geom;
 pub mod hadith;
 pub mod headers;
@@ -20,6 +21,7 @@ pub mod spelling;
 pub mod table;
 pub mod verse;
 
+pub use flow::Flow;
 pub use geom::BBox;
 pub use model::{Align, Better, Cell, Line, Page, Role};
 pub use notes::{link_notes, Note, PageText};

@@ -1,3 +1,4 @@
+use crate::book::{Details, Options};
 use alif_core::table::cell_of;
 use alif_core::{Cell, Page, Role};
 use anyhow::Result;
@@ -6,6 +7,8 @@ use serde::Serialize;
 #[derive(Serialize)]
 struct Book<'a> {
     title: &'a str,
+    #[serde(flatten)]
+    details: &'a Details,
     pages: Vec<BookPage<'a>>,
 }
 
@@ -21,7 +24,10 @@ struct BookPage<'a> {
 
 #[derive(Serialize)]
 struct BookLine<'a> {
-    text: &'a str,
+    text: String,
+    /// Left and right of every word on the page picture, when they are known.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    words: Vec<BookWord<'a>>,
     kind: Role,
     starts_paragraph: bool,
     /// Left, top, right and bottom in the page picture, in pixels.
@@ -35,15 +41,36 @@ struct BookLine<'a> {
     cell: Option<Cell>,
 }
 
-pub fn json(title: &str, pages: &[Page]) -> Result<String> {
+#[derive(Serialize)]
+struct BookWord<'a> {
+    text: &'a str,
+    left: f32,
+    right: f32,
+}
+
+/// The words of a line with their places, which are known for the words as they were read.
+fn words(line: &alif_core::Line) -> Vec<BookWord<'_>> {
+    let texts: Vec<&str> = line.text.split_whitespace().collect();
+    if texts.len() != line.words.len() {
+        return Vec::new();
+    }
+    let word = |(text, &(left, right)): (_, &(f32, f32))| BookWord { text, left: round(left), right: round(right) };
+    texts.into_iter().zip(&line.words).map(word).collect()
+}
+
+/// Whole hundredths, so numbers do not carry digits that mean nothing.
+fn round(v: f32) -> f32 {
+    (v * 100.0).round() / 100.0
+}
+
+/// The pages with their places in the book, counted from 1.
+pub fn json(title: &str, details: &Details, pages: &[(u32, Page)], options: &Options) -> Result<String> {
     let line = |l: &alif_core::Line| {
         let b = &l.bbox;
-        // Whole hundredths, so numbers do not carry digits that mean nothing.
-        let round = |v: f32| (v * 100.0).round() / 100.0;
         (round(b.x0), round(b.y0), round(b.x1), round(b.y1), round(l.confidence))
     };
-    let pages = pages.iter().map(|p| BookPage {
-        number: p.index + 1,
+    let pages = pages.iter().map(|(number, p)| BookPage {
+        number: *number,
         width: p.width,
         height: p.height,
         lines: p
@@ -52,7 +79,8 @@ pub fn json(title: &str, pages: &[Page]) -> Result<String> {
             .map(|l| {
                 let (x0, y0, x1, y1, confidence) = line(l);
                 BookLine {
-                    text: &l.text,
+                    text: options.text(&l.text),
+                    words: words(l),
                     kind: l.role,
                     starts_paragraph: l.starts_paragraph,
                     r#box: [x0, y0, x1, y1],
@@ -63,5 +91,5 @@ pub fn json(title: &str, pages: &[Page]) -> Result<String> {
             })
             .collect(),
     });
-    Ok(serde_json::to_string_pretty(&Book { title, pages: pages.collect() })?)
+    Ok(serde_json::to_string_pretty(&Book { title, details, pages: pages.collect() })?)
 }

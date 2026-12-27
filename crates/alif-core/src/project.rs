@@ -11,6 +11,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 mod arrange;
+mod text;
 
 /// 2 added `line.doubts`, 3 added `page.wanted`, 4 added `line.align`, `line.bold` and undo for them,
 /// 5 added `line.cell`, `edit.old_page` and lines out of use, whose position is -1,
@@ -293,8 +294,11 @@ impl Project {
         let waits = if format < 3 { "engine IS NULL AND error IS NULL" } else { "wanted IS NOT NULL" };
         let doubts = if format < 2 { "0" } else { "json_array_length(doubts)" };
         let there = if format < 12 { "" } else { "WHERE position >= 0" };
-        let open =
-            if format < 11 { "" } else { "AND doubts <> '[]' AND page_id NOT IN (SELECT id FROM page WHERE done OR position < 0)" };
+        let open = if format < 11 {
+            ""
+        } else {
+            "AND doubts <> '[]' AND page_id NOT IN (SELECT id FROM page WHERE done OR position < 0)"
+        };
         let query = format!(
             "SELECT (SELECT value FROM meta WHERE key = 'title'),
                     COUNT(*), COALESCE(SUM({waits}), 0), COALESCE(SUM(error IS NOT NULL), 0),
@@ -456,8 +460,9 @@ impl Project {
     /// The words inside a page of a digital PDF. Empty for a scan, and where the page was moved or turned since.
     pub fn printed_words(&self, page_id: i64) -> Result<Vec<PrintedWord>> {
         let (words, shape): (Option<String>, String) =
-            self.db
-                .query_row("SELECT printed, shape FROM page WHERE id = ?1", [page_id], |r| Ok((r.get(0)?, r.get(1)?)))?;
+            self.db.query_row("SELECT printed, shape FROM page WHERE id = ?1", [page_id], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })?;
         if !Shape::parse(&shape).same_place(&Shape::default()) {
             return Ok(Vec::new());
         }
@@ -777,7 +782,8 @@ impl Project {
             let mut there = 0;
             let mut places = BTreeMap::new();
             for (page, old, new) in &pages {
-                let (from, to) = if on { (old.as_deref(), Some(new.as_str())) } else { (Some(new.as_str()), old.as_deref()) };
+                let (from, to) =
+                    if on { (old.as_deref(), Some(new.as_str())) } else { (Some(new.as_str()), old.as_deref()) };
                 there += arrange::put_page(&tx, *page, from, to, &mut places)?;
             }
             arrange::put_order(&tx, &places)?;
@@ -1265,7 +1271,15 @@ mod tests {
         p.set_page_result(page, "test", &[Line { role: Role::Figure, ..line("") }]).unwrap();
         let id = p.page(page).unwrap().lines[0].id;
         let better = |p: &Project| p.page(page).unwrap().lines[0].better;
-        let new = |image: &[u8], width| NewPage { image: image.into(), width, height: 3, error: None, printed: vec![], shape: Shape::default(), sideways: false };
+        let new = |image: &[u8], width| NewPage {
+            image: image.into(),
+            width,
+            height: 3,
+            error: None,
+            printed: vec![],
+            shape: Shape::default(),
+            sideways: false,
+        };
         p.set_picture(id, Some(&new(b"first", 4))).unwrap();
         p.set_picture(id, Some(&new(b"second", 5))).unwrap();
         p.set_picture(id, None).unwrap();

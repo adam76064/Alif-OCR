@@ -142,6 +142,7 @@ export const linesOf = (block: number): Line[] => {
 const address = (name: string, id: number) =>
   `${convertFileSrc(name, "page")}?${encodeURIComponent(r.book?.path ?? "")}&${Object.values(info(id)?.shape ?? {}).join()}`;
 export const scanOf = (id: number) => `${convertFileSrc(`scan-${id}`, "page")}?${encodeURIComponent(r.book?.path ?? "")}`;
+export const pictureOf = (id: number) => address(String(id), id);
 export const thumb = (id: number) => address(`thumb-${id}`, id);
 export const ownPicture = (id: number) => address(`picture-${id}`, 0);
 export const partOf = (id: number, b: Box) => address(`part-${[id, b.x0, b.y0, b.x1, b.y1].map(Math.round).join("-")}`, id);
@@ -150,7 +151,7 @@ export const partOf = (id: number, b: Box) => address(`part-${[id, b.x0, b.y0, b
 const pictures = new Map<string, Promise<string>>();
 
 function load(id: number): Promise<string> {
-  const from = address(String(id), id);
+  const from = pictureOf(id);
   const kept = pictures.get(from) ?? fetch(from).then(async (answer) => URL.createObjectURL(await answer.blob()));
   pictures.delete(from);
   pictures.set(from, kept);
@@ -169,7 +170,7 @@ export async function showPicture() {
   const page = info();
   if (!page || page.stale) return;
   const { id } = page;
-  const from = address(String(id), id);
+  const from = pictureOf(id);
   if (from === pictured && r.picture) return;
   pictured = from;
   const picture = await load(id);

@@ -168,13 +168,13 @@ fn has_letters(text: &str) -> bool {
 /// `text` with the punctuation and the lone numbers of `other`, wherever the two agree on the words around them.
 fn with_signs(text: &str, other: &[&str]) -> String {
     let words: Vec<&str> = text.split_whitespace().filter(|w| !letters(w).is_empty()).collect();
-    let a: Vec<String> = words.iter().map(|w| letters(w)).collect();
+    let a: Vec<String> = words.iter().map(|w| without_note(&letters(w)).to_owned()).collect();
     if words.is_empty() {
         return text.to_owned();
     }
     // Signs alone must not be taken for words that agree.
     let places: Vec<usize> = (0..other.len()).filter(|&j| !letters(other[j]).is_empty()).collect();
-    let b: Vec<String> = places.iter().map(|&j| letters(other[j])).collect();
+    let b: Vec<String> = places.iter().map(|&j| without_note(&letters(other[j])).to_owned()).collect();
     let mut pairs = common(&a, &b);
     pairs.push((words.len(), places.len()));
     let mut out: Vec<String> = Vec::new();
@@ -248,12 +248,24 @@ fn is_stray(words: &[&str], before: Option<&String>, at_end: bool) -> bool {
     !word.chars().any(char::is_numeric) && (word.chars().count() == 1 || again)
 }
 
+/// An Arabic word without the number of a footnote that is printed right after it, as in «العرب٢».
+fn without_note(word: &str) -> &str {
+    let rest = word.trim_end_matches(char::is_numeric);
+    // More digits are a year or an amount.
+    let short = word[rest.len()..].chars().count() < 3;
+    if short && rest.chars().any(char::is_alphabetic) && is_rtl(rest) {
+        rest
+    } else {
+        word
+    }
+}
+
 /// `word` with the signs that `other` has before and after its letters. Brackets come only from `other`.
 fn with_ends(word: &str, other: &str) -> String {
     fn parts(word: &str) -> (&str, &str, &str) {
         let sign = |c: char| !c.is_alphanumeric() && !is_mark(c) && c != 'ـ';
         let rest = word.trim_start_matches(sign);
-        let core = rest.trim_end_matches(sign);
+        let core = without_note(rest.trim_end_matches(sign)).trim_end_matches(sign);
         (&word[..word.len() - rest.len()], core, &rest[core.len()..])
     }
     let ((before, core, after), (other_before, _, other_after)) = (parts(word), parts(other));
@@ -285,6 +297,7 @@ mod tests {
         assert_eq!(mended("هذا كلام طويل آخر", "هذا (كلم آخر"), "هذا كلام طويل آخر");
         assert_eq!(mended("قال تعالى كلام طويل آخر", "قال تعالى (٢) كلمطويل آخر"), "قال تعالى (٢) كلام طويل آخر");
         assert_eq!(without_echoes("الرحمن ن الرحيم", &["الوحس", "الرحيم"]), "الرحمن الرحيم");
+        assert_eq!(mended("سيد العَرَبْ هنا العدد 12", "سيد العرب٢ هنا، العدد 12"), "سيد العَرَبْ٢ هنا، العدد 12");
         assert_eq!(mended("لا شيء", "كلمة أخرى"), "لا شيء");
         assert_eq!(mended("اركبوا فيها بسم الله", "﴿اركبو قيها يسم﴾"), "﴿اركبوا فيها بسم الله﴾");
         // A sign before a word that the two read differently.

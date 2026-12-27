@@ -1,0 +1,24 @@
+name: Something went wrong / مشكلة
+description: Tell us in Arabic or English. اكتب بالعربية أو الإنجليزية.
+body:
+  - type: markdown
+    attributes:
+      value: "Everything here is public. ما تكتبه هنا يراه الجميع، فلا ترفق صفحات خاصة."
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect? / ماذا حدث، وماذا كنت تتوقع؟
+      description: The steps, and a picture of the window or the page if you may share it. الخطوات، مع صورة إن أمكن.
+    validations: { required: true }
+  - type: input
+    id: version
+    attributes:
+      label: Version / الإصدار
+      description: Under Settings, About. من الإعدادات، حول البرنامج.
+      placeholder: 0.2.0-beta.1
+    validations: { required: true }
+  - type: input
+    id: computer
+    attributes:
+      label: Computer / الجهاز
+      placeholder: Windows 11, 8 GB

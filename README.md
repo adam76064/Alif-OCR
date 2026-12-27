@@ -1,5 +1,7 @@
 # Alif-OCR
 
+[بالعربية](README.ar.md)
+
 A free, light, Arabic-first OCR app for Windows, Linux and Mac. It turns scanned books and
 documents into text you can review and edit, then saves them as Word, searchable PDF, EPUB, text or JSON files. It runs on your own
 computer. Nothing is sent anywhere unless you choose one of these readers:
@@ -11,33 +13,50 @@ computer. Nothing is sent anywhere unless you choose one of these readers:
   the Mac's Keychain, or the Linux desktop's keyring) or, without those, in a file only you can read. You can set the most
   to pay in a month; it counts only models whose price the app knows.
 
-**Early development.** There is no release yet. Each upload is built for Windows, Linux and Macs with an Apple chip under
-[Actions](https://github.com/adam76064/Alif-OCR/actions/workflows/app.yml): open the newest one with a green tick and take
-a file at the bottom (you must be signed in to GitHub). The apps are not signed, so Windows and Mac warn once.
+![A page beside its text, with the doubtful words marked](docs/review-en.png)
+
+**This is a beta.** It works from a scan to a Word file, but expect rough edges, and keep your scans. Reports of what goes
+wrong are very welcome: see [Testing the beta](#testing-the-beta).
 
 ## Installing it
 
-GitHub packs each download in a .zip file. Unpack it first, then:
+Take the file for your computer from the [releases page](https://github.com/adam76064/Alif-OCR/releases):
 
-- **Windows:** `Alif-OCR-Windows-installer` has a setup file. It installs the app for you alone and needs no administrator.
-  At the warning, choose "More info", then "Run anyway". To run it without installing, take `Alif-OCR-Windows` instead,
-  and start `Alif-OCR.exe` in its folder.
-- **Linux:** `Alif-OCR-Linux-installer` has a .deb package for Ubuntu 22.04, Debian 12 and later, and an .AppImage that
-  runs elsewhere once you allow it to (`chmod +x`). `Alif-OCR-Linux` is a plain folder; it needs WebKitGTK 4.1:
-  `libwebkit2gtk-4.1-0` on Ubuntu and Debian, `webkit2gtk4.1` on Fedora, `webkit2gtk-4.1` on Arch.
-- **Mac:** open the .dmg file in `Alif-OCR-Mac` and drag Alif-OCR to Applications. After the warning at its first start,
-  open System Settings, Privacy & Security, and choose "Open Anyway".
+| Computer | File | Then |
+| --- | --- | --- |
+| Windows 10 or 11 | `…_x64-setup.exe` | Open it. It installs the app for you alone and needs no administrator |
+| Windows, without installing | `Alif-OCR-Windows-no-install.zip` | Unpack it and start `Alif-OCR.exe` in its folder |
+| Ubuntu 22.04, Debian 12 or later | `…_amd64.deb` | Open it with the software centre, or `sudo apt install ./` and its name |
+| Other Linux | `…_amd64.AppImage` | Allow it to run (`chmod +x`) and start it |
+| Mac with an Apple chip, macOS 13.4 or later | `Alif-OCR-Mac.dmg` | Open it and drag Alif-OCR to Applications |
+
+The app is not signed, so Windows and Mac warn the first time. On Windows choose "More info", then "Run anyway". On a Mac
+open System Settings, Privacy & Security, and choose "Open Anyway". It is made for computers from 4 GB of memory, without a graphics card.
+
+New here? The empty library offers two sample pages and a short tour, and F1 opens the help.
 
 Once installed, a double click on a book (`.alif`) opens it in the app. A newer version is installed over the older one and
 keeps your books and settings.
 
-Without the installer, keep the files in the folder together. Your books are saved in `Alif-OCR` in your Documents folder, or in your home folder
-if there is no Documents folder. You can choose another folder in the settings.
-
-New here? The empty library offers two sample pages and a short tour, and F1 opens the help.
+Your books are saved in `Alif-OCR` in your Documents folder, or in your home folder if there is no Documents folder. You can choose another folder in the settings.
 
 The app looks for a new version only if you turn that on or press the button under Settings, About. It asks GitHub for the
 newest number and opens the download page; it changes nothing by itself.
+
+## Testing the beta
+
+Try it with your own books, above all old, vowelled or badly scanned ones, and tell us what went wrong in an
+[issue](https://github.com/adam76064/Alif-OCR/issues/new/choose), in Arabic or English. Issues are public, so add only pages
+that you may share. These things help most:
+
+- pages that are read badly, or in the wrong order
+- Word files that look wrong in Microsoft Word
+- how long a page takes, and on which computer
+- anything in the window that is unclear
+
+Known limits: pages in the preview can break elsewhere than in Word; Word fills in the page numbers of the contents when
+the file is opened; what you change on the Book screen does not go into the searchable PDF; handwriting is read poorly
+without an online reader.
 
 ## Languages
 
@@ -63,7 +82,7 @@ The window needs [Node](https://nodejs.org) 22.18 or later and
 
 To make an installer, put `models`, `runtime`, `NOTICE`, `LICENSE` and the program `alif-screen-ai` in a folder `installer-files`, build
 the app as above and run, in `app/src-tauri`, `../ui/node_modules/.bin/tauri bundle --config installer.json`. A tag such as
-`v0.2.0` builds everything and makes a draft release, which stays hidden until someone publishes it.
+`v0.2.0`, or `v0.2.0-beta.1` for a beta, builds everything and makes a draft release, which stays hidden until someone publishes it.
 
 ## Parts
 
@@ -115,6 +134,8 @@ changed the same words, the words of the Book screen win. It does not work the o
 search and the JSON data, which are made from the pages, do not get what was changed only here.
 
 ## The files
+
+![Choosing the files, with a preview](docs/export-en.png)
 
 The Export screen makes a Word file, a PDF you can search, an EPUB, plain text, JSON data and page pictures, several
 at once if you like, and shows what they will look like. In Word the text can flow freely or keep the pages of the

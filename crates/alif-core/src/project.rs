@@ -310,6 +310,19 @@ impl Project {
         })?)
     }
 
+    /// The readers that pages still wait for. Like `summary`, this also understands books from earlier versions.
+    pub fn waits(&self) -> Result<Vec<Reader>> {
+        let format: i64 = self.db.pragma_query_value(None, "user_version", |r| r.get(0))?;
+        let query = if format < 3 {
+            "SELECT 'offline' WHERE EXISTS (SELECT 1 FROM page WHERE engine IS NULL AND error IS NULL)"
+        } else {
+            "SELECT DISTINCT wanted FROM page WHERE wanted IS NOT NULL AND position >= 0"
+        };
+        let mut q = self.db.prepare(query)?;
+        let readers = q.query_map([], |r| Ok(Reader::parse(&r.get::<_, String>(0)?)))?;
+        Ok(readers.collect::<rusqlite::Result<_>>()?)
+    }
+
     pub fn set_title(&mut self, title: &str) -> Result<()> {
         self.db.execute("UPDATE meta SET value = ?1 WHERE key = 'title'", [title])?;
         Ok(())
@@ -1297,6 +1310,55 @@ mod tests {
         assert_eq!(better(&p), None);
     }
 
+    /// Takes from a book what later versions added, down to the given format.
+    fn make_older(p: &Project, format: i64) {
+        let added = [
+            (12, "DROP INDEX page_list; DROP INDEX line_doubts; DROP TABLE scan;
+                  ALTER TABLE page DROP COLUMN scan; ALTER TABLE page DROP COLUMN shape;
+                  ALTER TABLE page DROP COLUMN stale; ALTER TABLE page DROP COLUMN sideways;"),
+            (11, "ALTER TABLE line DROP COLUMN words; ALTER TABLE line DROP COLUMN touched;
+                  ALTER TABLE page DROP COLUMN done; ALTER TABLE page DROP COLUMN settled;
+                  ALTER TABLE page DROP COLUMN thumb; DROP TABLE step;
+                  CREATE TABLE edit (id INTEGER PRIMARY KEY, line_id INTEGER, old_text TEXT, old_reviewed INTEGER,
+                                     old_format TEXT, batch INTEGER, old_page TEXT);"),
+            (9, "ALTER TABLE line DROP COLUMN better; DROP TABLE picture;"),
+            (8, "ALTER TABLE line DROP COLUMN vowelled;"),
+            (7, "ALTER TABLE line DROP COLUMN guesses;"),
+            (6, "ALTER TABLE page DROP COLUMN printed;"),
+            (5, "ALTER TABLE line DROP COLUMN cell; ALTER TABLE edit DROP COLUMN old_page;"),
+            (4, "ALTER TABLE line DROP COLUMN align; ALTER TABLE line DROP COLUMN bold;
+                 ALTER TABLE edit DROP COLUMN old_format; ALTER TABLE edit DROP COLUMN batch;"),
+            (3, "ALTER TABLE page DROP COLUMN wanted;"),
+            (2, "ALTER TABLE line DROP COLUMN doubts;"),
+        ];
+        for (_, back) in added.iter().filter(|(since, _)| *since > format) {
+            p.db.execute_batch(back).unwrap();
+        }
+        p.db.pragma_update(None, "user_version", format).unwrap();
+    }
+
+    #[test]
+    fn the_library_can_look_into_books_of_every_earlier_version() {
+        let dir = tempfile::tempdir().unwrap();
+        for format in 1..=FORMAT {
+            let path = dir.path().join(format!("{format}.alif"));
+            let mut p = Project::create(&path, "كتاب").unwrap();
+            let read = p.add_page(b"1", 1, 1, Reader::Offline).unwrap();
+            p.set_page_result(read, "test", &[line("أ")]).unwrap();
+            p.add_page(b"2", 1, 1, Reader::Lens).unwrap();
+            make_older(&p, format);
+            drop(p);
+            let look = Project::look(&path).unwrap();
+            let seen = look.summary().unwrap();
+            assert_eq!((seen.pages, seen.waiting), (2, 1), "format {format}");
+            assert_eq!(look.note("any").unwrap(), None);
+            let reader = if format < 3 { Reader::Offline } else { Reader::Lens };
+            assert_eq!(look.waits().unwrap(), [reader], "format {format}");
+            drop(look);
+            assert_eq!(Project::open(&path).unwrap().waits().unwrap(), [reader], "format {format}, opened");
+        }
+    }
+
     #[test]
     fn a_book_from_the_first_version_still_opens() {
         let dir = tempfile::tempdir().unwrap();
@@ -1305,17 +1367,7 @@ mod tests {
         let page = p.add_page(b"1", 1, 1, Reader::Offline).unwrap();
         p.set_page_result(page, "test", &[line("أ")]).unwrap();
         p.add_page(b"2", 1, 1, Reader::Lens).unwrap();
-        p.db.execute_batch(
-            "DROP INDEX page_list; DROP INDEX line_doubts;
-             ALTER TABLE line DROP COLUMN doubts; ALTER TABLE line DROP COLUMN guesses; ALTER TABLE line DROP COLUMN vowelled; ALTER TABLE line DROP COLUMN better; DROP TABLE picture; ALTER TABLE page DROP COLUMN wanted;
-             ALTER TABLE page DROP COLUMN printed;
-             ALTER TABLE line DROP COLUMN align; ALTER TABLE line DROP COLUMN bold;
-             ALTER TABLE line DROP COLUMN cell; ALTER TABLE line DROP COLUMN words; ALTER TABLE line DROP COLUMN touched;
-             ALTER TABLE page DROP COLUMN done; ALTER TABLE page DROP COLUMN settled; ALTER TABLE page DROP COLUMN thumb;
-             ALTER TABLE page DROP COLUMN scan; ALTER TABLE page DROP COLUMN shape; ALTER TABLE page DROP COLUMN stale; ALTER TABLE page DROP COLUMN sideways; DROP TABLE scan;
-             DROP TABLE step; CREATE TABLE edit (id INTEGER PRIMARY KEY, line_id INTEGER, old_text TEXT, old_reviewed INTEGER); PRAGMA user_version = 1;",
-        )
-        .unwrap();
+        make_older(&p, 1);
         drop(p);
         for _ in 0..2 {
             let p = Project::open(&path).unwrap();

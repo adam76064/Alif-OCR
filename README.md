@@ -67,6 +67,17 @@ ScreenAI belongs to Google and is not part of Alif-OCR. If the choice does not
 show, open `chrome://components` in Chrome and press "Check for update" under "Screen AI". It has no official
 way for other programs to use it, so an update of Chrome can stop this. The app then goes on with its own reader.
 
+## Checking the text
+
+The page and its text stand side by side, line under line, or one doubtful word at a time. Click a word on either side
+to see it on both. Doubtful words are marked: F8 goes to the next, Alt and a number takes a suggestion, Alt+0 keeps the
+word. "Fix everywhere" corrects the same doubt in the whole book, after a look at each place. Blocks and lines can be
+moved, joined, split, or read again, also with another reader. "This page" compares two readers line by line. Everything can be undone,
+also after closing the book.
+
+A book from an earlier version is brought up to date when it is opened. A copy of it stays in the folder `Backup`
+beside it.
+
 ## Tashkeel
 
 The app can add tashkeel, only when you ask: to a paragraph or a page in the window, or to a whole book with

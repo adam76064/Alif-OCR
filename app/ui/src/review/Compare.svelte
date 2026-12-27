@@ -5,7 +5,7 @@
   import { problem, w, type Reader } from "../app.svelte.ts";
   import { agreeTo } from "../consent.js";
   import Dialog from "../Dialog.svelte";
-  import { lookAgain } from "./checks.ts";
+  import { findings, lookAgain } from "./checks.ts";
   import Crop from "./Crop.svelte";
   import type { Box } from "./spots.ts";
   import { info, inTurn, r, reload, saveTyping } from "./state.svelte.ts";
@@ -40,8 +40,9 @@
   const take = inTurn(async () => {
     const { id } = r.page!;
     const lines = $state.snapshot(rows!.filter((_, i) => taken[i]));
+    // First this, so that Undo takes back the lines first.
+    if (findings(info()!).some((f) => f.name === "hard")) await invoke("settle_finding", { id, name: "hard" });
     if (lines.length) await invoke("take", { id, lines });
-    await invoke("settle_finding", { id, name: "hard" });
     close();
     await reload([id]);
     lookAgain([id]);

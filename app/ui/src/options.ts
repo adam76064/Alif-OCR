@@ -81,6 +81,7 @@ export const KEYS: [string, string][] = [
   ["1 – 3 / Enter", "keySingle"],
   ["Ctrl D", "keyDone"],
   ["Ctrl PgUp / PgDn", "keyPages"],
+  ["← → Shift Del", "keySheets"],
   ["Ctrl B", "keyBold"],
   ["Ctrl F", "replace"],
   ["Ctrl Z", "undo"],

@@ -2,6 +2,7 @@
 //! The Alif-OCR window. Screens are in `app/ui`; the work is done by the crates.
 
 mod library;
+mod pages;
 mod queue;
 mod reading;
 mod review;
@@ -18,7 +19,7 @@ use alif_core::{BBox, NewPage, Page, Project};
 use alif_export::{save_book, Kind};
 use alif_ocr::{
     choose_font, chosen_font, clean_files, count_pages, fetch_hadiths, find_folder, has_screen_ai, make_picture,
-    make_table, plan_files, read_offline, turn_page, unopened, AiSettings, Fonts, PageRange, Reader, Runtime, Service,
+    make_table, plan_files, read_offline, redraw_all, unopened, AiSettings, Fonts, PageRange, Reader, Runtime, Service,
     Steps, Vowels, CORRECT_VERSES, PRICES,
 };
 use anyhow::{anyhow, bail, ensure, Context, Result};
@@ -277,12 +278,6 @@ fn pages_in(files: Vec<PathBuf>) -> Answer<usize> {
     find_folder("runtime", "ALIF_RUNTIME").and_then(|runtime| count_pages(&files, &runtime)).map_err(text)
 }
 
-/// Turns a page a quarter to the right and reads it again on this computer.
-#[tauri::command]
-fn turn(app: AppHandle, id: i64) -> Answer<()> {
-    App::read_now(&app, |project| turn_page(project, id))
-}
-
 /// Cleans files and saves them without reading them. Books wait until it is done.
 #[tauri::command]
 fn clean(app: AppHandle, files: Vec<PathBuf>, steps: Steps, to: PathBuf) {
@@ -406,8 +401,9 @@ fn book(app: State<App>) -> Answer<BookInfo> {
     })
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn page(app: State<App>, id: i64) -> Answer<PageView> {
+    pages::draw(&app, id)?;
     app.with(|b| {
         let page = b.project.page(id)?;
         let count = page.lines.iter().filter_map(cell_of).map(|c| c.table + 1).max().unwrap_or(0);
@@ -658,13 +654,16 @@ fn set_font(app: State<App>, name: Option<String>) -> Answer<()> {
     app.with(|b| choose_font(&mut b.project, name.as_deref()))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn export(app: State<App>, path: PathBuf, font: Option<String>) -> Answer<()> {
-    app.with(|b| save_book(&b.project, &path, font.as_deref()))
+    app.with(|b| {
+        redraw_all(&mut b.project, &mut |_, _| true)?;
+        save_book(&b.project, &path, font.as_deref())
+    })
 }
 
 /// A page is asked for by its number, and other pictures by a word and a number: "thumb-" for a small one of a page,
-/// "picture-" for one put in by a person, "part-" for a part of a page.
+/// "picture-" for one put in by a person, "scan-" for the scan of a page, "part-" for a part of a page.
 fn picture(app: &App, path: &str) -> tauri::http::Response<Vec<u8>> {
     let path = path.trim_start_matches('/');
     let (kind, id) = path.split_once('-').unwrap_or(("page", path));
@@ -674,7 +673,8 @@ fn picture(app: &App, path: &str) -> tauri::http::Response<Vec<u8>> {
         "part" => review::part(app, what),
         "thumb" => review::thumb(app, id),
         "picture" => app.with(|b| b.project.picture(id)),
-        _ => app.with(|b| b.project.image(id)),
+        "scan" => app.with(|b| b.project.scan(id)),
+        _ => pages::draw(app, id).and_then(|()| app.with(|b| b.project.image(id))),
     };
     let answer = tauri::http::Response::builder();
     match image {
@@ -755,7 +755,14 @@ fn main() {
             set_ai,
             forget_ai,
             pages_in,
-            turn,
+            pages::set_order,
+            pages::set_shapes,
+            pages::split_pages,
+            pages::turn,
+            pages::find_fold,
+            pages::find_shape,
+            pages::try_shape,
+            pages::add_pages,
             clean,
             stop_cleaning,
             close_book,

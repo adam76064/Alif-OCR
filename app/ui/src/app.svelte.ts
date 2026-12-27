@@ -45,7 +45,7 @@ export type Library = {
 };
 /** Something told in a strip under the top bar, with a bar when it takes a while. */
 export type Note = { text: string; done?: number; total?: number; stop?: () => void } | null;
-export type Screen = "library" | "review" | "settings";
+export type Screen = "library" | "pages" | "review" | "settings";
 
 export const app = $state({
   settings: {} as Settings,
@@ -64,6 +64,8 @@ export const app = $state({
   hasScreenAi: false,
   /** Files a new book is about to be made from. */
   files: null as string[] | null,
+  /** They are for the open book, not for a new one. */
+  adding: false,
   finder: false,
 });
 

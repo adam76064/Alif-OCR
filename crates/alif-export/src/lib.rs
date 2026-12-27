@@ -91,7 +91,7 @@ mod tests {
         let picture = Line { role: Role::Figure, ..Line::new(BBox::new(0., 0., 50., 50.), "") };
         book.set_page_result(page, "test", &[picture]).unwrap();
         let line = book.page(page).unwrap().lines[0].id;
-        let new = NewPage { image: b"better".into(), width: 200, height: 100, error: None, printed: vec![] };
+        let new = NewPage { image: b"better".into(), width: 200, height: 100, error: None, printed: vec![], shape: Default::default(), sideways: false };
         book.set_picture(line, Some(&new)).unwrap();
         for (name, inside) in [("a.docx", "word/media/picture1.jpg"), ("a.epub", "OEBPS/picture1.jpg")] {
             let path = dir.path().join(name);

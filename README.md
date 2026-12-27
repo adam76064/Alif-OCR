@@ -67,6 +67,13 @@ ScreenAI belongs to Google and is not part of Alif-OCR. If the choice does not
 show, open `chrome://components` in Chrome and press "Check for update" under "Screen AI". It has no official
 way for other programs to use it, so an update of Chrome can stop this. The app then goes on with its own reader.
 
+## Arranging the pages
+
+"Pages" shows all pages of a book: drag them into another order, turn or delete them, or add more files. Beside them is
+one page with the tools to split facing pages, straighten, crop and clean it, for that page or for many at once. The
+scans themselves are kept in the book, so all of this can be changed again later. When a page looks different after it was
+read, it is read again, and Undo brings its text back. Pages that seem to lie on their side are pointed out.
+
 ## Checking the text
 
 The page and its text stand side by side, line under line, or one doubtful word at a time. Click a word on either side

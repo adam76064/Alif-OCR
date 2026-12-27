@@ -4,6 +4,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { app, guard, problem, w, watch, type Reader, type Work } from "../app.svelte.ts";
 import { agreeTo } from "../consent.js";
+import { p } from "../pages/state.svelte.ts";
 import { lookAgain, lookOver } from "./checks.ts";
 import { info, r, reload, saveTyping, say, show, type BookInfo } from "./state.svelte.ts";
 
@@ -39,11 +40,14 @@ export function forgetBook() {
   empty();
   r.book = app.open = null;
   say(null);
-  if (app.screen === "review") app.screen = "library";
+  if (app.screen === "review" || app.screen === "pages") app.screen = "library";
 }
 
 function empty() {
-  Object.assign(r, { page: null, picture: null, line: null, word: null, chosen: [], area: null, marking: null, panel: null, checks: {}, hadiths: {}, turned: {} });
+  Object.assign(r, { page: null, picture: null, line: null, word: null, chosen: [], area: null, marking: null, panel: null, checks: {}, hadiths: {} });
+  p.draft = null;
+  p.picked = [];
+  p.from = null;
 }
 
 /** Follows a new name of the book. */

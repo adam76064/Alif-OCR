@@ -18,7 +18,11 @@ export async function take(files: string[]) {
   const book = files.find((f) => endingOf(f) === "alif");
   if (book) return openBook(book);
   const known = files.filter((f) => PAGES.includes(endingOf(f)));
-  if (known.length) app.files = known;
+  if (known.length) {
+    // On the pages of a book they go into it.
+    app.adding = app.screen === "pages";
+    app.files = known;
+  }
   else toast(w("notThese"));
 }
 

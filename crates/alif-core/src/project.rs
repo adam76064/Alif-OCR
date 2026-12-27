@@ -3,19 +3,22 @@
 
 use crate::headers::titles_among_headers;
 use crate::verse::verse_starts;
-use crate::{Align, BBox, Better, Line, Page, Role};
+use crate::{Align, BBox, Better, Line, Page, Role, Shape};
 use anyhow::{bail, Context, Result};
 use rusqlite::{params, Connection, OpenFlags, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::Path;
 
+mod arrange;
+
 /// 2 added `line.doubts`, 3 added `page.wanted`, 4 added `line.align`, `line.bold` and undo for them,
 /// 5 added `line.cell`, `edit.old_page` and lines out of use, whose position is -1,
 /// 6 added `page.printed`, 7 added `line.guesses`, 8 added `line.vowelled`, 9 added `line.better` and `picture`,
 /// 10 lets a page wait for ScreenAI, 11 added `line.words`, `line.touched`, `page.done`, `page.settled` and
-/// `page.thumb`, and put `step`, which can also be done again, in the place of `edit`.
-const FORMAT: i64 = 11;
+/// `page.thumb`, and put `step`, which can also be done again, in the place of `edit`, 12 added `scan`, `page.scan`,
+/// `page.shape`, `page.stale`, `page.sideways` and pages out of use, whose position is below 0.
+const FORMAT: i64 = 12;
 
 /// Copies of older books go into this folder beside them before they are brought up to date.
 const BACKUP: &str = "Backup";
@@ -34,7 +37,11 @@ CREATE TABLE page (
     printed TEXT,
     done INTEGER NOT NULL DEFAULT 0,
     settled TEXT NOT NULL DEFAULT '[]',
-    thumb BLOB
+    thumb BLOB,
+    scan INTEGER,
+    shape TEXT NOT NULL DEFAULT '{}',
+    stale INTEGER NOT NULL DEFAULT 0,
+    sideways INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE line (
     id INTEGER PRIMARY KEY,
@@ -66,6 +73,17 @@ CREATE TABLE picture (
 );
 ";
 
+/// The scans of pages whose picture is not the scan as it is. `page.stale` tells that the picture has to be made
+/// from it again.
+const SCANS: &str = "
+CREATE TABLE scan (
+    id INTEGER PRIMARY KEY,
+    width INTEGER NOT NULL,
+    height INTEGER NOT NULL,
+    image BLOB NOT NULL
+);
+";
+
 /// What a person did, so that it can be taken back and done again. `lines` and `pages` hold an entry
 /// `[id, before, after]` for each that changed. A line that was not there before has no `before`.
 const STEPS: &str = "
@@ -80,7 +98,7 @@ CREATE TABLE step (
 
 /// What the list of pages is made of, so that it is read without passing through the pictures and every line.
 const INDEXES: &str = "
-CREATE INDEX page_list ON page(position, id, width, height, engine, error, wanted, done, settled);
+CREATE INDEX page_list ON page(position, id, width, height, engine, error, wanted, done, settled, scan, shape, stale, sideways);
 CREATE INDEX line_doubts ON line(page_id, position, doubts) WHERE reviewed = 0 AND doubts <> '[]';
 ";
 
@@ -91,8 +109,8 @@ const PUT_LINE: &str = "UPDATE line SET position = ?2 ->> 0, role = ?2 ->> 1, st
     align = ?2 ->> 3, bold = ?2 ->> 4, text = ?2 ->> 5, reviewed = ?2 ->> 6, doubts = ?2 ->> 7,
     confidence = ?2 ->> 8, vowelled = ?2 ->> 9, better = ?2 ->> 10, cell = ?2 ->> 11,
     x0 = ?2 ->> 12, y0 = ?2 ->> 13, x1 = ?2 ->> 14, y1 = ?2 ->> 15 WHERE id = ?1";
-const PAGE_STATE: &str = "json_array(done, settled)";
-const PUT_PAGE: &str = "UPDATE page SET done = ?2 ->> 0, settled = ?2 ->> 1 WHERE id = ?1";
+/// The same for a page. [`arrange::put_page`] puts it back.
+const PAGE_STATE: &str = "json_array(done, settled, position, shape, engine, error)";
 
 /// `line.touched`: a person or a correction changed the line, or a person said what kind of text it is.
 const TOUCHED: i64 = 1;
@@ -119,6 +137,13 @@ pub struct PageInfo {
     pub done: bool,
     /// What was found on the page and settled by the person. The window names these as it likes.
     pub settled: Vec<String>,
+    /// The scan the picture is made from, which facing pages share. `None` when the picture is the scan.
+    pub scan: Option<i64>,
+    pub shape: Shape,
+    /// The picture has to be made again.
+    pub stale: bool,
+    /// The page seems to lie on its side.
+    pub sideways: bool,
 }
 
 /// Where something was taken back or done again.
@@ -167,6 +192,10 @@ pub struct NewPage {
     pub error: Option<String>,
     /// The words inside a digital PDF.
     pub printed: Vec<PrintedWord>,
+    /// How the picture was made from its scan.
+    pub shape: Shape,
+    /// The page seems to lie on its side.
+    pub sideways: bool,
 }
 
 /// A word written inside a digital PDF, and its place on the page picture.
@@ -217,6 +246,7 @@ impl Project {
         prepare(&db)?;
         let tx = db.transaction()?;
         tx.execute_batch(SCHEMA)?;
+        tx.execute_batch(SCANS)?;
         tx.execute_batch(STEPS)?;
         tx.execute_batch(INDEXES)?;
         tx.pragma_update(None, "user_version", FORMAT)?;
@@ -262,13 +292,14 @@ impl Project {
         let format: i64 = self.db.pragma_query_value(None, "user_version", |r| r.get(0))?;
         let waits = if format < 3 { "engine IS NULL AND error IS NULL" } else { "wanted IS NOT NULL" };
         let doubts = if format < 2 { "0" } else { "json_array_length(doubts)" };
+        let there = if format < 12 { "" } else { "WHERE position >= 0" };
         let open =
-            if format < 11 { "" } else { "AND doubts <> '[]' AND page_id NOT IN (SELECT id FROM page WHERE done)" };
+            if format < 11 { "" } else { "AND doubts <> '[]' AND page_id NOT IN (SELECT id FROM page WHERE done OR position < 0)" };
         let query = format!(
             "SELECT (SELECT value FROM meta WHERE key = 'title'),
                     COUNT(*), COALESCE(SUM({waits}), 0), COALESCE(SUM(error IS NOT NULL), 0),
                     (SELECT COALESCE(SUM({doubts}), 0) FROM line WHERE reviewed = 0 AND position >= 0 {open})
-             FROM page"
+             FROM page {there}"
         );
         Ok(self.db.query_row(&query, [], |r| {
             Ok(Summary { title: r.get(0)?, pages: r.get(1)?, waiting: r.get(2)?, failed: r.get(3)?, doubts: r.get(4)? })
@@ -288,26 +319,38 @@ impl Project {
     pub fn add_page(&mut self, image: &[u8], width: u32, height: u32, reader: Reader) -> Result<i64> {
         self.db.execute(
             "INSERT INTO page (position, width, height, image, wanted)
-             VALUES ((SELECT COALESCE(MAX(position) + 1, 0) FROM page), ?1, ?2, ?3, ?4)",
+             VALUES ((SELECT MAX(COALESCE(MAX(position), -1), -1) + 1 FROM page), ?1, ?2, ?3, ?4)",
             params![width, height, image, reader.as_str()],
         )?;
         Ok(self.db.last_insert_rowid())
     }
 
-    /// Adds pages at the end and remembers `value` under `key`, all or nothing.
-    pub fn add_pages(&mut self, pages: &[NewPage], reader: Reader, key: &str, value: &str) -> Result<()> {
+    /// Adds the pages made from one scan at the end and remembers `value` under `key`, all or nothing. Without a
+    /// `scan` the picture of the page is the scan.
+    pub fn add_pages(
+        &mut self,
+        pages: &[NewPage],
+        scan: Option<&NewPage>,
+        reader: Reader,
+        key: &str,
+        value: &str,
+    ) -> Result<()> {
         let tx = self.db.transaction()?;
+        let scan = scan.map(|s| arrange::keep_scan(&tx, s)).transpose()?;
         for p in pages {
             tx.execute(
-                "INSERT INTO page (position, width, height, image, wanted, error, printed)
-                 VALUES ((SELECT COALESCE(MAX(position) + 1, 0) FROM page), ?1, ?2, ?3, ?4, ?5, ?6)",
+                "INSERT INTO page (position, width, height, image, wanted, error, printed, scan, shape, sideways)
+                 VALUES ((SELECT MAX(COALESCE(MAX(position), -1), -1) + 1 FROM page), ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
                 params![
                     p.width,
                     p.height,
                     p.image,
                     p.error.is_none().then(|| reader.as_str()),
                     p.error,
-                    (!p.printed.is_empty()).then(|| serde_json::to_string(&p.printed)).transpose()?
+                    (!p.printed.is_empty()).then(|| serde_json::to_string(&p.printed)).transpose()?,
+                    scan,
+                    p.shape.text(),
+                    p.sideways
                 ],
             )?;
         }
@@ -326,20 +369,6 @@ impl Project {
             Some(value) => self.db.execute("INSERT OR REPLACE INTO meta VALUES (?1, ?2)", [key, value])?,
             None => self.db.execute("DELETE FROM meta WHERE key = ?1", [key])?,
         };
-        Ok(())
-    }
-
-    /// Replaces a page's picture, such as one turned the right way up, and asks for it to be read.
-    pub fn replace_picture(&mut self, page_id: i64, new: &NewPage, reader: Reader) -> Result<()> {
-        let tx = self.db.transaction()?;
-        // The old lines no longer lie over their words.
-        tx.execute("DELETE FROM line WHERE page_id = ?1", [page_id])?;
-        tx.execute(
-            "UPDATE page SET image = ?2, width = ?3, height = ?4, wanted = ?5, engine = NULL, error = NULL,
-                             printed = NULL, done = 0, settled = '[]', thumb = NULL WHERE id = ?1",
-            params![page_id, new.image, new.width, new.height, reader.as_str()],
-        )?;
-        tx.commit()?;
         Ok(())
     }
 
@@ -378,8 +407,9 @@ impl Project {
         let mut q = self.db.prepare(
             "SELECT id, position, width, height, engine, error, wanted,
                     (SELECT COALESCE(SUM(json_array_length(doubts)), 0) FROM line
-                     WHERE page_id = page.id AND reviewed = 0 AND doubts <> '[]' AND position >= 0 AND NOT page.done), done, settled
-             FROM page ORDER BY position",
+                     WHERE page_id = page.id AND reviewed = 0 AND doubts <> '[]' AND position >= 0 AND NOT page.done), done, settled,
+                    scan, shape, stale, sideways
+             FROM page WHERE position >= 0 ORDER BY position",
         )?;
         let rows = q.query_map([], |r| {
             Ok(PageInfo {
@@ -393,6 +423,10 @@ impl Project {
                 doubts: r.get(7)?,
                 done: r.get(8)?,
                 settled: serde_json::from_str(&r.get::<_, String>(9)?).unwrap_or_default(),
+                scan: r.get(10)?,
+                shape: Shape::parse(&r.get::<_, String>(11)?),
+                stale: r.get(12)?,
+                sideways: r.get(13)?,
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
@@ -419,10 +453,14 @@ impl Project {
         Ok(())
     }
 
-    /// The words inside a page of a digital PDF. Empty for a scan.
+    /// The words inside a page of a digital PDF. Empty for a scan, and where the page was moved or turned since.
     pub fn printed_words(&self, page_id: i64) -> Result<Vec<PrintedWord>> {
-        let words: Option<String> =
-            self.db.query_row("SELECT printed FROM page WHERE id = ?1", [page_id], |r| r.get(0))?;
+        let (words, shape): (Option<String>, String) =
+            self.db
+                .query_row("SELECT printed, shape FROM page WHERE id = ?1", [page_id], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        if !Shape::parse(&shape).same_place(&Shape::default()) {
+            return Ok(Vec::new());
+        }
         Ok(words.map(|w| serde_json::from_str(&w)).transpose()?.unwrap_or_default())
     }
 
@@ -430,8 +468,8 @@ impl Project {
     pub fn set_page_result(&mut self, page_id: i64, engine: &str, lines: &[Line]) -> Result<()> {
         // What the person did to an earlier reading stays in the book, so that undo can bring it back.
         let touched: bool = self.db.query_row(
-            "SELECT EXISTS (SELECT 1 FROM line WHERE page_id = ?1 AND touched)
-                 OR EXISTS (SELECT 1 FROM page WHERE id = ?1 AND (done OR settled <> '[]'))",
+            "SELECT engine IS NOT NULL AND (done OR settled <> '[]'
+                 OR EXISTS (SELECT 1 FROM line WHERE page_id = ?1 AND touched)) FROM page WHERE id = ?1",
             [page_id],
             |r| r.get(0),
         )?;
@@ -439,7 +477,7 @@ impl Project {
             if touched {
                 db.execute("UPDATE line SET position = -1 WHERE page_id = ?1", [page_id])?;
             } else {
-                db.execute("DELETE FROM line WHERE page_id = ?1", [page_id])?;
+                db.execute("DELETE FROM line WHERE page_id = ?1 AND position >= 0", [page_id])?;
             }
             for (k, l) in lines.iter().enumerate() {
                 insert_line(db, page_id, k, l)?;
@@ -735,19 +773,21 @@ impl Project {
             tx.execute("UPDATE step SET undone = ?2 WHERE id = ?1", params![id, !on])?;
             type Entries = Vec<(i64, Option<String>, String)>;
             let (lines, pages): (Entries, Entries) = (serde_json::from_str(&lines)?, serde_json::from_str(&pages)?);
+            // Pages go first: one that gets another shape loses its lines, and those it had then come back after.
             let mut there = 0;
+            let mut places = BTreeMap::new();
+            for (page, old, new) in &pages {
+                let (from, to) = if on { (old.as_deref(), Some(new.as_str())) } else { (Some(new.as_str()), old.as_deref()) };
+                there += arrange::put_page(&tx, *page, from, to, &mut places)?;
+            }
+            arrange::put_order(&tx, &places)?;
             for (line, old, new) in &lines {
                 there += match if on { Some(new) } else { old.as_ref() } {
                     Some(state) => tx.execute(PUT_LINE, params![line, state])?,
                     None => tx.execute("UPDATE line SET position = -1 WHERE id = ?1", [line])?,
                 };
             }
-            for (page, old, new) in &pages {
-                if let Some(state) = if on { Some(new) } else { old.as_ref() } {
-                    there += tx.execute(PUT_PAGE, params![page, state])?;
-                }
-            }
-            // Its lines are gone, because the page was turned since.
+            // Its lines are gone, because the page was read again since.
             if there == 0 {
                 continue;
             }
@@ -756,7 +796,7 @@ impl Project {
                 .prepare("SELECT DISTINCT page_id FROM line WHERE id IN (SELECT value ->> 0 FROM json_each(?1))")?
                 .query_map([serde_json::to_string(&lines)?], |r| r.get(0))?
                 .collect::<rusqlite::Result<_>>()?;
-            all.extend(pages.iter().map(|p| p.0).filter(|p| !lines.iter().any(|_| *p == page)));
+            all.extend(pages.iter().map(|p| p.0));
             all.sort_unstable();
             all.dedup();
             tx.commit()?;
@@ -773,6 +813,8 @@ enum Scope<'a> {
     Lines(&'a [i64]),
     /// A page and everything on it.
     Page(i64),
+    /// All pages, and everything on some of them.
+    Book(&'a [i64]),
 }
 
 impl Scope<'_> {
@@ -786,6 +828,12 @@ impl Scope<'_> {
             Scope::Lines(ids) => {
                 let query = format!("SELECT id, {LINE_STATE} FROM line WHERE id IN (SELECT value FROM json_each(?1))");
                 Ok((rows(&query, &serde_json::to_string(ids)?)?, States::new()))
+            }
+            Scope::Book(ids) => {
+                let query =
+                    format!("SELECT id, {LINE_STATE} FROM line WHERE page_id IN (SELECT value FROM json_each(?1))");
+                let lines = rows(&query, &serde_json::to_string(ids)?)?;
+                Ok((lines, rows(&format!("SELECT id, {PAGE_STATE} FROM page WHERE ?1"), &true)?))
             }
             Scope::Page(id) => Ok((
                 rows(&format!("SELECT id, {LINE_STATE} FROM line WHERE page_id = ?1"), id)?,
@@ -906,6 +954,17 @@ fn upgrade(db: &mut Connection) -> Result<()> {
              DELETE FROM line WHERE position < 0;",
         )?;
         tx.execute_batch(STEPS)?;
+    }
+    if format < 12 {
+        tx.execute_batch(
+            "ALTER TABLE page ADD COLUMN scan INTEGER;
+             ALTER TABLE page ADD COLUMN shape TEXT NOT NULL DEFAULT '{}';
+             ALTER TABLE page ADD COLUMN stale INTEGER NOT NULL DEFAULT 0;
+             ALTER TABLE page ADD COLUMN sideways INTEGER NOT NULL DEFAULT 0;
+             DROP INDEX IF EXISTS page_list;
+             DROP INDEX IF EXISTS line_doubts;",
+        )?;
+        tx.execute_batch(SCANS)?;
         tx.execute_batch(INDEXES)?;
     }
     tx.pragma_update(None, "user_version", FORMAT)?;
@@ -1194,8 +1253,7 @@ mod tests {
         let first = p.page(pages[0]).unwrap().lines[0].id;
         p.edit_line(first, "ب").unwrap();
         p.edit_line(p.page(pages[1]).unwrap().lines[0].id, "ب").unwrap();
-        let new = NewPage { image: b"2".into(), width: 1, height: 1, error: None, printed: vec![] };
-        p.replace_picture(pages[1], &new, Reader::Offline).unwrap();
+        p.db.execute("DELETE FROM line WHERE page_id = ?1", [pages[1]]).unwrap();
         assert_eq!(p.undo().unwrap(), Some(Changed { page: pages[0], line: Some(first), pages: vec![pages[0]] }));
     }
 
@@ -1207,7 +1265,7 @@ mod tests {
         p.set_page_result(page, "test", &[Line { role: Role::Figure, ..line("") }]).unwrap();
         let id = p.page(page).unwrap().lines[0].id;
         let better = |p: &Project| p.page(page).unwrap().lines[0].better;
-        let new = |image: &[u8], width| NewPage { image: image.into(), width, height: 3, error: None, printed: vec![] };
+        let new = |image: &[u8], width| NewPage { image: image.into(), width, height: 3, error: None, printed: vec![], shape: Shape::default(), sideways: false };
         p.set_picture(id, Some(&new(b"first", 4))).unwrap();
         p.set_picture(id, Some(&new(b"second", 5))).unwrap();
         p.set_picture(id, None).unwrap();
@@ -1240,6 +1298,7 @@ mod tests {
              ALTER TABLE line DROP COLUMN align; ALTER TABLE line DROP COLUMN bold;
              ALTER TABLE line DROP COLUMN cell; ALTER TABLE line DROP COLUMN words; ALTER TABLE line DROP COLUMN touched;
              ALTER TABLE page DROP COLUMN done; ALTER TABLE page DROP COLUMN settled; ALTER TABLE page DROP COLUMN thumb;
+             ALTER TABLE page DROP COLUMN scan; ALTER TABLE page DROP COLUMN shape; ALTER TABLE page DROP COLUMN stale; ALTER TABLE page DROP COLUMN sideways; DROP TABLE scan;
              DROP TABLE step; CREATE TABLE edit (id INTEGER PRIMARY KEY, line_id INTEGER, old_text TEXT, old_reviewed INTEGER); PRAGMA user_version = 1;",
         )
         .unwrap();

@@ -10,10 +10,11 @@
   import { agreeTo } from "./consent.js";
   import Dialog from "./Dialog.svelte";
   import { pickTarget } from "./files.ts";
-  import { anyThere, readPages } from "./pages.ts";
+  import { anyThere, readPages } from "./ranges.ts";
   import Switch from "./Switch.svelte";
 
   const files = app.files!;
+  const { adding } = app;
   const usual = $state.snapshot(app.settings);
   const KINDS = [
     { id: "book", icon: Book, name: "profileBook", more: "profileBookMore" },
@@ -72,6 +73,11 @@
     try {
       const count = () => (only.length ? only.reduce((n, [a, b]) => n + Math.max(0, Math.min(b, total ?? b) - a + 1), 0) : counted.then(() => total));
       if (!(await agreeTo(reader, count))) return;
+      if (adding) {
+        await invoke("add_pages", { files, only, steps: $state.snapshot(steps), reader, verses });
+        app.files = null;
+        return toast(w("pagesAdded"));
+      }
       const save_to = straight ? await pickTarget(files[0].replace(/\.[^.\\/]*$/, ""), "docx") : null;
       if (straight && !save_to) return;
       await invoke("new_book", { new: { files, only, save_to, steps: $state.snapshot(steps), reader, verses } });
@@ -86,7 +92,7 @@
   }
 </script>
 
-<Dialog title={w("newBook")} close={() => (app.files = null)} wide>
+<Dialog title={w(adding ? "addPages" : "newBook")} close={() => (app.files = null)} wide>
   <div class="filed">
     <FileText />
     <div>
@@ -105,7 +111,7 @@
       </button>
     {/each}
   </div>
-  <div class="row">
+  <div class="row" hidden={adding}>
     <div><strong>{w("straight")}</strong><span class="soft">{w("straightMore")}</span></div>
     <Switch on={straight} label={w("straight")} change={(on) => (straight = on)} />
   </div>
@@ -130,7 +136,7 @@
   <p class="soft where"><Lock />{w(reader === "lens" || reader === "ai" ? "goesOut" : "staysHere")}</p>
   {#if trouble}<p class="bad" role="alert">{trouble}</p>{/if}
   <footer>
-    <button class="main" data-first disabled={busy} onclick={start}><Play />{w("startReading")}</button>
+    <button class="main" data-first disabled={busy} onclick={start}><Play />{w(adding ? "addPages" : "startReading")}</button>
     <button onclick={() => (app.files = null)}>{w("cancel")}</button>
   </footer>
 </Dialog>

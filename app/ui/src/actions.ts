@@ -1,6 +1,7 @@
 // Everything that can be done from anywhere, for the search and for the keys.
 
 import BookOpen from "@lucide/svelte/icons/book-open";
+import Files from "@lucide/svelte/icons/files";
 import FileDown from "@lucide/svelte/icons/file-down";
 import FolderOpen from "@lucide/svelte/icons/folder-open";
 import Languages from "@lucide/svelte/icons/languages";
@@ -22,6 +23,7 @@ import { setPaused, show, titleOf } from "./library.ts";
 import { GROUPS } from "./options.ts";
 import { openBook } from "./review/book.ts";
 import { nextDoubt } from "./review/checks.ts";
+import { leave } from "./pages/change.ts";
 import { redo, undo } from "./review/edit.ts";
 import { save } from "./review/save.ts";
 import { r, saveTyping } from "./review/state.svelte.ts";
@@ -30,8 +32,9 @@ export type Action = { name: string; icon: Component; run: () => unknown; keys?:
 
 /** Shows another screen. What was typed is saved first. */
 export const go = guard(async (screen: typeof app.screen, group?: string) => {
-  if (screen === "review" && !app.open) return;
+  if ((screen === "review" || screen === "pages") && !app.open) return;
   await saveTyping();
+  if (app.screen === "pages" && screen !== "pages") await leave();
   if (group) app.group = group;
   app.screen = screen;
 });
@@ -49,12 +52,13 @@ export function actions(): Action[] {
   const all: (Action | false | null | undefined)[] = [
     { name: w("newBook"), icon: Plus, run: newBook, keys: "Ctrl N" },
     { name: w("library"), icon: LibraryIcon, run: () => go("library"), keys: "Ctrl 1" },
-    open && { name: `${w("review")}: ${open.title}`, icon: SpellCheck, run: () => go("review"), keys: "Ctrl 2" },
+    open && { name: `${w("pages")}: ${open.title}`, icon: Files, run: () => go("pages"), keys: "Ctrl 2" },
+    open && { name: `${w("review")}: ${open.title}`, icon: SpellCheck, run: () => go("review"), keys: "Ctrl 3" },
     open && { name: w("nextDoubt"), icon: SpellCheck, run: () => go("review").then(() => nextDoubt()), keys: "F8" },
     open && { name: w("replace"), icon: Replace, run: () => go("review").then(() => (r.panel = { kind: "replace" })), keys: "Ctrl F" },
     open && { name: w("saveBook"), icon: FileDown, run: () => go("review").then(() => save()), keys: "Ctrl S" },
-    open && { name: w("undo"), icon: Undo2, run: () => go("review").then(() => undo()), keys: "Ctrl Z" },
-    open && { name: w("redo"), icon: Redo2, run: () => go("review").then(() => redo()), keys: "Ctrl Y" },
+    open && { name: w("undo"), icon: Undo2, run: () => undo(), keys: "Ctrl Z" },
+    open && { name: w("redo"), icon: Redo2, run: () => redo(), keys: "Ctrl Y" },
     { name: w("cleanOnly"), icon: Sparkles, run: cleanOnly },
     { name: w("openOther"), icon: FolderOpen, run: openOther, keys: "Ctrl O" },
     !!library?.queue.books.length && !library.queue.paused && { name: w("pause"), icon: Pause, run: () => setPaused(true) },
@@ -75,7 +79,8 @@ export function onKey(e: KeyboardEvent) {
     : isKey(e, "n") ? newBook
     : isKey(e, "o") ? openOther
     : e.code === "Digit1" ? () => go("library")
-    : e.code === "Digit2" ? () => go("review")
+    : e.code === "Digit2" ? () => go("pages")
+    : e.code === "Digit3" ? () => go("review")
     : e.code === "Comma" ? () => go("settings")
     : null;
   if (!run) return;

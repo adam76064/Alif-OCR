@@ -9,7 +9,10 @@ mod paper;
 mod shape;
 mod specks;
 
+use alif_core::Shape;
 pub use cover::is_picture;
+pub use shape::is_sideways;
+use image::imageops::{crop_imm, grayscale, rotate180, rotate270, rotate90};
 use image::RgbImage;
 
 use serde::{Deserialize, Serialize};
@@ -43,41 +46,103 @@ impl Steps {
     pub fn for_reading() -> Self {
         Self { whiten: false, specks: false, ..Self::default() }
     }
+
+    /// The shape these steps give a page. What depends on the page is found out when it is drawn.
+    pub fn shape(&self) -> Shape {
+        let plain = Shape::default();
+        Shape {
+            tilt: plain.tilt.filter(|_| !self.straighten),
+            crop: plain.crop.filter(|_| !self.trim),
+            edges: self.trim,
+            whiten: self.whiten || self.black_white,
+            specks: self.specks,
+            black_white: self.black_white,
+            ..plain
+        }
+    }
 }
 
-/// Cleans one picture. Two facing pages come back as two pages, the right one first. A page that is one big
-/// picture, such as a cover, stays as it is.
-pub fn clean(image: RgbImage, steps: &Steps) -> Vec<RgbImage> {
-    if image.width() < 64 || image.height() < 64 {
-        return vec![image];
+/// Smaller pictures are no pages.
+const SMALLEST: u32 = 64;
+
+/// Cleans one picture and tells how. Two facing pages come back as two pages, the right one first. A page that is
+/// one big picture, such as a cover, stays as it is.
+pub fn clean(scan: &RgbImage, steps: &Steps) -> Vec<(RgbImage, Shape)> {
+    if scan.width() < SMALLEST || scan.height() < SMALLEST || is_picture(&grayscale(scan)) {
+        return vec![(scan.clone(), Shape::default())];
     }
-    if is_picture(&image::imageops::grayscale(&image)) {
-        return vec![image];
-    }
-    let halves = if steps.split { shape::split(image) } else { vec![image] };
-    halves.into_iter().map(|page| clean_page(page, steps)).collect()
+    let shape = steps.shape();
+    let fold = if steps.split { fold(scan, 0) } else { None };
+    let parts = match fold {
+        // Between the lines of a page that lies on its side is no fold.
+        Some(at) if !is_sideways(scan) => vec![(at, 1.0), (0.0, at)],
+        _ => vec![shape.part],
+    };
+    parts.into_iter().map(|part| draw(scan, &Shape { part, ..shape })).collect()
 }
 
-fn clean_page(mut page: RgbImage, steps: &Steps) -> RgbImage {
-    if steps.trim {
+/// Where a scan of two facing pages has to be cut, as a share of its width once it is turned.
+pub fn fold(scan: &RgbImage, turn: u8) -> Option<f32> {
+    match turn % 4 {
+        0 => shape::fold(scan),
+        _ => shape::fold(&turned(scan.clone(), turn)),
+    }
+}
+
+fn turned(image: RgbImage, quarters: u8) -> RgbImage {
+    match quarters % 4 {
+        1 => rotate90(&image),
+        2 => rotate180(&image),
+        3 => rotate270(&image),
+        _ => image,
+    }
+}
+
+/// Cuts out a part given as shares of the width and the height. At least one pixel is left.
+fn part_of(image: &RgbImage, [x0, y0, x1, y1]: [f32; 4]) -> RgbImage {
+    let (w, h) = image.dimensions();
+    let place = |share: f32, whole: u32| ((share.clamp(0.0, 1.0) * whole as f32).round() as u32).min(whole);
+    let (left, top) = (place(x0, w).min(w - 1), place(y0, h).min(h - 1));
+    let (right, bottom) = (place(x1, w).max(left + 1), place(y1, h).max(top + 1));
+    crop_imm(image, left, top, right - left, bottom - top).to_image()
+}
+
+/// Makes the picture of a page from its scan. The shape that comes back has nothing left to find out.
+pub fn draw(scan: &RgbImage, shape: &Shape) -> (RgbImage, Shape) {
+    let part = [shape.part.0, 0.0, shape.part.1, 1.0];
+    let part = match shape.turn % 4 {
+        0 => part_of(scan, part),
+        turn => part_of(&turned(scan.clone(), turn), part),
+    };
+    let mut page = turned(part, shape.part_turn);
+    let mut shape = *shape;
+    // On a picture there are no lines to straighten it by and no margins to cut.
+    let open = shape.tilt.is_none() || shape.crop.is_none();
+    if open && (page.width().min(page.height()) < SMALLEST || is_picture(&grayscale(&page))) {
+        let plain = Shape::default();
+        shape = Shape { tilt: shape.tilt.or(plain.tilt), crop: shape.crop.or(plain.crop), edges: false, ..shape };
+    }
+    if shape.edges {
         borders::remove(&mut page);
     }
-    if steps.straighten {
-        page = shape::straighten(page);
+    let tilt = shape.tilt.unwrap_or_else(|| shape::find_tilt(&page));
+    if tilt != 0.0 {
+        page = shape::rotate(&page, tilt);
     }
-    if steps.trim {
-        page = shape::crop(page);
+    let crop = shape.crop.unwrap_or_else(|| shape::margins(&page));
+    if crop != [0.0, 0.0, 1.0, 1.0] {
+        page = part_of(&page, crop);
     }
-    if steps.whiten || steps.black_white {
+    if shape.whiten || shape.black_white {
         paper::whiten(&mut page);
     }
-    if steps.specks {
+    if shape.specks {
         specks::remove(&mut page);
     }
-    if steps.black_white {
+    if shape.black_white {
         paper::black_white(&mut page);
     }
-    page
+    (page, Shape { tilt: Some(tilt), crop: Some(crop), ..shape })
 }
 
 #[cfg(test)]
@@ -103,6 +168,10 @@ mod tests {
         }
     }
 
+    fn pages(scan: RgbImage, steps: &Steps) -> Vec<RgbImage> {
+        clean(&scan, steps).into_iter().map(|p| p.0).collect()
+    }
+
     fn dark(page: &RgbImage) -> usize {
         page.pixels().filter(|p| p[0] < 110).count()
     }
@@ -113,7 +182,7 @@ mod tests {
         text(&mut page, 60, 600);
         text(&mut page, 700, 1240);
         block(&mut page, 760, 30, 60, 14, Rgb([200, 0, 0]));
-        let halves = clean(page, &Steps { trim: false, ..Steps::for_reading() });
+        let halves = pages(page, &Steps { trim: false, ..Steps::for_reading() });
         assert_eq!(halves.len(), 2);
         assert!(halves[0].pixels().any(|p| p[0] > 150 && p[1] < 50));
         assert!(!halves[1].pixels().any(|p| p[0] > 150 && p[1] < 50));
@@ -128,7 +197,7 @@ mod tests {
                     block(&mut page, x, 50 + line * 110, 90, 50, INK);
                 }
             }
-            assert_eq!(clean(page, &Steps::for_reading()).len(), 1);
+            assert_eq!(pages(page, &Steps::for_reading()).len(), 1);
         }
     }
 
@@ -137,7 +206,7 @@ mod tests {
         let mut page = RgbImage::from_pixel(1000, 1400, PAPER);
         text(&mut page, 60, 470);
         text(&mut page, 540, 940);
-        assert_eq!(clean(page, &Steps::default()).len(), 1);
+        assert_eq!(pages(page, &Steps::default()).len(), 1);
     }
 
     #[test]
@@ -148,7 +217,7 @@ mod tests {
         let tilted = shape::rotate(&page, -2.0);
         let found = shape::tilt(&Ink::small(&tilted)).unwrap();
         assert!((found - 2.0).abs() < 0.15, "{found}");
-        assert_eq!(shape::tilt(&Ink::small(&shape::straighten(tilted))), None);
+        assert_eq!(shape::tilt(&Ink::small(&draw(&tilted, &Shape { tilt: None, ..Shape::default() }).0)), None);
     }
 
     #[test]
@@ -158,7 +227,7 @@ mod tests {
         let before = dark(&page);
         block(&mut page, 0, 0, 40, 1400, Rgb([10, 10, 10]));
         block(&mut page, 0, 1370, 1000, 30, Rgb([10, 10, 10]));
-        let after = &clean(page, &Steps::for_reading())[0];
+        let after = &pages(page, &Steps::for_reading())[0];
         assert!(dark(after).abs_diff(before) * 100 < before, "{before} became {}", dark(after));
         assert!(after.width() < 900);
     }
@@ -172,14 +241,14 @@ mod tests {
         block(&mut page, 800, 300, 3, 3, INK);
         block(&mut page, 750, 1000, 4, 3, INK);
         let steps = Steps { trim: false, straighten: false, ..Steps::default() };
-        assert_eq!(dark(&clean(page, &steps)[0]), before);
+        assert_eq!(dark(&pages(page, &steps)[0]), before);
     }
 
     #[test]
     fn yellow_paper_turns_white_and_ink_stays_dark() {
         let mut page = RgbImage::from_pixel(1000, 1400, PAPER);
         text(&mut page, 100, 900);
-        let page = &clean(page, &Steps { trim: false, ..Steps::default() })[0];
+        let page = &pages(page, &Steps { trim: false, ..Steps::default() })[0];
         assert_eq!(page.get_pixel(20, 20), &Rgb([255; 3]));
         assert!(page.get_pixel(110, 126)[0] < 60);
     }
@@ -189,9 +258,44 @@ mod tests {
         for (w, h) in [(1, 1), (70, 70), (1300, 900)] {
             for value in [0, 255] {
                 let steps = Steps { black_white: true, ..Steps::default() };
-                let out = clean(RgbImage::from_pixel(w, h, Rgb([value; 3])), &steps);
+                let out = pages(RgbImage::from_pixel(w, h, Rgb([value; 3])), &steps);
                 assert_eq!(out.len(), 1);
             }
         }
+    }
+
+    #[test]
+    fn a_shape_that_was_found_draws_the_same_page_again() {
+        let mut page = RgbImage::from_pixel(1300, 900, PAPER);
+        text(&mut page, 60, 600);
+        text(&mut page, 700, 1240);
+        let scan = shape::rotate(&page, -1.0);
+        for (drawn, shape) in clean(&scan, &Steps::for_reading()) {
+            assert!(shape.tilt.is_some_and(|t| t != 0.0) && shape.crop.is_some() && !shape.is_whole());
+            assert_eq!(draw(&scan, &shape), (drawn, shape));
+        }
+    }
+
+    #[test]
+    fn turning_and_cutting_by_hand() {
+        let mut scan = RgbImage::from_pixel(100, 60, PAPER);
+        block(&mut scan, 90, 50, 10, 10, INK);
+        let shape = |turn, part, part_turn, crop| {
+            draw(&scan, &Shape { turn, part, part_turn, crop: Some(crop), ..Shape::default() }).0
+        };
+        let whole = [0.0, 0.0, 1.0, 1.0];
+        assert_eq!(shape(1, (0.0, 1.0), 0, whole).dimensions(), (60, 100));
+        let half = shape(0, (0.5, 1.0), 2, whole);
+        assert_eq!((half.dimensions(), half.get_pixel(0, 0)), ((50, 60), &INK));
+        assert_eq!(shape(0, (0.0, 1.0), 0, [0.9, 0.5, 1.0, 1.0]).dimensions(), (10, 30));
+        assert_eq!(shape(0, (0.0, 1.0), 0, [1.0, 1.0, 1.0, 1.0]).dimensions(), (1, 1));
+    }
+
+    #[test]
+    fn a_page_on_its_side_is_noticed() {
+        let mut page = RgbImage::from_pixel(1000, 1400, PAPER);
+        text(&mut page, 100, 900);
+        assert!(!is_sideways(&page) && is_sideways(&rotate90(&page)) && is_sideways(&rotate270(&page)));
+        assert!(!is_sideways(&RgbImage::from_pixel(300, 300, PAPER)));
     }
 }

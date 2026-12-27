@@ -4,6 +4,7 @@ import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { tick } from "svelte";
 import { MediaQuery } from "svelte/reactivity";
 import { app, guard, type Reader } from "../app.svelte.ts";
+import type { Shape } from "../pages/shape.ts";
 import { spotsOf, type Box, type Line, type Spot } from "./spots.ts";
 
 export type PageInfo = {
@@ -17,6 +18,11 @@ export type PageInfo = {
   doubts: number;
   done: boolean;
   settled: string[];
+  shape: Shape;
+  /** The picture is still to be made again. */
+  stale: boolean;
+  /** The page seems to lie on its side. */
+  sideways: boolean;
 };
 export type BookInfo = {
   title: string;
@@ -65,8 +71,6 @@ class Review {
   area = $state.raw<{ block: number; box: Box } | null>(null);
   checks = $state.raw<Record<number, Checks>>({});
   hadiths = $state.raw<Record<number, [number, Hadith][]>>({});
-  /** How often each page was turned, as its picture is another one then. */
-  turned = $state.raw<Record<number, number>>({});
   panel = $state.raw<Panel | null>(null);
   /** Something is being done that the person waits for. */
   busy = $state(false);
@@ -133,9 +137,11 @@ export const linesOf = (block: number): Line[] => {
 
 // ---- pictures
 
-// Every book numbers its pages from 1, so the book is part of the address.
+// Every book numbers its pages from 1, so the book is part of the address. So is the shape of the page, as its picture
+// is another one with another shape.
 const address = (name: string, id: number) =>
-  `${convertFileSrc(name, "page")}?${encodeURIComponent(r.book?.path ?? "")}&${r.turned[id] ?? 0}`;
+  `${convertFileSrc(name, "page")}?${encodeURIComponent(r.book?.path ?? "")}&${Object.values(info(id)?.shape ?? {}).join()}`;
+export const scanOf = (id: number) => `${convertFileSrc(`scan-${id}`, "page")}?${encodeURIComponent(r.book?.path ?? "")}`;
 export const thumb = (id: number) => address(`thumb-${id}`, id);
 export const ownPicture = (id: number) => address(`picture-${id}`, 0);
 export const partOf = (id: number, b: Box) => address(`part-${[id, b.x0, b.y0, b.x1, b.y1].map(Math.round).join("-")}`, id);
@@ -156,9 +162,18 @@ function load(id: number): Promise<string> {
   return kept;
 }
 
-async function showPicture(id: number) {
+let pictured = "";
+
+/** Shows the picture of the page as it is now. The one before stays until this one is there. */
+export async function showPicture() {
+  const page = info();
+  if (!page || page.stale) return;
+  const { id } = page;
+  const from = address(String(id), id);
+  if (from === pictured && r.picture) return;
+  pictured = from;
   const picture = await load(id);
-  if (r.page?.id !== id) return;
+  if (pictured !== from || r.page?.id !== id) return;
   r.picture = picture;
   const next = r.book?.pages[at() + 1];
   if (next) load(next.id).catch(() => {});
@@ -168,12 +183,16 @@ async function showPicture(id: number) {
 
 let asked = 0;
 
-/** Shows a page, and a line and a word on it. */
-export async function show(id: number, line: number | null = null, word: number | null = null) {
+/** Shows a page, and a line and a word on it. A new state of the book is taken over together with it. */
+export async function show(id: number, line: number | null = null, word: number | null = null, news = r.book) {
   await saveTyping();
   const mine = ++asked;
   const page = await invoke<Page>("page", { id });
+  // Its picture was just made, which tells how the page was straightened and cut.
+  const stale = news?.pages.find((p) => p.id === id)?.stale;
+  const book = stale ? await invoke<BookInfo>("book") : news;
   if (mine !== asked) return;
+  if ((stale || news !== r.book) && book?.path === r.book?.path) r.book = book;
   const moved = r.page?.id !== id;
   r.page = { ...page, id };
   r.line = line;
@@ -183,15 +202,18 @@ export async function show(id: number, line: number | null = null, word: number 
   if (moved) {
     r.marking = null;
     r.picture = null;
-    showPicture(id).catch(() => {});
   }
 }
 
-/** Forgets a page's picture, which is another one now. */
-export function pictureChanged(id: number) {
-  r.turned = { ...r.turned, [id]: (r.turned[id] ?? 0) + 1 };
-  r.picture = null;
-  if (r.page?.id === id) showPicture(id).catch(() => {});
+/** Takes over the pages after some were changed as sheets of paper: moved, deleted, cut or turned. */
+export async function sync() {
+  const [here, before] = [at(), info()];
+  const book = await invoke<BookInfo>("book");
+  if (book.path !== r.book?.path) return;
+  const now = book.pages.find((p) => p.id === before?.id) ?? book.pages[Math.min(Math.max(here, 0), book.pages.length - 1)];
+  const look = (p?: PageInfo) => p && [p.id, p.engine, ...Object.values(p.shape)].join();
+  if (now && (now.stale || look(now) !== look(before))) await show(now.id, null, null, book);
+  else r.book = book;
 }
 
 /** Takes over what was changed in the book. The place on the page stays. */

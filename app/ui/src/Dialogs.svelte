@@ -94,16 +94,6 @@
     </div>
   </form>
 </dialog>
-<dialog id="turning" aria-labelledby="turning-title">
-  <form method="dialog">
-    <h2 id="turning-title">{w("turnTitle")}</h2>
-    <p>{w("turnReplaces")}</p>
-    <div class="buttons">
-      <button value="ok" class="main">{w("turn")}</button>
-      <button value="">{w("cancel")}</button>
-    </div>
-  </form>
-</dialog>
 <dialog id="cleaning" aria-labelledby="cleaning-title">
   <form method="dialog">
     <h2 id="cleaning-title">{w("startClean")}</h2>

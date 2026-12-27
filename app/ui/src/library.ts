@@ -33,7 +33,7 @@ export async function follow() {
     }
     if (step === "finished") {
       // The review tells of its own book.
-      if (payload.saved && !(app.screen === "review" && app.open?.path === path)) toast(w("savedTo", payload.saved));
+      if (payload.saved && !((app.screen === "review" || app.screen === "pages") && app.open?.path === path)) toast(w("savedTo", payload.saved));
     } else if (app.library?.queue.books[0] === path) app.library.queue.work = payload;
   });
   await refresh();

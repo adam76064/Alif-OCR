@@ -5,8 +5,9 @@ import * as dialog from "@tauri-apps/plugin-dialog";
 import { app, toast, w, type Reader } from "../app.svelte.ts";
 import { agreeTo, ask } from "../consent.js";
 import { PICTURES } from "../files.ts";
+import { p } from "../pages/state.svelte.ts";
 import { around, inTable, isPicture, type Box, type Line } from "./spots.ts";
-import { at, blockOf, changes, goTo, info, inTurn, lineNow, linesOf, longer, pictureChanged, r, reload, saveTyping, say, show, spots, type BookInfo } from "./state.svelte.ts";
+import { at, blockOf, changes, goTo, info, inTurn, lineNow, linesOf, longer, r, reload, saveTyping, say, show, spots, sync, type BookInfo } from "./state.svelte.ts";
 import { lookAgain } from "./checks.ts";
 
 const panel = (id: string) => document.getElementById(id);
@@ -23,13 +24,18 @@ async function change(command: string, args: object, changed = [r.page!.id]) {
 
 const step = (command: "undo" | "redo") =>
   inTurn(async () => {
+    app.toast = null;
+    // What was only tried on the bench goes first.
+    if (p.draft && command === "undo") return void (p.draft = null);
     await saveTyping();
     const where = await invoke<{ page: number; line: number | null; pages: number[] } | null>(command);
     if (!where) return;
-    r.book = await invoke<BookInfo>("book");
-    await show(where.page, where.line);
+    if (where.line === null && (app.screen === "pages" || !info(where.page))) await sync();
+    else {
+      await show(where.page, where.line, null, await invoke<BookInfo>("book"));
+    }
     lookAgain(where.pages);
-    if (where.line !== null && r.view !== "words") await goTo(where.line);
+    if (where.line !== null && r.view !== "words" && app.screen === "review") await goTo(where.line);
   });
 export const undo = step("undo");
 export const redo = step("redo");
@@ -142,12 +148,9 @@ export function areaOf(block: number): Box {
 
 export const turnPage = longer(async () => {
   await saveTyping();
-  if (r.page!.lines.some((l) => l.reviewed) && !(await ask(panel("turning")))) return;
-  const { id } = r.page!;
-  await invoke("turn", { id });
-  pictureChanged(id);
-  r.line = r.word = null;
-  await reload();
+  await invoke("turn", { ids: [r.page!.id], quarters: 1 });
+  await sync();
+  toast(w("readAgainSoon", 1), undo);
 });
 
 /** Adds tashkeel to the chosen paragraphs or to the whole page. */

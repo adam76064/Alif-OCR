@@ -6,6 +6,7 @@
   import Search from "@lucide/svelte/icons/search";
   import SettingsIcon from "@lucide/svelte/icons/settings";
   import SpellCheck from "@lucide/svelte/icons/spell-check";
+  import Files from "@lucide/svelte/icons/files";
   import Redo2 from "@lucide/svelte/icons/redo-2";
   import Undo2 from "@lucide/svelte/icons/undo-2";
   import X from "@lucide/svelte/icons/x";
@@ -21,6 +22,8 @@
   import { follow, refresh } from "./library.ts";
   import NewBook from "./NewBook.svelte";
   import NoteStrip from "./NoteStrip.svelte";
+  import Pages from "./pages/Pages.svelte";
+  import { p } from "./pages/state.svelte.ts";
   import { openBook } from "./review/book.ts";
   import { redo, undo } from "./review/edit.ts";
   import Review from "./review/Review.svelte";
@@ -32,8 +35,11 @@
 
   const screens = $derived([
     { id: "library", icon: LibraryIcon, name: w("library"), keys: "Ctrl 1" },
-    { id: "review", icon: SpellCheck, name: w("review"), keys: "Ctrl 2" },
+    { id: "pages", icon: Files, name: w("pages"), keys: "Ctrl 2" },
+    { id: "review", icon: SpellCheck, name: w("review"), keys: "Ctrl 3" },
   ] as const);
+
+  const inBook = $derived(app.screen === "review" || app.screen === "pages");
 
   $effect(() => {
     const { language, colours, size, font, text_size } = app.settings;
@@ -68,7 +74,7 @@
   <nav id="rail" aria-label={w("workspaces")}>
     <div class="logo" aria-hidden="true">ا</div>
     {#each screens as { id, icon: Icon, name, keys }}
-      {const off = $derived(id === "review" && !app.open)}
+      {const off = $derived(id !== "library" && !app.open)}
       <button aria-current={app.screen === id ? "page" : undefined} disabled={off} title={off ? w("noBookOpen") : `${name} (${keys})`} onclick={() => go(id)}>
         <Icon /><span>{name}</span>
       </button>
@@ -80,13 +86,13 @@
   </nav>
 
   <header id="top">
-    <h1><bdi>{app.screen === "review" ? app.open?.title : w(app.screen)}</bdi></h1>
+    <h1><bdi>{inBook ? app.open?.title : w(app.screen)}</bdi></h1>
     <span class="gap"></span>
     <button id="finder" aria-label={w("findAction")} title="{w('findAction')} (Ctrl K)" onclick={() => (app.finder = true)}>
       <Search /><span>{w("findAction")}</span><kbd dir="ltr">Ctrl K</kbd>
     </button>
-    {#if app.screen === "review"}
-      <button class="icon" aria-label={w("undo")} title="{w('undo')} (Ctrl Z)" disabled={!r.book?.undo[0]} onclick={() => undo()}><Undo2 /></button>
+    {#if inBook}
+      <button class="icon" aria-label={w("undo")} title="{w('undo')} (Ctrl Z)" disabled={!r.book?.undo[0] && !p.draft} onclick={() => undo()}><Undo2 /></button>
       <button class="icon" aria-label={w("redo")} title="{w('redo')} (Ctrl Y)" disabled={!r.book?.undo[1]} onclick={() => redo()}><Redo2 /></button>
       <button class="main" title="Ctrl S" onclick={save}><FileDown /><span>{w("saveBook")}</span></button>
     {/if}
@@ -103,6 +109,7 @@
 
   <div id="stage">
     <Review />
+    {#if app.screen === "pages"}<Pages />{/if}
     {#if app.screen === "library"}<Library {dropping} />{/if}
     {#if app.screen === "settings"}<Settings />{/if}
   </div>

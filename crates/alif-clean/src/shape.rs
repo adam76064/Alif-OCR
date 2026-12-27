@@ -1,31 +1,22 @@
-//! Splitting, straightening and cropping.
+//! Finds the fold, the tilt and the margins of a page, and straightens it.
 
 use crate::ink::Ink;
 use crate::paper::fill_colour;
-use image::imageops::crop_imm;
 use image::RgbImage;
 
-/// Cuts two facing pages apart along the empty strip in the middle.
-pub fn split(page: RgbImage) -> Vec<RgbImage> {
+/// The empty strip in the middle of two facing pages, as a share of the width.
+pub fn fold(page: &RgbImage) -> Option<f32> {
     // Two facing pages are wider than tall, but not as wide as a cut-out line or heading.
     let shape = page.width() as f32 / page.height() as f32;
     if !(1.1..2.2).contains(&shape) {
-        return vec![page];
+        return None;
     }
-    let ink = Ink::small(&page).without_edges();
+    let ink = Ink::small(page).without_edges();
     // A cut-out paragraph has far fewer lines than a page.
     if Ink::letter_height(&ink.blobs()).is_none_or(|letter| (ink.height as f32) < 12.0 * letter) {
-        return vec![page];
+        return None;
     }
-    match gutter(&ink) {
-        Some(x) => {
-            let x = (x as f32 * ink.scale) as u32;
-            let right = crop_imm(&page, x, 0, page.width() - x, page.height()).to_image();
-            let left = crop_imm(&page, 0, 0, x, page.height()).to_image();
-            vec![right, left]
-        }
-        None => vec![page],
-    }
+    gutter(&ink).map(|x| x as f32 / ink.width as f32)
 }
 
 fn gutter(ink: &Ink) -> Option<usize> {
@@ -63,13 +54,9 @@ fn gutter(ink: &Ink) -> Option<usize> {
     best.filter(|(a, b)| (b - a) as f32 >= enough).map(|(a, b)| (a + b) / 2)
 }
 
-/// Turns the page so its lines run level. Small or doubtful tilts are left alone.
-pub fn straighten(page: RgbImage) -> RgbImage {
-    let ink = Ink::small(&page).without_edges();
-    match tilt(&ink) {
-        Some(degrees) => rotate(&page, degrees),
-        None => page,
-    }
+/// How far the page is tilted. Small or doubtful tilts count as none.
+pub fn find_tilt(page: &RgbImage) -> f32 {
+    tilt(&Ink::small(page).without_edges()).unwrap_or(0.0)
 }
 
 /// The tilt in degrees, positive when lines go down towards the right.
@@ -135,22 +122,48 @@ fn weights(t: f32) -> [f32; 4] {
     [0.5 * (-t + 2.0 * t2 - t3), 0.5 * (2.0 - 5.0 * t2 + 3.0 * t3), 0.5 * (t + 4.0 * t2 - 3.0 * t3), 0.5 * (t3 - t2)]
 }
 
-/// Cuts margins that are wider than needed.
-pub fn crop(page: RgbImage) -> RgbImage {
-    let ink = Ink::small(&page).without_edges();
+/// Whether the lines of a page seem to run from top to bottom, as when it lies on its side.
+pub fn is_sideways(page: &RgbImage) -> bool {
+    let ink = Ink::small(page).without_edges();
     let blobs = ink.blobs();
-    let Some(letter) = Ink::letter_height(&blobs) else { return page };
+    let Some(letter) = Ink::letter_height(&blobs) else { return false };
+    let (mut rows, mut columns) = (vec![0f64; ink.height], vec![0f64; ink.width]);
+    // The lines of tables and the pictures tell nothing.
+    for b in blobs.iter().filter(|b| (b.width().max(b.height()) as f32) < 8.0 * letter) {
+        // Nor does what stands at the edges.
+        let inside = |at: usize, whole: usize| at * 16 > whole && at * 16 < 15 * whole;
+        if !inside(b.x0, ink.width) || !inside(b.x1, ink.width) || !inside(b.y0, ink.height) || !inside(b.y1, ink.height) {
+            continue;
+        }
+        for i in b.pixels.iter().map(|i| *i as usize) {
+            rows[i / ink.width] += 1.0;
+            columns[i % ink.width] += 1.0;
+        }
+    }
+    if rows.iter().sum::<f64>() < 2000.0 {
+        return false;
+    }
+    // Between lines the paper is empty, between the letters of a page it never is.
+    let changes = |sums: &[f64]| sums.windows(3).map(|s| (s[2] - s[0]).powi(2)).sum::<f64>();
+    changes(&columns) > 2.0 * changes(&rows)
+}
+
+/// What is left once margins wider than needed are cut: left, top, right and bottom as shares of the page.
+pub fn margins(page: &RgbImage) -> [f32; 4] {
+    let all = [0.0, 0.0, 1.0, 1.0];
+    let ink = Ink::small(page).without_edges();
+    let blobs = ink.blobs();
+    let Some(letter) = Ink::letter_height(&blobs) else { return all };
     let solid = blobs.iter().filter(|b| b.width().max(b.height()) as f32 > 0.4 * letter);
     let Some((x0, y0, x1, y1)) = solid.fold(None, |all: Option<(usize, usize, usize, usize)>, b| {
         let (x0, y0, x1, y1) = all.unwrap_or((b.x0, b.y0, b.x1, b.y1));
         Some((x0.min(b.x0), y0.min(b.y0), x1.max(b.x1), y1.max(b.y1)))
     }) else {
-        return page;
+        return all;
     };
-    let margin = 0.05 * ink.width as f32;
-    let low = |v: usize| ((v as f32 - margin).max(0.0) * ink.scale) as u32;
-    let high = |v: usize, max: u32| (((v as f32 + 1.0 + margin) * ink.scale) as u32).min(max);
-    let (x0, y0) = (low(x0), low(y0));
-    let (x1, y1) = (high(x1, page.width()), high(y1, page.height()));
-    crop_imm(&page, x0, y0, x1 - x0, y1 - y0).to_image()
+    let (w, h) = (ink.width as f32, ink.height as f32);
+    let margin = 0.05 * w;
+    let low = |v: usize, whole: f32| (v as f32 - margin).max(0.0) / whole;
+    let high = |v: usize, whole: f32| (v as f32 + 1.0 + margin).min(whole) / whole;
+    [low(x0, w), low(y0, h), high(x1, w), high(y1, h)]
 }

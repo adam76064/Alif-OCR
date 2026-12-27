@@ -1,4 +1,4 @@
-use crate::ai::{Ai, AiSettings};
+use crate::ai::{Ai, AiSettings, Purse};
 use crate::combine::combine;
 use crate::lens::Lens;
 use crate::page::{only_part, WaraqaEngine};
@@ -43,9 +43,11 @@ impl Readers {
         self.offline.speak(tongue)
     }
 
-    /// Says which AI service reads the pages that ask for one.
-    pub fn use_ai(&mut self, settings: AiSettings) -> Result<()> {
-        self.ai = Some(Ai::new(settings)?);
+    /// Says which AI service reads the pages that ask for one, and who counts what it costs.
+    pub fn use_ai(&mut self, settings: AiSettings, purse: Option<Arc<dyn Purse>>) -> Result<()> {
+        let mut ai = Ai::new(settings)?;
+        ai.purse = purse;
+        self.ai = Some(ai);
         Ok(())
     }
 

@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 //! The Alif-OCR window. Screens are in `app/ui`; the work is done by the crates.
 
+mod ai;
 mod export;
 mod library;
 mod pages;
@@ -21,8 +22,8 @@ use alif_core::{BBox, NewPage, Page, Project, Tongue};
 use alif_export::Kind;
 use alif_ocr::{
     chosen_font, clean_files, count_pages, fetch_hadiths, find_folder, has_screen_ai, make_picture, make_table,
-    plan_files, read_offline, unopened, AiSettings, Fonts, PageRange, Reader, Runtime, Service, Steps, Vowels,
-    CORRECT_VERSES, PRICES,
+    plan_files, read_offline, unopened, Fonts, PageRange, Reader, Runtime, Steps, Vowels,
+    CORRECT_VERSES,
 };
 use anyhow::{anyhow, bail, ensure, Context, Result};
 use serde::{Deserialize, Serialize};
@@ -40,6 +41,8 @@ struct App {
     cleaning: Mutex<Option<Arc<AtomicBool>>>,
     /// The hadith books, once they were needed.
     hadiths: Mutex<Option<Arc<Hadiths<File>>>>,
+    /// The picture that was copied last, to be looked at before it is used.
+    copied: Mutex<Vec<u8>>,
 }
 
 struct Book {
@@ -197,90 +200,23 @@ fn read_again(app: AppHandle, id: i64, reader: Reader) -> Answer<()> {
     App::read_now(&app, |project| project.want(id, reader))
 }
 
-/// Where the AI settings are kept: on this computer, for this person, and never in a book.
-fn ai_file(app: &AppHandle) -> Result<PathBuf> {
-    Ok(app.path().app_config_dir()?.join("ai.json"))
-}
-
-fn ai_settings(app: &AppHandle) -> Result<AiSettings> {
-    let saved = std::fs::read(ai_file(app)?).ok();
-    Ok(saved.and_then(|s| serde_json::from_slice(&s).ok()).unwrap_or_default())
-}
-
-/// What the window shows of the AI settings. The key itself never goes back to it.
-#[derive(Serialize)]
-struct AiInfo {
-    service: Service,
-    model: String,
-    address: String,
-    has_key: bool,
-    known: Vec<KnownModel>,
-}
-
-/// A model whose price is known, in US dollars for a plain page and for a full one.
-#[derive(Serialize)]
-struct KnownModel {
-    service: Service,
-    model: &'static str,
-    page: (f64, f64),
-}
-
-#[tauri::command]
-fn ai(app: AppHandle) -> Answer<AiInfo> {
-    let saved = ai_settings(&app).map_err(text)?;
-    let known = PRICES.iter().map(|p| KnownModel { service: p.service, model: p.model, page: p.of_a_page() });
-    Ok(AiInfo {
-        service: saved.service,
-        model: saved.model,
-        address: saved.address,
-        has_key: !saved.key.is_empty(),
-        known: known.collect(),
-    })
-}
-
-/// Keeps the AI settings. Without a new key, the old one stays if it is still for the same service.
-#[tauri::command]
-fn set_ai(app: AppHandle, mut settings: AiSettings) -> Answer<()> {
-    let save = |settings: &mut AiSettings| -> Result<()> {
-        let old = ai_settings(&app)?;
-        if settings.key.trim().is_empty() && (old.service, &old.address) == (settings.service, &settings.address) {
-            settings.key = old.key;
-        }
-        settings.check()?;
-        let path = ai_file(&app)?;
-        std::fs::create_dir_all(path.parent().context("no folder for settings")?)?;
-        write_private(&path, &serde_json::to_vec(settings)?).context("cannot keep the AI settings")
-    };
-    save(&mut settings).map_err(text)
-}
-
-#[tauri::command]
-fn forget_ai(app: AppHandle) -> Answer<()> {
-    let forget = || -> Result<()> {
-        let path = ai_file(&app)?;
-        if path.exists() {
-            std::fs::remove_file(path)?;
-        }
-        Ok(())
-    };
-    forget().map_err(text)
-}
-
-/// Writes a file that other people on this computer cannot read.
-fn write_private(path: &Path, what: &[u8]) -> std::io::Result<()> {
-    use std::io::Write;
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true).create(true).truncate(true);
-    // On Windows the person's own folder is private already.
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    options.open(path)?.write_all(what)
-}
-
 /// How many pages some files have, to tell what sending them may cost.
 #[tauri::command(async)]
 fn pages_in(files: Vec<PathBuf>) -> Answer<usize> {
     find_folder("runtime", "ALIF_RUNTIME").and_then(|runtime| count_pages(&files, &runtime)).map_err(text)
+}
+
+/// The number of a newer version of the app, if there is one.
+#[tauri::command(async)]
+fn look_for_update(app: AppHandle) -> Answer<Option<String>> {
+    alif_ocr::newer_version(&app.package_info().version.to_string()).map_err(text)
+}
+
+/// Shows the page with the new version in the person's browser.
+#[tauri::command]
+fn open_downloads(app: AppHandle) -> Answer<()> {
+    use tauri_plugin_opener::OpenerExt;
+    app.opener().open_url(alif_ocr::DOWNLOADS, None::<&str>).map_err(|e| e.to_string())
 }
 
 /// Cleans files and saves them without reading them. Books wait until it is done.
@@ -555,6 +491,25 @@ fn copied_picture() -> Result<NewPage> {
     alif_ocr::better_copied(copied.width as u32, copied.height as u32, copied.bytes.into_owned())
 }
 
+/// What is known of a copied picture before it is used.
+#[derive(Serialize)]
+struct Copied {
+    /// Tells it from other pictures, and is its address in the window.
+    mark: String,
+    width: u32,
+    height: u32,
+}
+
+/// Looks whether a picture was copied. The window shows it before it takes the place of another.
+#[tauri::command(async)]
+fn look_at_copied(app: State<App>) -> Option<Copied> {
+    let new = copied_picture().ok()?;
+    let mark = new.image.iter().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ u64::from(*b)).wrapping_mul(0x100_0000_01b3));
+    let copied = Copied { mark: format!("{mark:x}"), width: new.width, height: new.height };
+    *app.copied.lock().unwrap_or_else(|e| e.into_inner()) = new.image;
+    Some(copied)
+}
+
 /// Shows the page's own picture again.
 #[tauri::command]
 fn picture_as_printed(app: State<App>, id: i64) -> Answer<()> {
@@ -664,6 +619,7 @@ fn picture(app: &App, path: &str) -> tauri::http::Response<Vec<u8>> {
         "part" => review::part(app, what),
         "thumb" => review::thumb(app, id),
         "picture" => app.with(|b| b.project.picture(id)),
+        "copied" => Ok(app.copied.lock().unwrap_or_else(|e| e.into_inner()).clone()),
         "scan" => app.with(|b| b.project.scan(id)),
         _ => pages::draw(app, id).and_then(|()| app.with(|b| b.project.image(id))),
     };
@@ -744,9 +700,12 @@ fn main() {
             resume,
             read_again,
             screen_ai,
-            ai,
-            set_ai,
-            forget_ai,
+            ai::ai,
+            ai::set_ai,
+            ai::forget_ai,
+            ai::ai_spent,
+            look_for_update,
+            open_downloads,
             pages_in,
             pages::set_order,
             pages::set_shapes,
@@ -772,6 +731,7 @@ fn main() {
             get_hadiths,
             search_picture,
             better_picture,
+            look_at_copied,
             picture_as_printed,
             hadiths,
             correct_verses,

@@ -46,9 +46,11 @@ export type Page = {
 export type Verse = { surah: number; first: number; last: number; lines: number[]; wrong: boolean; line: number; corrected: boolean };
 export type Checks = { verses: Verse[]; poems: number[]; tables: number[]; notes: number[]; hard: boolean; turned: boolean };
 export type Hadith = { lines: number[]; sources: { book: string; number: number }[]; words: [string, boolean][] };
+/** A picture that was copied elsewhere. `mark` tells it from others. */
+export type Copied = { mark: string; width: number; height: number };
 export type KnownVerse = { lines: number[]; poet: string; title: string; halves: [string, boolean][][]; same: boolean };
 export type View = "side" | "lines" | "words";
-export type Panel = { kind: "everywhere" | "replace" } | { kind: "compare"; reader: Reader } | { kind: "hadith"; hadith: Hadith } | { kind: "poem"; verses: [number, KnownVerse][] };
+export type Panel = { kind: "everywhere" | "replace" } | { kind: "compare"; reader: Reader } | { kind: "hadith"; hadith: Hadith } | { kind: "poem"; verses: [number, KnownVerse][] } | { kind: "copied"; line: number; copied: Copied };
 
 class Review {
   book = $state.raw<BookInfo | null>(null);
@@ -148,6 +150,7 @@ export const scanOf = (id: number) => `${convertFileSrc(`scan-${id}`, "page")}?$
 export const pictureOf = (id: number) => address(String(id), id);
 export const thumb = (id: number) => address(`thumb-${id}`, id);
 export const ownPicture = (id: number) => address(`picture-${id}`, 0);
+export const copiedPicture = (mark: string) => address(`copied-${mark}`, 0);
 export const partOf = (id: number, b: Box) => address(`part-${[id, b.x0, b.y0, b.x1, b.y1].map(Math.round).join("-")}`, id);
 
 /** The pages seen last and the next one, so that turning a page takes no time. */

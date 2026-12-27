@@ -507,6 +507,10 @@ button.good { color: var(--good); border-color: currentColor; }
 .dictionary input { flex: 0 1 18rem; }
 .dictionary .buttons { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1rem; }
 .dictionary li .soft { padding-inline-start: .7rem; }
+.both { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(16rem, 100%), 1fr)); gap: 1rem; align-items: center; margin: .6rem 0; }
+.both figure { margin: 0; display: grid; gap: .4rem; justify-items: center; }
+.both img { max-width: 100%; max-height: 55vh; }
+.both figcaption { color: var(--soft); font-size: .88rem; }
 .known { display: grid; gap: .6rem; padding: 0; margin: .6rem 0; list-style: none; }
 .known li { display: flex; align-items: center; gap: .8rem; border-bottom: 1px solid var(--line); padding-bottom: .5rem; }
 .known .said { flex: 1; min-width: 0; }

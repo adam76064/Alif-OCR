@@ -233,7 +233,7 @@ fn read(
     let mut readers = Readers::load(&runtime, &models)?;
     readers.speak(project.tongue()?)?;
     if let Some(ai) = ai {
-        readers.use_ai(ai)?;
+        readers.use_ai(ai, None)?;
     }
     read_waiting(&mut project, &mut |reader, image| readers.read(reader, image), &mut show("Reading"))?;
     if let Some(vowels) = &mut vowels {

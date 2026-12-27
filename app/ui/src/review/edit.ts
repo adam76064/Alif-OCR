@@ -7,7 +7,7 @@ import { agreeTo, ask } from "../consent.js";
 import { PICTURES } from "../files.ts";
 import { p } from "../pages/state.svelte.ts";
 import { around, inTable, isPicture, type Box, type Line } from "./spots.ts";
-import { at, blockOf, changes, goTo, info, inTurn, lineNow, linesOf, longer, r, reload, saveTyping, say, show, spots, sync, type BookInfo } from "./state.svelte.ts";
+import { at, blockOf, changes, goTo, info, inTurn, lineNow, linesOf, longer, r, reload, saveTyping, say, show, spots, sync, type BookInfo, type Copied } from "./state.svelte.ts";
 import { lookAgain } from "./checks.ts";
 
 const panel = (id: string) => document.getElementById(id);
@@ -181,11 +181,26 @@ const newPicture = inTurn(async (box: Box) => {
   if (made) await goTo(made.id);
 });
 
+/** The picture that clearer copies were looked for, and what was copied before that. */
+let sought: { line: number; before?: string } | null = null;
+
+/** Shows a picture that the person copied from the results beside the one on the page. */
+export const lookAtCopied = inTurn(async () => {
+  const line = r.page?.lines.find((l) => l.id === sought?.line);
+  if (!sought || !line || r.panel) return;
+  const copied = await invoke<Copied | null>("look_at_copied");
+  if (!copied || copied.mark === sought.before) return;
+  sought.before = copied.mark;
+  r.panel = { kind: "copied", line: line.id, copied };
+});
+
 /** Looks for clearer copies with Google. They are shown in a window of their own. */
 export const searchPicture = longer(async (id: number) => {
   if (!(await ask(panel("search-picture")))) return;
   say(w("searching"));
   try {
+    const before = await invoke<Copied | null>("look_at_copied");
+    sought = { line: id, before: before?.mark };
     await invoke("search_picture", { id, title: w("searchWindow"), language: app.settings.language });
   } finally {
     say(null);

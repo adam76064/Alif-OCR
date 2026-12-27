@@ -44,6 +44,12 @@ pub struct Settings {
     /// Whether the readers that send pages away are offered at all.
     pub lens: bool,
     pub ai: bool,
+    /// The most to spend on AI in a month, in US dollars. 0 is no limit.
+    pub ai_limit: f64,
+    /// Wait with reading while the computer runs on its battery.
+    pub save_battery: bool,
+    /// Look for a new version of the app now and then.
+    pub updates: bool,
     /// The kind of file offered first when a book is saved.
     pub file: String,
     /// How the files of a book are made, unless the person chose otherwise for it.
@@ -73,6 +79,9 @@ impl Default for Settings {
             go_on: true,
             lens: false,
             ai: false,
+            ai_limit: 0.0,
+            save_battery: false,
+            updates: false,
             file: "docx".into(),
             export: Options::default(),
         }

@@ -3,7 +3,7 @@
 use crate::queue::Queue;
 use crate::review::Dictionary;
 use crate::settings::Settings;
-use crate::{ai_settings, library, settings, text, waits_for, App, SAVE_TO};
+use crate::{ai, library, settings, text, waits_for, App, SAVE_TO};
 use alif_core::places::know;
 use alif_core::Project;
 use alif_export::{save_book, Kind};
@@ -40,6 +40,8 @@ pub enum Work {
     Opening { done: usize, total: usize },
     Cleaning { done: usize, total: usize },
     Preparing,
+    /// It goes on when the computer is plugged in.
+    OnBattery,
     Reading { done: usize, total: usize },
     Finished { saved: Option<PathBuf> },
     Failed { message: String },
@@ -161,7 +163,7 @@ pub fn with_readers<T>(app: &AppHandle, work: impl FnOnce(&mut Readers) -> Resul
         }
         if app.path().app_config_dir().is_ok_and(|d| d.join("ai.json").is_file()) {
             // Only used when the person chose it.
-            let _ = readers.use_ai(ai_settings(app)?);
+            let _ = readers.use_ai(ai::load(app)?, Some(ai::purse(app)));
         }
         work(&mut readers)
     };
@@ -221,6 +223,13 @@ fn read_all(app: &AppHandle) {
     }
 }
 
+fn on_battery() -> bool {
+    use starship_battery::{Manager, State};
+    let batteries = Manager::new().and_then(|m| m.batteries());
+    // A computer without one, or one that does not tell, goes on.
+    batteries.is_ok_and(|mut all| all.any(|b| b.is_ok_and(|b| b.state() == State::Discharging)))
+}
+
 /// Work on one book, on its own connection to the file, so editing never waits.
 struct Job {
     app: AppHandle,
@@ -239,6 +248,18 @@ impl Job {
                 self.app.state::<App>().reading.lock().work = Some(work.clone());
             }
             let _ = self.app.emit("work", Told { path: Some(self.path.clone()), work });
+        }
+    }
+
+    /// Waits while the computer runs on its battery, if the person wants that.
+    fn wait_for_power(&self) {
+        let mut told = false;
+        while self.going() && settings::load(&self.app).save_battery && on_battery() {
+            if !told {
+                self.tell(Work::OnBattery);
+                told = true;
+            }
+            std::thread::sleep(Duration::from_secs(2));
         }
     }
 
@@ -284,7 +305,7 @@ impl Job {
             readers.speak(project.tongue()?)?;
             readers.stop_with(self.stop.clone());
             if waits_for(&project)?.contains(&Reader::Ai) {
-                readers.use_ai(ai_settings(&self.app)?)?;
+                readers.use_ai(ai::load(&self.app)?, Some(ai::purse(&self.app)))?;
             }
             let own = Dictionary::load(&self.app);
             let mut read = |reader: Reader, image: &_| {
@@ -295,6 +316,7 @@ impl Job {
                 Ok((engine, page))
             };
             let all = read_waiting(&mut project, &mut read, &mut |done, total| {
+                self.wait_for_power();
                 self.tell(Work::Reading { done, total });
                 self.going()
             })?;

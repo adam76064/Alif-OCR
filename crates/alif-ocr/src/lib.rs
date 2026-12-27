@@ -28,10 +28,11 @@ mod search;
 mod small;
 mod tables;
 mod tashkeel;
+mod updates;
 mod words;
 mod yeh;
 
-pub use ai::{AiSettings, Price, Service, PRICES};
+pub use ai::{AiSettings, Price, Purse, Service, PRICES};
 pub use alif_clean::Steps;
 pub use alif_core::project::Reader;
 pub use alif_core::Tongue;
@@ -42,6 +43,7 @@ pub use book::{
 };
 pub use font_match::{book_font, choose_font, chosen_font, Fonts};
 pub use hadith_books::fetch_hadiths;
+pub use updates::{newer_version, DOWNLOADS};
 pub use poem_files::{add_poems, POEM_FILES};
 pub use lens::Unavailable;
 pub use page::{differences, make_picture, make_table, put_read, take_lines, Other};

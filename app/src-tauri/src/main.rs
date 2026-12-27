@@ -172,8 +172,7 @@ fn open_book(app: AppHandle, path: PathBuf) -> Answer<()> {
 
 /// The readers other than the built-in one that pages still wait for.
 fn waits_for(project: &Project) -> Result<Vec<Reader>> {
-    let pages = project.pages()?.into_iter().filter_map(|p| p.wanted);
-    let wanted: Vec<Reader> = pages.chain(unopened(project)?.map(|p| p.reader)).collect();
+    let wanted: Vec<Reader> = project.waits()?.into_iter().chain(unopened(project)?.map(|p| p.reader)).collect();
     Ok([Reader::Lens, Reader::Ai, Reader::ScreenAi].into_iter().filter(|r| wanted.contains(r)).collect())
 }
 

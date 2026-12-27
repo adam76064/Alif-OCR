@@ -51,6 +51,7 @@ export const GROUPS: Group[] = [
     { key: "tongue", name: "setTongue", note: "setTongueMore", choices: TONGUES },
     { key: "offer", name: "setOffer" },
     { key: "quiet", name: "setQuiet", note: "setQuietMore" },
+    { key: "save_battery", name: "setBattery", note: "setBatteryMore" },
   ] },
   { id: "cleaning", name: "cleaningGroup", icon: Crop, options: [
     { step: "split", name: "setSplit", note: "setSteps" },
@@ -69,7 +70,8 @@ export const GROUPS: Group[] = [
   { id: "online", name: "online", icon: Globe, note: "onlineNote", options: [
     { key: "lens", name: "lens", note: "lensMore" },
     { key: "ai", name: "aiReader", note: "aiReaderMore" },
-    { name: "setAi", special: "ai" },
+    { name: "setAi", note: "setAiMore", special: "ai" },
+    { key: "ai_limit", name: "setLimit", choices: [[0, "limitNone"], [1, "$1"], [5, "$5"], [20, "$20"]] },
   ] },
   { id: "saving", name: "saving", icon: FileDown, note: "savingNote", options: [
     { key: "file", name: "setFile", special: "file" },
@@ -82,10 +84,13 @@ export const GROUPS: Group[] = [
   ] },
   { id: "keys", name: "shortcuts", icon: Keyboard, options: [] },
   { id: "storage", name: "storage", icon: HardDrive, options: [] },
-  { id: "about", name: "about", icon: Info, options: [] },
+  { id: "about", name: "about", icon: Info, options: [
+    { key: "updates", name: "setUpdates", note: "setUpdatesMore" },
+  ] },
 ];
 
 export const KEYS: [string, string][] = [
+  ["F1", "helpTitle"],
   ["Ctrl K", "keyFind"],
   ["Ctrl N", "keyNew"],
   ["Ctrl O", "openOther"],

@@ -10,6 +10,7 @@
   import { setHadiths, setUpAi } from "./consent.js";
   import Dialog from "./Dialog.svelte";
   import { kindsOfFile } from "./files.ts";
+  import { lookForUpdate } from "./updates.ts";
   import { refresh, show } from "./library.ts";
   import { FONTS, GROUPS, KEYS, type Group, type Option } from "./options.ts";
   import Switch from "./Switch.svelte";
@@ -21,8 +22,21 @@
   let version = $state("");
   let emptying = $state(false);
   let showNotice = $state(false);
+  let spent = $state("0");
+  let looking = $state(false);
 
   getVersion().then((v) => (version = v));
+  watch(async () => {
+    spent = (await invoke<number>("ai_spent")).toFixed(2);
+  })();
+  const look = guard(async () => {
+    looking = true;
+    try {
+      if (!(await lookForUpdate())) toast(w("updateNone"));
+    } finally {
+      looking = false;
+    }
+  });
   const measure = watch(async () => {
     storage = await invoke<Storage>("storage");
   });
@@ -110,7 +124,7 @@
   {:else if o.choices}
     <div class="tabs" role="group" aria-label={w(o.name)}>
       {#each o.choices as [value, name]}
-        <button aria-pressed={valueOf(o) === value} onclick={() => set(o, value)}>{w(name)}</button>
+        <button aria-pressed={valueOf(o) === value} onclick={() => set(o, value)}>{name.startsWith("$") ? name : w(name)}</button>
       {/each}
     </div>
   {:else}
@@ -134,7 +148,7 @@
         {#if group.note}<p class="soft">{w(group.note)}</p>{/if}
         {#each group.options as o (o.name)}
           {#snippet mine()}{@render control(o)}{/snippet}
-          {@render line(w(o.name), o.special === "folder" ? storage?.folder : o.note && w(o.note), mine)}
+          {@render line(w(o.name), o.special === "folder" ? storage?.folder : o.key === "ai_limit" ? w("setLimitMore", spent) : o.note && w(o.note), mine)}
         {/each}
         {#if group.id === "look"}
           <p class="sample" lang="ar" dir="rtl">الكِتَابُ خَيْرُ جَلِيسٍ في الزَّمَان، ومن وجد كتابًا فقد وجد صديقًا.</p>
@@ -155,8 +169,8 @@
           {@render line(w("storageHadiths"), hadiths ? size(hadiths) : w("storageNone"), hadithButton)}
         {:else if group.id === "about"}
           {#snippet noticeButton()}<button onclick={() => (showNotice = true)}>{w("show")}</button>{/snippet}
-          {#snippet nothing()}{/snippet}
-          {@render line("Alif-OCR", w("version", version), nothing)}
+          {#snippet updateButton()}<button disabled={looking} onclick={look}>{w(looking ? "lookingNow" : "lookNow")}</button>{/snippet}
+          {@render line("Alif-OCR", w("version", version), updateButton)}
           {@render line(w("builtOn"), undefined, noticeButton)}
         {/if}
         {#if group.options.length && !search}

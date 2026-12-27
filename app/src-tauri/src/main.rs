@@ -206,6 +206,19 @@ fn pages_in(files: Vec<PathBuf>) -> Answer<usize> {
     find_folder("runtime", "ALIF_RUNTIME").and_then(|runtime| count_pages(&files, &runtime)).map_err(text)
 }
 
+/// Puts the pages that come with the app where they can be read from.
+#[tauri::command(async)]
+fn sample_pages(app: AppHandle) -> Answer<PathBuf> {
+    let write = || -> Result<PathBuf> {
+        let folder = app.path().app_cache_dir()?;
+        std::fs::create_dir_all(&folder)?;
+        let path = folder.join("صفحات للتجربة.pdf");
+        std::fs::write(&path, include_bytes!("../sample/sample.pdf"))?;
+        Ok(path)
+    };
+    write().map_err(text)
+}
+
 /// The number of a newer version of the app, if there is one.
 #[tauri::command(async)]
 fn look_for_update(app: AppHandle) -> Answer<Option<String>> {
@@ -704,6 +717,7 @@ fn main() {
             ai::set_ai,
             ai::forget_ai,
             ai::ai_spent,
+            sample_pages,
             look_for_update,
             open_downloads,
             pages_in,

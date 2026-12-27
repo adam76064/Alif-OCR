@@ -17,6 +17,8 @@ export type Settings = {
   tongue: string;
   offer: boolean;
   quiet: boolean;
+  save_battery: boolean;
+  updates: boolean;
   steps: Steps;
   verses: boolean;
   hadiths: boolean;
@@ -26,6 +28,8 @@ export type Settings = {
   go_on: boolean;
   lens: boolean;
   ai: boolean;
+  /** The most to pay for AI in a month, in dollars; 0 for no limit. */
+  ai_limit: number;
   file: string;
   /** How the files of a book are made, unless the person chose otherwise for it. */
   export: { same_pages: boolean; title_page: boolean; contents: boolean; cover: boolean; tashkeel: boolean; digits: string; range: null };
@@ -63,13 +67,15 @@ export const app = $state({
   /** Work that is about no book in the library. */
   task: null as Note,
   problem: null as string | null,
-  toast: null as { text: string; undo?: () => void } | null,
+  toast: null as { text: string; undo?: () => void; name?: string } | null,
   hasScreenAi: false,
   /** Files a new book is about to be made from. */
   files: null as string[] | null,
   /** They are for the open book, not for a new one. */
   adding: false,
   finder: false,
+  help: false,
+  tour: false,
 });
 
 /** The words for a key in the chosen language. */
@@ -142,8 +148,9 @@ export const guard = <T extends unknown[]>(work: (...values: T) => unknown) =>
   });
 
 let toastTimer: ReturnType<typeof setTimeout>;
-export function toast(text: string, undo?: () => void) {
-  app.toast = { text, undo };
+/** Tells something for a moment, with a button that takes it back or does what `name` says. */
+export function toast(text: string, undo?: () => void, name?: string) {
+  app.toast = { text, undo, name };
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => (app.toast = null), undo ? 9000 : 5000);
 }

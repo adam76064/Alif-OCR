@@ -2,6 +2,7 @@
   import BookType from "@lucide/svelte/icons/book-type";
   import Check from "@lucide/svelte/icons/check";
   import FileDown from "@lucide/svelte/icons/file-down";
+  import CircleQuestionMark from "@lucide/svelte/icons/circle-question-mark";
   import Languages from "@lucide/svelte/icons/languages";
   import LibraryIcon from "@lucide/svelte/icons/library";
   import Search from "@lucide/svelte/icons/search";
@@ -22,6 +23,7 @@
   import Export from "./export/Export.svelte";
   import { take } from "./files.ts";
   import Finder from "./Finder.svelte";
+  import Help from "./Help.svelte";
   import Library from "./Library.svelte";
   import { follow, refresh } from "./library.ts";
   import NewBook from "./NewBook.svelte";
@@ -32,6 +34,8 @@
   import Review from "./review/Review.svelte";
   import { r } from "./review/state.svelte.ts";
   import Settings from "./Settings.svelte";
+  import Tour from "./Tour.svelte";
+  import { lookDaily } from "./updates.ts";
 
   let dropping = $state(false);
 
@@ -67,6 +71,7 @@
     watch(follow)().then(() => {
       if (app.settings.start === "last" && !app.open && app.library?.last) openBook(app.library.last);
     });
+    lookDaily();
     getCurrentWebview().onDragDropEvent(({ payload }) => {
       dropping = payload.type === "enter" || payload.type === "over";
       if (payload.type === "drop" && !document.querySelector("dialog[open]")) guard(take)(payload.paths);
@@ -81,12 +86,12 @@
     <div class="logo" aria-hidden="true">ا</div>
     {#each screens as { id, icon: Icon, name, keys }}
       {const off = $derived(id !== "library" && !app.open)}
-      <button aria-current={app.screen === id ? "page" : undefined} disabled={off} title={off ? w("noBookOpen") : `${name} (${keys})`} onclick={() => go(id)}>
+      <button aria-current={app.screen === id ? "page" : undefined} data-to={id} disabled={off} title={off ? w("noBookOpen") : `${name} (${keys})`} onclick={() => go(id)}>
         <Icon /><span>{name}</span>
       </button>
     {/each}
     <span class="gap"></span>
-    <button aria-current={app.screen === "settings" ? "page" : undefined} title="{w('settings')} (Ctrl ,)" onclick={() => go("settings")}>
+    <button aria-current={app.screen === "settings" ? "page" : undefined} data-to="settings" title="{w('settings')} (Ctrl ,)" onclick={() => go("settings")}>
       <SettingsIcon /><span>{w("settings")}</span>
     </button>
   </nav>
@@ -102,6 +107,7 @@
       <button class="icon" aria-label={w("redo")} title="{w('redo')} (Ctrl Y)" disabled={!on} onclick={doAgain}><Redo2 /></button>
       <button class="main" title="Ctrl S" onclick={() => go("export")}><FileDown /><span>{w("exportBook")}</span></button>
     {/if}
+    <button id="help" class="icon" aria-label={w("helpTitle")} title="{w('helpTitle')} (F1)" onclick={() => (app.help = true)}><CircleQuestionMark /></button>
     <button id="language" lang={app.settings.language === "ar" ? "en" : "ar"} onclick={otherLanguage}><Languages /><span>{w("otherLanguage")}</span></button>
   </header>
 
@@ -128,10 +134,12 @@
 <div id="toast" role="status" hidden={!app.toast}>
   {#if app.toast}
     <Check /><span>{app.toast.text}</span>
-    {#if app.toast.undo}<button onclick={app.toast.undo}>{w("undo")}</button>{/if}
+    {#if app.toast.undo}<button onclick={app.toast.undo}>{app.toast.name ?? w("undo")}</button>{/if}
   {/if}
 </div>
 
 <Dialogs />
 {#if app.files}{#key app.files}<NewBook />{/key}{/if}
 {#if app.finder}<Finder />{/if}
+{#if app.help}<Help />{/if}
+{#if app.tour}<Tour />{/if}

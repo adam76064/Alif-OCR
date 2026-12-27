@@ -31,6 +31,12 @@ export const newBook = guard(async () => {
   if (files) await take(files);
 });
 
+/** Two pages that come with the app, to see how it works. */
+export const trySamples = guard(async () => {
+  app.adding = false;
+  app.files = [await invoke<string>("sample_pages")];
+});
+
 export const openOther = guard(async () => {
   const path = await dialog.open({ filters: [{ name: w("book"), extensions: ["alif"] }] });
   if (path) await openBook(path);

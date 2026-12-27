@@ -112,6 +112,7 @@ function showWork(work: Work) {
   const { step, done, total } = work;
   if (step === "opening") say(w("opening", done, total), done, total);
   if (step === "preparing") say(w("preparing"));
+  if (step === "on_battery") say(w("onBattery"));
   clearTimeout(slow);
   if (step === "reading") {
     say(w("reading", done, total), done, total);

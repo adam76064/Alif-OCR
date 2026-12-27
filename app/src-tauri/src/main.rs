@@ -1,6 +1,13 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 //! The Alif-OCR window. Screens are in `app/ui`; the work is done by the crates.
 
+mod library;
+mod queue;
+mod reading;
+mod settings;
+
+use crate::reading::{Reading, Told, Work};
+use crate::settings::{books_folder, Settings};
 use alif_core::hadith::{Found, Hadiths};
 use alif_core::project::{Format, PageInfo};
 use alif_core::quran::{correct, find_verses, Verse};
@@ -8,22 +15,22 @@ use alif_core::table::{cell_of, change_table, shape, Shape, TableChange};
 use alif_core::{link_notes, paragraphs, BBox, NewPage, Page, Project};
 use alif_export::{save_book, Kind};
 use alif_ocr::{
-    add_planned, book_font, choose_font, chosen_font, clean_files, count_pages, fetch_hadiths, find_folder,
-    has_screen_ai, make_picture, make_table, plan_files, read_offline, read_waiting, turn_page, unopened, AiSettings,
-    Fonts, Reader, Readers, Runtime, Service, Steps, Vowels, CORRECT_VERSES, PRICES,
+    choose_font, chosen_font, clean_files, count_pages, fetch_hadiths, find_folder, has_screen_ai, make_picture,
+    make_table, plan_files, read_offline, turn_page, unopened, AiSettings, Fonts, PageRange, Reader, Runtime, Service,
+    Steps, Vowels, CORRECT_VERSES, PRICES,
 };
 use anyhow::{anyhow, bail, ensure, Context, Result};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::thread::JoinHandle;
 use tauri::{AppHandle, Emitter, Manager, State};
 
 #[derive(Default)]
 struct App {
     book: Mutex<Option<Book>>,
+    reading: Reading,
     /// Set to stop the cleaning job going on, if any.
     cleaning: Mutex<Option<Arc<AtomicBool>>>,
     /// The hadith books, once they were needed.
@@ -33,47 +40,26 @@ struct App {
 struct Book {
     project: Project,
     path: PathBuf,
-    /// Set to stop the work going on for this book.
-    stop: Arc<AtomicBool>,
-    /// True while pages are still being taken from the chosen files.
-    adding: Arc<AtomicBool>,
-    worker: Option<JoinHandle<()>>,
-    /// Why the last work failed, for a window that was not there yet to be told.
-    trouble: Arc<Mutex<Option<String>>>,
-}
-
-impl Book {
-    fn new(project: Project, path: PathBuf) -> Self {
-        Self {
-            project,
-            path,
-            stop: Default::default(),
-            adding: Default::default(),
-            worker: None,
-            trouble: Default::default(),
-        }
-    }
-
-    fn wait_for_pages(&self) -> Result<()> {
-        if self.adding.load(Ordering::Relaxed) {
-            bail!("wait until all pages are opened");
-        }
-        Ok(())
-    }
 }
 
 /// The note in a book that says where the Word file goes by itself once every page is read.
 const SAVE_TO: &str = "save_to";
 
-impl Drop for Book {
-    fn drop(&mut self) {
-        self.stop.store(true, Ordering::Relaxed);
-    }
-}
-
 impl App {
     fn lock(&self) -> MutexGuard<'_, Option<Book>> {
         self.book.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Changes a page of the open book and reads the book before all others, as the person waits for it.
+    fn read_now(app: &AppHandle, change: impl FnOnce(&mut Project) -> Result<()>) -> Answer<()> {
+        let state = app.state::<App>();
+        let path = state.with(|b| {
+            ensure!(!state.reading.is_adding(&b.path), "wait until all pages are opened");
+            change(&mut b.project)?;
+            Ok(b.path.clone())
+        })?;
+        reading::change(app, |q| q.first(&path));
+        Ok(())
     }
 
     /// Stops any cleaning job and remembers the new one, if there is one.
@@ -105,63 +91,66 @@ struct BookInfo {
     /// The readers other than the built-in one that pages not read yet wait for.
     online: Vec<Reader>,
     trouble: Option<String>,
+    /// Whether it is being read, or will be without the person doing anything.
+    reading: bool,
 }
 
-#[derive(Clone, Serialize)]
-#[serde(tag = "step", rename_all = "snake_case")]
-enum Work {
-    Opening { done: usize, total: usize },
-    Cleaning { done: usize, total: usize },
-    Preparing,
-    Reading { done: usize, total: usize },
-    Finished { saved: Option<PathBuf> },
-    Failed { message: String },
-}
-
-/// Starts a new book from PDFs and pictures. With `save_to`, the Word file is written by itself
-/// once every page is read. `fix` corrects the shape of the pages first. With a
-/// `reader` other than the offline one, every page is sent away; the window has asked the person before this
-/// is called. With `verses`,
-/// clear verses of the Quran are corrected as the pages are read.
-#[tauri::command]
-fn new_book(
-    app: AppHandle,
+/// What a new book is made from, and how it is read.
+#[derive(Deserialize)]
+struct NewBook {
     files: Vec<PathBuf>,
+    /// The pages to take; all of them when it is empty.
+    #[serde(default)]
+    only: Vec<PageRange>,
+    /// With it, the Word file is written by itself once every page is read.
     save_to: Option<PathBuf>,
-    fix: bool,
+    /// What to do to the pages first; `None` takes them as they are.
+    steps: Option<Steps>,
+    /// With another one than the offline reader, every page may be sent away. The window has asked the person.
     reader: Reader,
+    /// Correct clear verses of the Quran as the pages are read.
     verses: bool,
-) -> Answer<()> {
-    let start = || -> Result<()> {
-        if let Some(to) = &save_to {
+}
+
+/// Makes a book from PDFs and pictures and puts it at the end of the queue.
+#[tauri::command]
+fn new_book(app: AppHandle, new: NewBook) -> Answer<PathBuf> {
+    let start = || -> Result<PathBuf> {
+        if let Some(to) = &new.save_to {
             Kind::of(to)?;
         }
-        let title = files.first().context("no files were chosen")?.file_stem().unwrap_or_default().to_string_lossy();
-        let folder = app.path().document_dir().or_else(|_| app.path().home_dir())?.join("Alif-OCR");
-        std::fs::create_dir_all(&folder)?;
+        let title =
+            new.files.first().context("no files were chosen")?.file_stem().unwrap_or_default().to_string_lossy();
+        let folder = books_folder(&app)?;
+        std::fs::create_dir_all(&folder).with_context(|| format!("cannot make the folder {}", folder.display()))?;
         let path = free_name(&folder, &title);
         let mut project = Project::create(&path, &title)?;
-        plan_files(&mut project, &files, fix.then(Steps::for_reading), reader)?;
-        project.set_note(CORRECT_VERSES, verses.then_some("yes"))?;
-        project.set_note(SAVE_TO, save_to.as_deref().and_then(Path::to_str))?;
-        app.state::<App>().set_cleaning(None);
-        *app.state::<App>().lock() = Some(Book::new(project, path));
-        begin(&app);
-        Ok(())
+        plan_files(&mut project, &new.files, &new.only, new.steps, new.reader)?;
+        project.set_note(CORRECT_VERSES, new.verses.then_some("yes"))?;
+        project.set_note(SAVE_TO, new.save_to.as_deref().and_then(Path::to_str))?;
+        reading::change(&app, |q| q.add(&path));
+        Ok(path)
     };
     start().map_err(text)
 }
 
-/// Opens a saved book and carries on reading any pages still waiting. Pages waiting for a service
+/// Opens a saved book and reads its waiting pages before those of other books. Pages waiting for a service
 /// are not sent before the person says so.
 #[tauri::command]
 fn open_book(app: AppHandle, path: PathBuf) -> Answer<()> {
     let project = Project::open(&path).map_err(text)?;
     let ask = waits_for(&project).map_err(text)?.iter().any(|r| *r != Reader::ScreenAi);
-    app.state::<App>().set_cleaning(None);
-    *app.state::<App>().lock() = Some(Book::new(project, path));
-    if !ask {
-        begin(&app);
+    let left = project.pages().map_err(text)?.iter().any(|p| p.wanted.is_some())
+        || unopened(&project).map_err(text)?.is_some();
+    let state = app.state::<App>();
+    *state.lock() = Some(Book { project, path: path.clone() });
+    library::opened(&app, &path).map_err(text)?;
+    if left && !ask {
+        reading::change(&app, |q| {
+            if !q.is_now(&path) && !q.paused {
+                q.first(&path);
+            }
+        });
     }
     Ok(())
 }
@@ -173,13 +162,16 @@ fn waits_for(project: &Project) -> Result<Vec<Reader>> {
     Ok([Reader::Lens, Reader::Ai, Reader::ScreenAi].into_iter().filter(|r| wanted.contains(r)).collect())
 }
 
-/// Goes on with the waiting pages, as planned or all with the built-in reader.
+/// Goes on with the waiting pages of the open book, as planned or all with the built-in reader.
 #[tauri::command]
 fn resume(app: AppHandle, offline: bool) -> Answer<()> {
-    if offline {
-        app.state::<App>().with(|b| read_offline(&mut b.project))?;
-    }
-    begin(&app);
+    let path = app.state::<App>().with(|b| {
+        if offline {
+            read_offline(&mut b.project)?;
+        }
+        Ok(b.path.clone())
+    })?;
+    reading::change(&app, |q| q.first(&path));
     Ok(())
 }
 
@@ -192,12 +184,7 @@ fn screen_ai() -> bool {
 /// Reads one page again with the chosen reader. Its old text is replaced.
 #[tauri::command]
 fn read_again(app: AppHandle, id: i64, reader: Reader) -> Answer<()> {
-    app.state::<App>().with(|b| {
-        b.wait_for_pages()?;
-        b.project.want(id, reader)
-    })?;
-    begin(&app);
-    Ok(())
+    App::read_now(&app, |project| project.want(id, reader))
 }
 
 /// Where the AI settings are kept: on this computer, for this person, and never in a book.
@@ -289,26 +276,24 @@ fn pages_in(files: Vec<PathBuf>) -> Answer<usize> {
 /// Turns a page a quarter to the right and reads it again on this computer.
 #[tauri::command]
 fn turn(app: AppHandle, id: i64) -> Answer<()> {
-    app.state::<App>().with(|b| {
-        b.wait_for_pages()?;
-        turn_page(&mut b.project, id)
-    })?;
-    begin(&app);
-    Ok(())
+    App::read_now(&app, |project| turn_page(project, id))
 }
 
-/// Cleans files and saves them without reading them. Any open book is closed first.
+/// Cleans files and saves them without reading them. Books wait until it is done.
 #[tauri::command]
 fn clean(app: AppHandle, files: Vec<PathBuf>, steps: Steps, to: PathBuf) {
     let stop = Arc::new(AtomicBool::new(false));
     let state = app.state::<App>();
-    *state.lock() = None;
     state.set_cleaning(Some(stop.clone()));
+    reading::change(&app, |q| {
+        q.held = true;
+        q.break_off();
+    });
     let app = app.clone();
     std::thread::spawn(move || {
         let tell = |work: Work| {
             if !stop.load(Ordering::Relaxed) {
-                let _ = app.emit("work", work);
+                let _ = app.emit("work", Told { path: None, work });
             }
         };
         let done = find_folder("runtime", "ALIF_RUNTIME").and_then(|runtime| {
@@ -322,6 +307,14 @@ fn clean(app: AppHandle, files: Vec<PathBuf>, steps: Steps, to: PathBuf) {
             Ok(false) => {}
             Err(e) => tell(Work::Failed { message: text(e) }),
         }
+        // Unless another cleaning job took its place.
+        let state = app.state::<App>();
+        let mut cleaning = state.cleaning.lock().unwrap_or_else(|e| e.into_inner());
+        if cleaning.as_ref().is_none_or(|now| Arc::ptr_eq(now, &stop)) {
+            *cleaning = None;
+            drop(cleaning);
+            reading::change(&app, |q| q.held = false);
+        }
     });
 }
 
@@ -331,16 +324,34 @@ fn stop_cleaning(app: State<App>) {
     app.set_cleaning(None);
 }
 
-/// Closes the book. Pages still waiting are read when it is opened again. A book that never got a
-/// page, because its files could not be opened, is not kept.
+/// Closes the book in the window. The queue goes on without it.
 #[tauri::command]
 fn close_book(app: State<App>) {
-    let Some(book) = app.lock().take() else { return };
-    if book.project.pages().is_ok_and(|p| p.is_empty()) && !book.adding.load(Ordering::Relaxed) {
-        let path = book.path.clone();
-        drop(book);
-        let _ = std::fs::remove_file(path);
-    }
+    *app.lock() = None;
+}
+
+#[tauri::command]
+fn settings(app: AppHandle) -> Settings {
+    settings::load(&app)
+}
+
+/// The settings a new person has, to go back to.
+#[tauri::command]
+fn usual_settings() -> Settings {
+    Settings::default()
+}
+
+#[tauri::command]
+fn set_settings(app: AppHandle, settings: Settings) -> Answer<()> {
+    let save = || -> Result<()> {
+        let old = books_folder(&app)?;
+        settings::save(&app, &settings)?;
+        if books_folder(&app)? != old {
+            library::folder_changed(&app, &old)?;
+        }
+        Ok(())
+    };
+    save().map_err(text)
 }
 
 /// Puts the window in the middle of the free part of the screen, and makes it smaller where it would not fit.
@@ -368,119 +379,10 @@ fn quit(app: AppHandle) {
     app.exit(0);
 }
 
-/// Stops the work and waits for it, because the reading library must not be taken away while it runs.
-fn finish_work(app: &AppHandle) {
-    let state = app.state::<App>();
-    state.set_cleaning(None);
-    let Some(mut book) = state.lock().take() else { return };
-    book.stop.store(true, Ordering::Relaxed);
-    let Some(worker) = book.worker.take() else { return };
-    let started = std::time::Instant::now();
-    while !worker.is_finished() && started.elapsed().as_secs() < 60 {
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    }
-}
-
 fn free_name(folder: &Path, title: &str) -> PathBuf {
     let first = folder.join(format!("{title}.alif"));
     let numbered = (2..).map(|n| folder.join(format!("{title} ({n}).alif")));
     std::iter::once(first).chain(numbered).find(|p| !p.exists()).expect("some name is free")
-}
-
-/// Starts working on the open book. Work already going on for it is stopped first.
-fn begin(app: &AppHandle) {
-    let state = app.state::<App>();
-    let mut open = state.lock();
-    let Some(book) = open.as_mut() else { return };
-    book.stop.store(true, Ordering::Relaxed);
-    book.stop = Default::default();
-    book.adding.store(unopened(&book.project).is_ok_and(|p| p.is_some()), Ordering::Relaxed);
-    let before = book.worker.take();
-    book.trouble = Default::default();
-    let trouble = book.trouble.clone();
-    let job = Job { path: book.path.clone(), stop: book.stop.clone(), adding: book.adding.clone(), app: app.clone() };
-    book.worker = Some(std::thread::spawn(move || {
-        // Never two sets of models in memory at once.
-        if let Some(before) = before {
-            let _ = before.join();
-        }
-        let done = job.run();
-        job.adding.store(false, Ordering::Relaxed);
-        match done {
-            Ok(Some(saved)) => job.tell(Work::Finished { saved }),
-            Ok(None) => {}
-            Err(e) => {
-                let message = text(e);
-                *trouble.lock().unwrap_or_else(|e| e.into_inner()) = Some(message.clone());
-                job.tell(Work::Failed { message });
-            }
-        }
-    }));
-}
-
-/// Work beside the window, on its own connection to the project file, so editing never waits.
-struct Job {
-    app: AppHandle,
-    path: PathBuf,
-    stop: Arc<AtomicBool>,
-    adding: Arc<AtomicBool>,
-}
-
-impl Job {
-    fn going(&self) -> bool {
-        !self.stop.load(Ordering::Relaxed)
-    }
-
-    fn tell(&self, work: Work) {
-        if self.going() {
-            let _ = self.app.emit("work", work);
-        }
-    }
-
-    /// Returns `None` if it was stopped, or else where the Word file was saved, if it was asked for.
-    fn run(&self) -> Result<Option<Option<PathBuf>>> {
-        let mut project = Project::open(&self.path)?;
-        let runtime = find_folder("runtime", "ALIF_RUNTIME")?;
-        let added = add_planned(&mut project, &runtime, &mut |done, total| {
-            self.tell(Work::Opening { done, total });
-            self.going()
-        });
-        // When the files are gone, the pages already in the book can still be read.
-        let trouble = match added {
-            Ok(true) => None,
-            Ok(false) => return Ok(None),
-            Err(e) => Some(e),
-        };
-        self.adding.store(false, Ordering::Relaxed);
-        if project.pages()?.iter().any(|p| p.wanted.is_some()) {
-            self.tell(Work::Preparing);
-            let models = find_folder("models", "ALIF_MODELS")?;
-            let mut readers = Readers::load(&Runtime::load(&runtime, 0)?, &models)?;
-            readers.stop_with(self.stop.clone());
-            if waits_for(&project)?.contains(&Reader::Ai) {
-                readers.use_ai(ai_settings(&self.app)?)?;
-            }
-            let mut read = |reader: Reader, image: &_| readers.read(reader, image);
-            let all = read_waiting(&mut project, &mut read, &mut |done, total| {
-                self.tell(Work::Reading { done, total });
-                self.going()
-            })?;
-            if !all {
-                return Ok(None);
-            }
-        }
-        if let Some(e) = trouble {
-            return Err(e);
-        }
-        let to = project.note(SAVE_TO)?.map(PathBuf::from);
-        if let Some(to) = &to {
-            let font = if Kind::of(to)?.has_font() { book_font(&project)? } else { None };
-            save_book(&project, to, font.as_deref())?;
-            // Only once: later changes are saved when the person asks.
-            project.set_note(SAVE_TO, None)?;
-        }
-        Ok(Some(to))
-    }
 }
 
 #[tauri::command]
@@ -492,7 +394,8 @@ fn book(app: State<App>) -> Answer<BookInfo> {
             path: b.path.clone(),
             online: waits_for(&b.project)?,
             pages,
-            trouble: b.trouble.lock().unwrap_or_else(|e| e.into_inner()).clone(),
+            trouble: app.reading.trouble(&b.path),
+            reading: app.reading.is_coming(&b.path),
             unopened: plan.map_or(0, |p| p.total.saturating_sub(p.done).max(1)),
         })
     })
@@ -585,6 +488,13 @@ fn hadith_file(app: &AppHandle) -> Result<PathBuf> {
 #[tauri::command]
 fn has_hadiths(app: AppHandle) -> Answer<bool> {
     Ok(hadith_file(&app).map_err(text)?.is_file())
+}
+
+/// Deletes the hadith books, which can be fetched again.
+#[tauri::command]
+fn delete_hadiths(app: AppHandle, state: State<App>) -> Answer<()> {
+    *state.hadiths.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    hadith_file(&app).and_then(|f| Ok(std::fs::remove_file(f)?)).map_err(text)
 }
 
 /// Fetches the hadith books. The window has asked the person before this is called.
@@ -771,6 +681,7 @@ fn export(app: State<App>, path: PathBuf, font: Option<String>) -> Answer<()> {
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_opener::init())
         .manage(App::default())
         .register_uri_scheme_protocol("page", |context, request| {
             // A page is asked for by its number, a picture put in by a person by "picture-" and its number.
@@ -801,9 +712,21 @@ fn main() {
             // Files given on the command line, or dropped on the program's icon.
             let files: Vec<PathBuf> = std::env::args_os().skip(1).map(PathBuf::from).filter(|p| p.is_file()).collect();
             let app = app.handle().clone();
+            library::go_on(&app);
+            let Settings { steps, verses, .. } = settings::load(&app);
             let opened = match files.first() {
                 Some(f) if f.extension().is_some_and(|e| e == "alif") => open_book(app, f.clone()),
-                Some(_) => new_book(app, files, None, true, Reader::Offline, true),
+                Some(_) => {
+                    let new = NewBook {
+                        files,
+                        only: Vec::new(),
+                        save_to: None,
+                        steps: Some(steps),
+                        reader: Reader::Offline,
+                        verses,
+                    };
+                    new_book(app, new).map(drop)
+                }
                 None => Ok(()),
             };
             if let Err(e) = opened {
@@ -863,13 +786,26 @@ fn main() {
             undo,
             fonts,
             set_font,
-            export
+            export,
+            settings,
+            usual_settings,
+            set_settings,
+            delete_hadiths,
+            library::library,
+            library::pause,
+            library::rename_book,
+            library::delete_book,
+            library::restore_book,
+            library::show_in_folder,
+            library::storage,
+            library::empty_deleted
         ])
         .build(tauri::generate_context!())
         .expect("the window could not be opened")
         .run(|app, event| {
             if let tauri::RunEvent::Exit = event {
-                finish_work(app);
+                app.state::<App>().set_cleaning(None);
+                reading::finish(app);
             }
         });
 }

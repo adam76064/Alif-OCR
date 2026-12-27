@@ -25,6 +25,11 @@ Locro (https://github.com/sergiocorreia/clv-locro), MIT License, Copyright (c) 2
   and is not part of the app.
 Amiri (https://github.com/aliftype/amiri), SIL Open Font License 1.1
   Draws Arabic text in PDFs that came without their fonts. The licence is in crates/alif-ocr/fonts.
+IBM Plex Sans and IBM Plex Sans Arabic (https://github.com/IBM/plex), Noto Naskh Arabic
+  (https://github.com/notofonts/arabic) and Scheherazade New (https://software.sil.org/scheherazade), SIL Open Font License 1.1
+  The fonts of the window, beside Amiri, as packed by Fontsource (https://fontsource.org).
+Svelte (https://svelte.dev), MIT License, and Lucide (https://lucide.dev), ISC License
+  The window is written with Svelte and shows Lucide's icons.
 quran-detect (https://github.com/ieasybooks/quran-detect-rs), MIT License
   Finds verses of the Quran in the text.
 Tanzil Quran Text (Simple Plain, version 1.1), Creative Commons Attribution 3.0

@@ -9,12 +9,15 @@ use alif_core::project::{PrintedWord, Reader};
 use alif_core::quran::correct_sure;
 use alif_core::{NewPage, Page, Project};
 use alif_export::{write_picture, PicturePdf};
-use anyhow::{anyhow, bail, Context, Result};
+use anyhow::{anyhow, bail, ensure, Context, Result};
 use image::codecs::jpeg::JpegEncoder;
 use image::imageops::FilterType;
 use image::{GrayImage, ImageBuffer, Luma, PixelWithColorType, Rgb, RgbImage};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
+
+/// The first and the last page of a part of the files, counted from 1 through all of them.
+pub type PageRange = (usize, usize);
 
 /// Told after every page: how many are done, and of how many. Return `false` to stop.
 pub type Progress<'a> = &'a mut dyn FnMut(usize, usize) -> bool;
@@ -43,12 +46,15 @@ pub fn count_pages(files: &[PathBuf], runtime: &Path) -> Result<usize> {
 
 /// Draws every page of the PDFs and pictures, cleans it if asked, and hands it on in book order.
 /// A page that cannot be drawn is handed on as an error. One page can become two, which are handed
-/// on together. The first `skip` pages are passed over. Returns `false` if it was stopped.
+/// on together. Of the pages in `only`, or of all when it is empty, the first `skip` are passed over. Returns
+/// `false` if it was stopped.
+#[allow(clippy::too_many_arguments)]
 pub fn draw_pages(
     files: &[PathBuf],
     runtime: &Path,
     detail: Detail,
     steps: Option<&Steps>,
+    only: &[PageRange],
     skip: usize,
     progress: Progress,
     take: &mut dyn FnMut(Vec<Result<PagePicture>>) -> Result<()>,
@@ -61,7 +67,10 @@ pub fn draw_pages(
         let count = pdf.as_ref().map_or_else(|| page_count(path), |p| Ok(p.page_count()))?;
         sources.push((path, pdf, count));
     }
-    let pages: Vec<_> = sources.iter().flat_map(|s| (0..s.2).map(move |i| (s, i))).collect();
+    let pages = sources.iter().flat_map(|s| (0..s.2).map(move |i| (s, i))).enumerate();
+    let chosen = |n: usize| only.is_empty() || only.iter().any(|&(from, to)| from <= n && n <= to);
+    let pages: Vec<_> = pages.filter(|(n, _)| chosen(n + 1)).map(|(_, page)| page).collect();
+    ensure!(!pages.is_empty(), "the files do not have these pages");
     // A few at once, so cleaning uses every core without filling the memory of a small computer.
     let at_once = std::thread::available_parallelism().map_or(1, |n| n.get()).min(4);
     let mut done = skip.min(pages.len());
@@ -119,7 +128,7 @@ pub fn clean_files(files: &[PathBuf], to: &Path, runtime: &Path, steps: &Steps, 
     }
     if to.extension().is_some_and(|e| e.eq_ignore_ascii_case("pdf")) {
         let mut pdf = PicturePdf::create(to)?;
-        let done = draw_pages(files, runtime, Detail::KEEPING, Some(steps), 0, progress, &mut |pages| {
+        let done = draw_pages(files, runtime, Detail::KEEPING, Some(steps), &[], 0, progress, &mut |pages| {
             pages.into_iter().try_for_each(|page| {
                 let page = page?;
                 pdf.add(&page.image, page.points_per_pixel)
@@ -132,7 +141,7 @@ pub fn clean_files(files: &[PathBuf], to: &Path, runtime: &Path, steps: &Steps, 
     }
     std::fs::create_dir_all(to).with_context(|| format!("cannot make the folder {}", to.display()))?;
     let mut number = 0;
-    draw_pages(files, runtime, Detail::KEEPING, Some(steps), 0, progress, &mut |pages| {
+    draw_pages(files, runtime, Detail::KEEPING, Some(steps), &[], 0, progress, &mut |pages| {
         pages.into_iter().try_for_each(|page| {
             number += 1;
             write_picture(&page?.image, to, number)
@@ -147,6 +156,9 @@ pub struct Plan {
     /// What to do to the pages first; `None` takes them as they are.
     pub steps: Option<Steps>,
     pub reader: Reader,
+    /// The pages to take; all of them when it is empty.
+    #[serde(default)]
+    pub only: Vec<PageRange>,
     /// Pages of the files taken in so far, and all of them once they have been counted.
     pub done: usize,
     pub total: usize,
@@ -158,10 +170,16 @@ const PLAN: &str = "plan";
 pub const CORRECT_VERSES: &str = "correct_verses";
 
 /// Writes down what a new book is made from. [`add_planned`] does the work.
-pub fn plan_files(project: &mut Project, files: &[PathBuf], steps: Option<Steps>, reader: Reader) -> Result<()> {
+pub fn plan_files(
+    project: &mut Project,
+    files: &[PathBuf],
+    only: &[PageRange],
+    steps: Option<Steps>,
+    reader: Reader,
+) -> Result<()> {
     // Full paths, so the files are still found when the app is started from another folder.
     let files = files.iter().map(|f| std::path::absolute(f).unwrap_or_else(|_| f.clone())).collect();
-    let plan = Plan { files, steps, reader, done: 0, total: 0 };
+    let plan = Plan { files, steps, reader, only: only.to_vec(), done: 0, total: 0 };
     project.set_note(PLAN, Some(&serde_json::to_string(&plan)?))
 }
 
@@ -182,19 +200,20 @@ pub fn read_offline(project: &mut Project) -> Result<()> {
 /// added empty with its error, so the page numbers stay right. Returns `false` if it was stopped.
 pub fn add_planned(project: &mut Project, runtime: &Path, progress: Progress) -> Result<bool> {
     let Some(mut plan) = unopened(project)? else { return Ok(true) };
-    let (files, steps, skip) = (plan.files.clone(), plan.steps, plan.done);
+    let (files, only, steps, skip) = (plan.files.clone(), plan.only.clone(), plan.steps, plan.done);
     let total = std::cell::Cell::new(plan.total);
     let mut tell = |done, all| {
         total.set(all);
         progress(done, all)
     };
-    let finished = draw_pages(&files, runtime, Detail::READING, steps.as_ref(), skip, &mut tell, &mut |pages| {
+    let mut take = |pages: Vec<Result<PagePicture>>| {
         let pages = pages.into_iter().map(new_page).collect::<Result<Vec<_>>>()?;
         plan.done += 1;
         plan.total = total.get();
         // Saved together, so closing the app at any moment neither loses nor repeats a page.
         project.add_pages(&pages, plan.reader, PLAN, &serde_json::to_string(&plan)?)
-    })?;
+    };
+    let finished = draw_pages(&files, runtime, Detail::READING, steps.as_ref(), &only, skip, &mut tell, &mut take)?;
     if finished {
         project.set_note(PLAN, None)?;
     }
@@ -210,7 +229,7 @@ pub fn add_files(
     reader: Reader,
     progress: Progress,
 ) -> Result<bool> {
-    plan_files(project, files, steps, reader)?;
+    plan_files(project, files, &[], steps, reader)?;
     add_planned(project, runtime, progress)
 }
 
@@ -411,6 +430,27 @@ mod tests {
         turn_page(&mut project, 1).unwrap();
         let first = project.pages().unwrap().remove(0);
         assert_eq!((first.width, first.height, first.wanted), (20, 10, Some(Reader::Offline)));
+    }
+
+    #[test]
+    fn only_the_chosen_pages_are_taken() {
+        let dir = tempfile::tempdir().unwrap();
+        let files: Vec<PathBuf> = (1..=6)
+            .map(|k| {
+                let path = dir.path().join(format!("{k}.png"));
+                GrayImage::from_pixel(10 * k, 20, Luma([255])).save(&path).unwrap();
+                path
+            })
+            .collect();
+        let mut project = Project::create(&dir.path().join("a.alif"), "x").unwrap();
+        plan_files(&mut project, &files, &[(2, 3), (6, 9)], None, Reader::Offline).unwrap();
+        // Stopped after the first page, it goes on with the second of the chosen ones.
+        assert!(!add_planned(&mut project, dir.path(), &mut |_, _| false).unwrap());
+        assert!(add_planned(&mut project, dir.path(), &mut |_, all| all == 3).unwrap());
+        let widths: Vec<u32> = project.pages().unwrap().iter().map(|p| p.width).collect();
+        assert_eq!(widths, [20, 30, 60]);
+        plan_files(&mut project, &files, &[(7, 8)], None, Reader::Offline).unwrap();
+        assert!(add_planned(&mut project, dir.path(), &mut |_, _| true).is_err());
     }
 
     #[test]

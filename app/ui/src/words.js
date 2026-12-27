@@ -743,7 +743,7 @@ const PAIRS = {
   storageHadiths: ["Hadith books", "كتب الحديث"],
   storageNone: ["None", "لا شيء"],
   megabytes: [(n) => `${n} MB`, (n) => `${n} م.ب`],
-  version: [(v) => `Version ${v}`, (v) => `الإصدار ${v}`],
+  version: [(v) => `Version ${v}. Free software under the AGPL-3.0 licence`, (v) => `الإصدار ${v}. برنامج حر برخصة AGPL-3.0`],
   builtOn: ["Projects it is built on", "المشاريع التي بُني عليها"],
   keyFind: ["Find any action", "البحث عن أي أمر"],
   keyNew: ["New book", "كتاب جديد"],

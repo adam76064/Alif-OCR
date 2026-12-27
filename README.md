@@ -61,7 +61,7 @@ The window needs [Node](https://nodejs.org) 22.18 or later and
     cargo build --release -p alif-screen-ai   # only to read with ScreenAI
     cargo run --release -p alif-app --features custom-protocol
 
-To make an installer, put `models`, `runtime`, `NOTICE` and the program `alif-screen-ai` in a folder `installer-files`, build
+To make an installer, put `models`, `runtime`, `NOTICE`, `LICENSE` and the program `alif-screen-ai` in a folder `installer-files`, build
 the app as above and run, in `app/src-tauri`, `../ui/node_modules/.bin/tauri bundle --config installer.json`. A tag such as
 `v0.2.0` builds everything and makes a draft release, which stays hidden until someone publishes it.
 
@@ -160,4 +160,8 @@ that collection, so printed editions can differ.
 You can add collections of poems, such as the Ashaar data set, under Settings, Text help: .parquet, .csv, .tsv or .txt files.
 The app then finds the verses of a page in them, and shows the poet and the differences. None comes with the app.
 
-`NOTICE` lists the projects Alif-OCR is built on.
+## Licence
+
+Alif-OCR is free software under the [GNU Affero General Public License, version 3](LICENSE). You may use, change and share it;
+whoever shares a changed version, or lets others use one over a network, must give them its source code under the same licence.
+`NOTICE` lists the projects it is built on. Their own licences stay with their parts.

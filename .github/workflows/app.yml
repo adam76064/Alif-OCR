@@ -43,7 +43,7 @@ jobs:
         if: runner.os != 'macOS'
         run: |
           mkdir -p "out/Alif-OCR"
-          cp -r models runtime NOTICE "target/release/${{ matrix.exe }}" target/release/alif-screen-ai${{ runner.os == 'Windows' && '.exe' || '' }} "out/Alif-OCR/"
+          cp -r models runtime NOTICE LICENSE "target/release/${{ matrix.exe }}" target/release/alif-screen-ai${{ runner.os == 'Windows' && '.exe' || '' }} "out/Alif-OCR/"
       # Signed without an Apple account, so people must allow it once in the settings.
       - name: Put the Mac app together
         if: runner.os == 'macOS'
@@ -51,7 +51,7 @@ jobs:
           app=Alif-OCR.app/Contents
           mkdir -p $app/MacOS $app/Resources
           cp target/release/{Alif-OCR,alif-screen-ai} $app/MacOS/
-          cp -r models runtime NOTICE app/src-tauri/icons/icon.icns $app/Resources/
+          cp -r models runtime NOTICE LICENSE app/src-tauri/icons/icon.icns $app/Resources/
           cp app/src-tauri/Info.plist $app/
           codesign --force --sign - $app/Resources/runtime/*.dylib
           codesign --force --sign - $app/MacOS/alif-screen-ai

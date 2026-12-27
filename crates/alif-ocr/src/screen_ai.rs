@@ -222,6 +222,19 @@ fn with_signs(text: &str, other: &[&str]) -> String {
             out[k] = rest;
         }
     }
+    // The same goes for the mark of a footnote.
+    for k in 1..out.len() {
+        let (before, mark) = (letters(&out[k - 1]), letters(&out[k]));
+        let note = &before[without_note(&before).len()..];
+        if note.is_empty() || note != mark {
+            continue;
+        }
+        if out[k - 1].ends_with(char::is_numeric) && !out[k].ends_with(char::is_numeric) {
+            out[k - 1] = without_note(&out[k - 1]).to_owned();
+        } else {
+            out[k].clear();
+        }
+    }
     out.retain(|w| !w.is_empty());
     in_brackets(out.join(" "), other)
 }
@@ -298,6 +311,8 @@ mod tests {
         assert_eq!(mended("قال تعالى كلام طويل آخر", "قال تعالى (٢) كلمطويل آخر"), "قال تعالى (٢) كلام طويل آخر");
         assert_eq!(without_echoes("الرحمن ن الرحيم", &["الوحس", "الرحيم"]), "الرحمن الرحيم");
         assert_eq!(mended("سيد العَرَبْ هنا العدد 12", "سيد العرب٢ هنا، العدد 12"), "سيد العَرَبْ٢ هنا، العدد 12");
+        assert_eq!(mended("نحن بدين (١) هنا", "نحن بدين(١) هنا"), "نحن بدين(١) هنا");
+        assert_eq!(mended("نحن بدين(١) هنا", "نحن بدين (١) هنا"), "نحن بدين (١) هنا");
         assert_eq!(mended("لا شيء", "كلمة أخرى"), "لا شيء");
         assert_eq!(mended("اركبوا فيها بسم الله", "﴿اركبو قيها يسم﴾"), "﴿اركبوا فيها بسم الله﴾");
         // A sign before a word that the two read differently.

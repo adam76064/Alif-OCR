@@ -81,8 +81,9 @@ The window needs [Node](https://nodejs.org) 22.18 or later and
     cargo run --release -p alif-app --features custom-protocol
 
 To make an installer, put `models`, `runtime`, `NOTICE`, `LICENSE` and the program `alif-screen-ai` in a folder `installer-files`, build
-the app as above and run, in `app/src-tauri`, `../ui/node_modules/.bin/tauri bundle --config installer.json`. A tag such as
-`v0.2.0`, or `v0.2.0-beta.1` for a beta, builds everything and makes a draft release, which stays hidden until someone publishes it.
+the app as above and run, in `app/src-tauri`, `../ui/node_modules/.bin/tauri bundle --config installer.json`. To
+release the version in `Cargo.toml`, run "Build the app" by hand on GitHub with "release" ticked. It builds everything and makes
+a draft, which stays hidden until someone publishes it.
 
 ## Parts
 

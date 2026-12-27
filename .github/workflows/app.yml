@@ -2,8 +2,12 @@ name: Build the app
 on:
   push:
     branches: [main]
-    tags: ['v*']
   workflow_dispatch:
+    inputs:
+      release:
+        description: Make a draft release of the version in Cargo.toml
+        type: boolean
+        default: false
 concurrency:
   group: app-${{ github.ref }}
   cancel-in-progress: true
@@ -127,19 +131,22 @@ jobs:
       - if: runner.os != 'macOS'
         uses: actions/upload-artifact@v4
         with: { name: "${{ matrix.name }}-installer", path: installers, compression-level: 0 }
-  # A version tag makes a draft. It is public only once a person publishes it.
+  # Makes a draft. Publishing it makes it public, and sets the tag.
   release:
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: inputs.release
     needs: build
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
+        with: { path: code }
       - uses: actions/download-artifact@v4
         with: { path: files }
       - run: |
           (cd files/Alif-OCR-Windows && zip -qr ../../Alif-OCR-Windows-no-install.zip Alif-OCR)
-          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft $([[ "$GITHUB_REF_NAME" == *-* ]] && echo --prerelease) --title "Alif-OCR $GITHUB_REF_NAME" --generate-notes \
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' code/Cargo.toml)
+          gh release create "v$version" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --draft $([[ "$version" == *-* ]] && echo --prerelease) --title "Alif-OCR $version" --generate-notes \
             files/*-installer/* files/Alif-OCR-Mac/*.dmg files/Alif-OCR-Linux/*.tar.gz Alif-OCR-Windows-no-install.zip
         env:
           GH_TOKEN: ${{ github.token }}

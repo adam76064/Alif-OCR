@@ -615,11 +615,13 @@ struct FontChoice {
 
 #[tauri::command(async)]
 fn fonts(app: State<App>) -> Answer<FontChoice> {
-    let fonts = Fonts::installed();
-    app.with(|b| {
-        let (closest, chosen) = (fonts.closest(&b.project)?, chosen_font(&b.project)?);
-        Ok(FontChoice { names: fonts.names(), closest, chosen })
-    })
+    let path = app.with(|b| Ok(b.path.clone()))?;
+    // Beside the open book: comparing the fonts can take seconds, and the window needs the book meanwhile.
+    let look = || -> Result<FontChoice> {
+        let (fonts, book) = (Fonts::installed(), Project::look(&path)?);
+        Ok(FontChoice { names: fonts.names(), closest: fonts.closest(&book)?, chosen: chosen_font(&book)? })
+    };
+    look().map_err(text)
 }
 
 /// A page is asked for by its number, and other pictures by a word and a number: "thumb-" for a small one of a page,

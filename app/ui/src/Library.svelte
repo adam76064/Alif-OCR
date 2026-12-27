@@ -5,7 +5,7 @@
   import Plus from "@lucide/svelte/icons/plus";
   import Search from "@lucide/svelte/icons/search";
   import Upload from "@lucide/svelte/icons/upload";
-  import { app, guard, w, type Book } from "./app.svelte.ts";
+  import { app, guard, nameOf, w, type Book } from "./app.svelte.ts";
   import Cover from "./Cover.svelte";
   import Dialog from "./Dialog.svelte";
   import { cleanOnly, newBook, openOther, trySamples } from "./files.ts";
@@ -28,6 +28,13 @@
     return right && plain(titleOf(b)).includes(plain(search.trim()));
   };
   const books = $derived(library?.books.filter(fits) ?? []);
+
+  /** Tells books with the same title apart: their file, and when they were changed. */
+  const namesake = (b: Book) => {
+    if (!library?.books.some((other) => other !== b && titleOf(other) === titleOf(b))) return null;
+    const day = new Date(b.changed * 1000).toLocaleString(`${app.settings.language ?? "en"}-u-nu-latn`, { dateStyle: "medium", timeStyle: "short" });
+    return [nameOf(b.path), day];
+  };
 
   function openMenu(path: string) {
     menu = menu === path ? null : path;
@@ -112,6 +119,7 @@
             <span class="about">
               <strong><bdi>{titleOf(book)}</bdi></strong>
               {#if book.book}<span class="soft">{w("bookPages", book.book.pages + book.unopened)}</span>{/if}
+              {#each namesake(book) ?? [] as part}<span class="soft"><bdi>{part}</bdi></span>{/each}
               {#if now.kind === "busy" || now.done < now.total}<progress max={now.total} value={now.done} aria-label={now.text}></progress>{/if}
               <span class="state {now.kind}">{now.text}</span>
             </span>

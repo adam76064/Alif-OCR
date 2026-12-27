@@ -18,7 +18,7 @@
   {#each r.book!.pages as p, i (p.id)}
     {const now = $derived(state(p))}
     <li>
-      <button aria-current={p.id === r.page?.id ? "page" : undefined} aria-label="{w('page', i + 1)}، {w(`page_${now}`)}" title={w(`page_${now}`)}
+      <button aria-current={p.id === r.page?.id ? "page" : undefined} aria-label="{w('page', i + 1)}{w('comma')}{w(`page_${now}`)}" title={w(`page_${now}`)}
         onclick={() => go(p.id)} {@attach follow}>
         <img src={thumb(p.id)} alt="" loading="lazy" decoding="async" style:aspect-ratio="{p.width} / {p.height}">
         <span>{i + 1}<i class={["dot", now]}>{#if now === "done"}<Check />{/if}</i></span>

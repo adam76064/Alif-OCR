@@ -363,7 +363,7 @@ fn fit(window: &tauri::WebviewWindow) -> tauri::Result<()> {
 /// Closes the window. It asks for this once the last typing is saved.
 #[tauri::command]
 fn quit(app: AppHandle) {
-    // The page being read is finished first, which nobody should have to watch.
+    // The page being read is broken off first, which nobody should have to watch.
     app.webview_windows().values().for_each(|window| drop(window.hide()));
     app.exit(0);
 }
@@ -456,6 +456,7 @@ impl Job {
             self.tell(Work::Preparing);
             let models = find_folder("models", "ALIF_MODELS")?;
             let mut readers = Readers::load(&Runtime::load(&runtime, 0)?, &models)?;
+            readers.stop_with(self.stop.clone());
             if waits_for(&project)?.contains(&Reader::Ai) {
                 readers.use_ai(ai_settings(&self.app)?)?;
             }

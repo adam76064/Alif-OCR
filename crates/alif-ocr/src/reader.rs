@@ -1,5 +1,6 @@
 //! Reads the text of cut-out lines with the Waraqa model (Apache-2.0, adapted from Ketab OCR).
 
+use crate::english::digits_to_letters;
 use crate::guess::other_words;
 use crate::image_ops::{normalize_contrast, resize_area, resize_cubic};
 use crate::Runtime;
@@ -81,8 +82,13 @@ impl LineReader {
         Ok(Self { session, alphabet, height, max_width })
     }
 
-    /// With a `speller`, words in doubt come with guesses.
-    pub fn read(&mut self, lines: &[GrayImage], speller: Option<&Speller>) -> Result<Vec<Reading>> {
+    /// With a `speller`, words in doubt come with guesses. An error from `go_on` breaks it off.
+    pub fn read(
+        &mut self,
+        lines: &[GrayImage],
+        speller: Option<&Speller>,
+        go_on: &dyn Fn() -> Result<()>,
+    ) -> Result<Vec<Reading>> {
         let lines: Vec<GrayImage> = lines.iter().map(|l| self.prepare(l.clone())).collect();
         let mut order: Vec<usize> = (0..lines.len()).collect();
         order.sort_by_key(|&i| lines[i].width());
@@ -90,6 +96,7 @@ impl LineReader {
         let mut out = vec![Reading::default(); lines.len()];
         let mut rest = &order[..];
         while !rest.is_empty() {
+            go_on()?;
             let mut n = 1;
             while n < rest.len().min(MAX_BATCH) && (n + 1) * padded(rest[n]) <= BATCH_COLUMNS {
                 n += 1;
@@ -174,6 +181,9 @@ fn decode(scores: &[f32], classes: usize, alphabet: &[String], speller: Option<&
     let mut line = logical_with_places(&visual[start..end]);
     line.truncate(line.iter().rposition(|p| !p.0.is_whitespace()).map_or(0, |k| k + 1));
     line.drain(..line.iter().take_while(|p| p.0.is_whitespace()).count());
+    let mut plain: Vec<char> = line.iter().map(|p| p.0).collect();
+    digits_to_letters(&mut plain);
+    line.iter_mut().zip(plain).for_each(|(p, c)| p.0 = c);
     if let Some(speller) = speller {
         join_halves(&mut line, speller);
     }

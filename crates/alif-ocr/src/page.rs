@@ -12,13 +12,15 @@ use alif_clean::is_picture;
 use alif_core::bidi::is_rtl;
 use alif_core::notes::starts_with_number;
 use alif_core::order::{block_order, reading_order, typical_height};
-use alif_core::spelling::{is_letter, Guess, Speller};
+use alif_core::spelling::{arabic_word, is_letter, Guess, Speller};
 use alif_core::verse::{find_poems, Verse};
 use alif_core::{Align, BBox, Cell, Line, Page, Role};
-use anyhow::Result;
+use anyhow::{ensure, Result};
 use image::GrayImage;
 use std::collections::BTreeMap;
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 
 pub struct WaraqaEngine {
     lines: LineFinder,
@@ -26,6 +28,8 @@ pub struct WaraqaEngine {
     english: EnglishReader,
     layout: LayoutFinder,
     pub(crate) speller: Speller,
+    /// Set when the page is not wanted any more.
+    pub(crate) stop: Arc<AtomicBool>,
 }
 
 impl WaraqaEngine {
@@ -37,6 +41,7 @@ impl WaraqaEngine {
             english: EnglishReader::load(runtime, &models.join("english.onnx"))?,
             layout: LayoutFinder::load(runtime, &models.join("layout.onnx"))?,
             speller: Speller::load(models)?,
+            stop: Default::default(),
         })
     }
 }
@@ -56,6 +61,12 @@ pub(crate) struct Found {
     pub role: Option<Role>,
 }
 
+/// An error once `stop` is set.
+pub(crate) fn go_on(stop: &AtomicBool) -> Result<()> {
+    ensure!(!stop.load(Ordering::Relaxed), "stopped");
+    Ok(())
+}
+
 impl WaraqaEngine {
     /// The lines of a page, and the tables that have printed lines.
     pub(crate) fn find_lines(&mut self, image: &GrayImage) -> Result<(Vec<Found>, Vec<Grid>)> {
@@ -68,7 +79,7 @@ impl WaraqaEngine {
         let mut cuts = Vec::with_capacity(boxes.len());
         let all = boxes.clone();
         boxes.retain(|b| cut_line(image, b, &all).map(|c| cuts.push(c)).is_some());
-        let mut readings = self.reader.read(&cuts, Some(&self.speller))?;
+        let mut readings = self.reader.read(&cuts, Some(&self.speller), &|| go_on(&self.stop))?;
         for (reading, cut) in readings.iter_mut().zip(cuts) {
             if looks_english(&reading.text) {
                 let english = self.english.read(cut)?;
@@ -99,6 +110,7 @@ impl WaraqaEngine {
     /// Finds the parts of the page and puts the lines in their place and order.
     pub(crate) fn build_page(&mut self, image: &GrayImage, found: Vec<Found>, mut grids: Vec<Grid>) -> Result<Page> {
         let found = join_words(found);
+        go_on(&self.stop)?;
         let mut regions = self.layout.find(image)?;
         drop_lone_commentary(&mut regions);
         // Two columns in a frame can look like a small table.
@@ -140,6 +152,7 @@ impl WaraqaEngine {
         }
         let mut lines = after_paragraphs(lines);
         doubt_blessings(&mut lines);
+        settle_titles(&mut lines);
         settle_final_yeh(&mut lines);
         Ok(Page { index: 0, width: image.width(), height: image.height(), lines })
     }
@@ -244,6 +257,31 @@ fn doubt_blessings(lines: &mut [Line]) {
                 line.doubts.sort_unstable();
             }
             before = word.chars().filter(|&c| is_letter(c)).collect();
+        }
+    }
+}
+
+/// «الفصل الرابع» is often printed with letters that ran together, and read as «القصل الرابع». Such a word stays in
+/// doubt, but the title is the better guess.
+fn settle_titles(lines: &mut [Line]) {
+    const TITLES: [&str; 5] = ["الفصل", "الباب", "القسم", "المبحث", "المطلب"];
+    const NUMBERS: [&str; 11] =
+        ["الأول", "الاول", "الثاني", "الثالث", "الرابع", "الخامس", "السادس", "السابع", "الثامن", "التاسع", "العاشر"];
+    for line in lines {
+        let mut words: Vec<String> = line.text.split_whitespace().map(str::to_owned).collect();
+        let numbered = words.get(1).and_then(|w| arabic_word(w)).is_some_and(|w| NUMBERS.contains(&w));
+        let Some(first) = words.first().and_then(|w| arabic_word(w)).map(str::to_owned).filter(|_| numbered) else {
+            continue;
+        };
+        let Some(guess) = line.guesses.iter_mut().find(|g| g.word == first && line.doubts.contains(&0)) else {
+            continue;
+        };
+        let Some(at) = guess.instead.iter().position(|w| TITLES.contains(&w.as_str())) else { continue };
+        if !TITLES.contains(&first.as_str()) {
+            guess.word = std::mem::replace(&mut guess.instead[at], first.clone());
+            words[0] = words[0].replacen(&first, &guess.word, 1);
+            line.text = words.join(" ");
+            line.ocr_text = line.text.clone();
         }
     }
 }
@@ -675,6 +713,22 @@ mod tests {
     fn line(x0: f32, y0: f32, x1: f32, role: Role, text: &str) -> (Option<usize>, Line) {
         let line = Line { role, ..Line::new(BBox::new(x0, y0, x1, y0 + 20.0), text) };
         (Some(role as usize), line)
+    }
+
+    #[test]
+    fn a_title_with_a_number_is_known() {
+        let guess =
+            |word: &str, instead: &str| Guess { word: word.into(), instead: vec!["التصل".into(), instead.into()] };
+        let line = |text: &str| Line {
+            doubts: vec![0],
+            guesses: vec![guess("القصل", "الفصل")],
+            ..Line::new(BBox::new(0., 0., 9., 9.), text)
+        };
+        let mut lines = [line("القصل الرابع:"), line("القصل من كتابه")];
+        settle_titles(&mut lines);
+        assert_eq!(lines[0].text, "الفصل الرابع:");
+        assert_eq!((&lines[0].doubts[..], &lines[0].guesses[0]), (&[0][..], &guess("الفصل", "القصل")));
+        assert_eq!(lines[1].text, "القصل من كتابه");
     }
 
     #[test]

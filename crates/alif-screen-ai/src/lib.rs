@@ -9,8 +9,10 @@ use prost::Message;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError};
-use std::time::Duration;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 pub const LIBRARY: &str = if cfg!(windows) { "chrome_screen_ai.dll" } else { "libchromescreenai.so" };
 
@@ -94,11 +96,12 @@ pub struct ScreenAi {
     to: Option<ChildStdin>,
     from: Receiver<std::io::Result<Option<Vec<u8>>>>,
     max_side: u32,
+    stop: Arc<AtomicBool>,
 }
 
 impl ScreenAi {
-    /// Starts `program` with the copy of ScreenAI in `folder`.
-    pub fn start(program: &Path, folder: &Path) -> Result<Self> {
+    /// Starts `program` with the copy of ScreenAI in `folder`. Waiting for it ends with an error once `stop` is set.
+    pub fn start(program: &Path, folder: &Path, stop: Arc<AtomicBool>) -> Result<Self> {
         let mut command = Command::new(program);
         command.arg(folder).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
         // Without a black window on Windows.
@@ -115,7 +118,7 @@ impl ScreenAi {
                 break;
             }
         });
-        let mut reader = Self { child, to, from, max_side: 0 };
+        let mut reader = Self { child, to, from, max_side: 0, stop };
         let first = reader.answer()?.context("ScreenAI could not load its models")?;
         reader.max_side = u32::from_le_bytes(first.try_into().map_err(|_| anyhow!("ScreenAI gave a strange answer"))?);
         ensure!(reader.max_side > 0, "ScreenAI gave a strange answer");
@@ -141,10 +144,15 @@ impl ScreenAi {
     }
 
     fn answer(&mut self) -> Result<Option<Vec<u8>>> {
-        match self.from.recv_timeout(LONGEST) {
-            Ok(Ok(answer)) => Ok(answer),
-            Err(RecvTimeoutError::Timeout) => bail!("ScreenAI does not answer"),
-            Ok(Err(_)) | Err(RecvTimeoutError::Disconnected) => bail!("ScreenAI has stopped"),
+        let started = Instant::now();
+        loop {
+            match self.from.recv_timeout(Duration::from_millis(100)) {
+                Ok(Ok(answer)) => return Ok(answer),
+                Err(RecvTimeoutError::Timeout) if self.stop.load(Ordering::Relaxed) => bail!("stopped"),
+                Err(RecvTimeoutError::Timeout) if started.elapsed() < LONGEST => {}
+                Err(RecvTimeoutError::Timeout) => bail!("ScreenAI does not answer"),
+                Ok(Err(_)) | Err(RecvTimeoutError::Disconnected) => bail!("ScreenAI has stopped"),
+            }
         }
     }
 }

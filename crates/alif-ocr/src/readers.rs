@@ -3,13 +3,15 @@ use crate::combine::combine;
 use crate::lens::Lens;
 use crate::page::WaraqaEngine;
 use crate::place::place;
-use crate::screen_ai::{join_pieces, Screen};
+use crate::screen_ai::{join_pieces, mend, Screen};
 use crate::Runtime;
 use alif_core::project::Reader;
 use alif_core::Page;
 use anyhow::{anyhow, Result};
 use image::GrayImage;
 use std::path::Path;
+use std::sync::atomic::AtomicBool;
+use std::sync::Arc;
 
 /// Every way of reading a page. Nothing is sent anywhere unless a page asks for [`Reader::Lens`] or
 /// [`Reader::Ai`].
@@ -23,6 +25,12 @@ pub struct Readers {
 impl Readers {
     pub fn load(runtime: &Runtime, models: &Path) -> Result<Self> {
         Ok(Self { offline: WaraqaEngine::load(runtime, models)?, lens: None, ai: None, screen: Screen::default() })
+    }
+
+    /// Reading breaks off with an error soon after `stop` is set, so that nobody waits for the end of a page.
+    pub fn stop_with(&mut self, stop: Arc<AtomicBool>) {
+        self.screen.stop = stop.clone();
+        self.offline.stop = stop;
     }
 
     /// Says which AI service reads the pages that ask for one.
@@ -41,7 +49,7 @@ impl Readers {
             Reader::ScreenAi => {
                 let pieces = self.screen.read(image)?;
                 let (offline, grids) = self.offline.find_lines(image)?;
-                let lines = join_pieces(pieces, &offline);
+                let lines = mend(join_pieces(pieces, &offline), &offline);
                 Ok((
                     "screen-ai".into(),
                     self.offline.build_page(image, combine(lines, offline, &grids, &self.offline.speller), grids)?,

@@ -12,14 +12,8 @@ pub(crate) fn combine(online: Vec<OnlineLine>, offline: Vec<Found>, grids: &[Gri
     let mut used = vec![false; offline.len()];
     let mut out = Vec::new();
     for line in online {
-        let mut beside: Vec<usize> = (0..offline.len())
-            .filter(|&i| {
-                let (a, b) = (&line.bbox, &offline[i].bbox);
-                a.overlap_y(b) > 0.5 * a.height().min(b.height()) && a.overlap_x(b) > 0.3 * a.width().min(b.width())
-            })
-            .collect();
+        let beside = beside(&line.bbox, &offline);
         beside.iter().for_each(|&i| used[i] = true);
-        beside.sort_by(|&a, &b| offline[b].bbox.x1.total_cmp(&offline[a].bbox.x1));
         let halves: Vec<&Found> = beside.iter().map(|&i| &offline[i]).collect();
         let parts = part(&line, &halves);
         let cell = |h: &Found| grids.iter().find_map(|g| g.cell_of(&h.bbox));
@@ -36,13 +30,29 @@ pub(crate) fn combine(online: Vec<OnlineLine>, offline: Vec<Found>, grids: &[Gri
             out.push(Found { bbox, text, confidence: 1.0, doubts, guesses, role: line.role });
         }
     }
-    // Lens sometimes leaves out a line. Only clear ones are taken, as the rest are often stains.
-    let missed = offline.into_iter().zip(used).filter(|(f, used)| !used && f.confidence > 0.8).map(|(mut f, _)| {
+    // Lens sometimes leaves out a line. Only clear ones are taken, as the rest are often stains. A number that
+    // stands alone, such as «- ٣ -», is easily left out and hard to be sure of.
+    let number = |t: &str| t.chars().any(char::is_numeric) && !t.chars().any(char::is_alphabetic);
+    let clear = |f: &Found| f.confidence > if number(&f.text) { 0.5 } else { 0.8 };
+    let missed = offline.into_iter().zip(used).filter(|(f, used)| !used && clear(f)).map(|(mut f, _)| {
         f.doubts = (0..f.text.split_whitespace().count() as u32).collect();
         f
     });
     out.extend(missed);
     out
+}
+
+/// The lines of the built-in reader in the same place as a line of a service, from right to left.
+pub(crate) fn beside(line: &BBox, offline: &[Found]) -> Vec<usize> {
+    let mut beside: Vec<usize> = (0..offline.len())
+        .filter(|&i| {
+            let b = &offline[i].bbox;
+            line.overlap_y(b) > 0.5 * line.height().min(b.height())
+                && line.overlap_x(b) > 0.3 * line.width().min(b.width())
+        })
+        .collect();
+    beside.sort_by(|&a, &b| offline[b].bbox.x1.total_cmp(&offline[a].bbox.x1));
+    beside
 }
 
 /// Lens reads the two halves of a verse, lines of two columns, or a row of a table as one line. When the

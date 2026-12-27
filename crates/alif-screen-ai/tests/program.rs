@@ -15,7 +15,7 @@ fn stand_in(folder: &Path) {
 #[test]
 fn pictures_are_read_and_a_crash_is_an_error() {
     let folder = tempfile::tempdir().unwrap();
-    let start = || ScreenAi::start(Path::new(env!("CARGO_BIN_EXE_alif-screen-ai")), folder.path());
+    let start = || ScreenAi::start(Path::new(env!("CARGO_BIN_EXE_alif-screen-ai")), folder.path(), Default::default());
     let error = |e: anyhow::Error| format!("{e:#}");
     assert_eq!(error(start().err().unwrap()), "ScreenAI has stopped");
     stand_in(folder.path());

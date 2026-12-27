@@ -71,7 +71,7 @@ impl EnglishReader {
 }
 
 /// A 1 or 0 between small letters is an l or o.
-fn digits_to_letters(text: &mut [char]) {
+pub(crate) fn digits_to_letters(text: &mut [char]) {
     for i in 1..text.len().saturating_sub(1) {
         if text[i - 1].is_ascii_lowercase() && text[i + 1].is_ascii_lowercase() {
             text[i] = match text[i] {

@@ -6,6 +6,7 @@ use ort::session::Session;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
+#[derive(Clone)]
 pub struct Runtime {
     env: &'static Environment,
     threads: usize,
@@ -74,7 +75,7 @@ pub fn find_folder(name: &str, variable: &str) -> Result<PathBuf> {
     let folder = program.as_deref().and_then(Path::parent);
     folder
         .into_iter()
-        .flat_map(|d| [d.join(name), d.join("../Resources").join(name)])
+        .flat_map(|d| ["", "../Resources", "../lib/Alif-OCR"].map(|place| d.join(place).join(name)))
         .chain([PathBuf::from(name)])
         .find(|p| p.is_dir())
         .with_context(|| format!("the \"{name}\" folder was not found; set {variable} to its place"))

@@ -84,6 +84,7 @@ export function stateOf({ path, book, unopened, online, trouble }: Book): State 
   if (place === 0 && !queue.paused) {
     const { step, done = 0, total: all = total } = queue.work ?? {};
     if (step === "opening") return { text: w("stateOpening"), kind: "busy", done, total: all };
+    if (step === "on_battery") return { text: w("onBattery"), kind: "busy", ...whole };
     if (step === "reading") return { text: w("stateReading", done, all), kind: "busy", done, total: all };
     return { text: w("stateWaiting"), kind: "busy", ...whole };
   }

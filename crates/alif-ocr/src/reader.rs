@@ -1,8 +1,8 @@
 //! Reads the text of cut-out lines with the Waraqa model (Apache-2.0, adapted from Ketab OCR).
 
-use crate::english::digits_to_letters;
 use crate::guess::other_words;
 use crate::image_ops::{normalize_contrast, resize_area, resize_cubic};
+use crate::small::digits_to_letters;
 use crate::words::Span;
 use crate::Runtime;
 use alif_core::bidi::logical_with_places;

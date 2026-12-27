@@ -15,9 +15,11 @@
   import { follow, tellAgain } from "./book.ts";
   import { doubtsLeft, lookOver, nextDoubt } from "./checks.ts";
   import Compare from "./Compare.svelte";
-  import { addTashkeel, readAgain, readable, setDone } from "./edit.ts";
+  import { addTashkeel, readAgain, readable, setDone, lookAtCopied } from "./edit.ts";
   import Everywhere from "./Everywhere.svelte";
   import HadithPanel from "./HadithPanel.svelte";
+  import CopiedPanel from "./CopiedPanel.svelte";
+  import PoemPanel from "./PoemPanel.svelte";
   import { onKey } from "./keys.ts";
   import Lines from "./Lines.svelte";
   import Menu from "./Menu.svelte";
@@ -79,7 +81,7 @@
 </script>
 
 <svelte:document onselectionchange={follows} />
-<svelte:window onkeydown={onKey} />
+<svelte:window onkeydown={onKey} onfocus={lookAtCopied} />
 
 <!-- It stays there while another screen is shown, so that the place in the book is kept. -->
 <main id="review" class={["screen", { away: app.screen !== "review" }]} inert={app.screen !== "review"}>
@@ -122,4 +124,6 @@
 {#if r.panel?.kind === "everywhere"}<Everywhere />
 {:else if r.panel?.kind === "replace"}<ReplacePanel />
 {:else if r.panel?.kind === "compare"}<Compare reader={r.panel.reader} />
-{:else if r.panel?.kind === "hadith"}<HadithPanel hadith={r.panel.hadith} />{/if}
+{:else if r.panel?.kind === "hadith"}<HadithPanel hadith={r.panel.hadith} />
+{:else if r.panel?.kind === "poem"}<PoemPanel verses={r.panel.verses} />
+{:else if r.panel?.kind === "copied"}<CopiedPanel line={r.panel.line} copied={r.panel.copied} />{/if}

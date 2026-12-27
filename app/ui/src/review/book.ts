@@ -47,7 +47,7 @@ export function forgetBook() {
 }
 
 function empty() {
-  Object.assign(r, { page: null, picture: null, line: null, word: null, chosen: [], area: null, marking: null, panel: null, checks: {}, hadiths: {} });
+  Object.assign(r, { page: null, picture: null, line: null, word: null, chosen: [], area: null, marking: null, panel: null, checks: {}, hadiths: {}, poems: {} });
   p.draft = null;
   p.picked = [];
   p.from = null;
@@ -112,6 +112,7 @@ function showWork(work: Work) {
   const { step, done, total } = work;
   if (step === "opening") say(w("opening", done, total), done, total);
   if (step === "preparing") say(w("preparing"));
+  if (step === "on_battery") say(w("onBattery"));
   clearTimeout(slow);
   if (step === "reading") {
     say(w("reading", done, total), done, total);

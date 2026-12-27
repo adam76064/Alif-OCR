@@ -2,6 +2,7 @@ name: Build the app
 on:
   push:
     branches: [main]
+    tags: ['v*']
   workflow_dispatch:
 concurrency:
   group: app-${{ github.ref }}
@@ -24,7 +25,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev librsvg2-dev
+        run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev librsvg2-dev libdbus-1-dev xdg-utils file
       - uses: Swatinem/rust-cache@v2
       - uses: actions/setup-node@v4
         with: { node-version: 22, cache: npm, cache-dependency-path: app/ui/package-lock.json }
@@ -42,10 +43,7 @@ jobs:
         if: runner.os != 'macOS'
         run: |
           mkdir -p "out/Alif-OCR"
-          cp -r models runtime NOTICE "target/release/${{ matrix.exe }}" target/release/alif-screen-ai${{ runner.os == 'Windows' && '.exe' || '' }} "out/Alif-OCR/"
-      # Packed by hand, because a plain upload forgets that the file is a program.
-      - if: runner.os == 'Linux'
-        run: tar -C out -czf Alif-OCR.tar.gz Alif-OCR && rm -r out/Alif-OCR && mv Alif-OCR.tar.gz out/
+          cp -r models runtime NOTICE LICENSE "target/release/${{ matrix.exe }}" target/release/alif-screen-ai${{ runner.os == 'Windows' && '.exe' || '' }} "out/Alif-OCR/"
       # Signed without an Apple account, so people must allow it once in the settings.
       - name: Put the Mac app together
         if: runner.os == 'macOS'
@@ -53,7 +51,7 @@ jobs:
           app=Alif-OCR.app/Contents
           mkdir -p $app/MacOS $app/Resources
           cp target/release/{Alif-OCR,alif-screen-ai} $app/MacOS/
-          cp -r models runtime NOTICE app/src-tauri/icons/icon.icns $app/Resources/
+          cp -r models runtime NOTICE LICENSE app/src-tauri/icons/icon.icns $app/Resources/
           cp app/src-tauri/Info.plist $app/
           codesign --force --sign - $app/Resources/runtime/*.dylib
           codesign --force --sign - $app/MacOS/alif-screen-ai
@@ -65,15 +63,51 @@ jobs:
           kill $pid
           found=$(sqlite3 ~/Documents/Alif-OCR/line.alif "select count(*) from line where length(text) > 15")
           [ "$found" = 1 ]
-          mkdir out && ditto -c -k --keepParent Alif-OCR.app out/Alif-OCR.zip
+          mkdir -p out disk && cp -R Alif-OCR.app disk/ && ln -s /Applications disk/Applications
+          hdiutil create -volname Alif-OCR -srcfolder disk -format UDZO -ov out/Alif-OCR-Mac.dmg
       # ONNX Runtime needs Microsoft's C++ files, which some computers do not have.
       - if: runner.os == 'Windows'
         run: cp /c/Windows/System32/{msvcp140,msvcp140_1,vcruntime140,vcruntime140_1}.dll out/Alif-OCR/
+      # The same files, packed as programs that people install.
+      - name: Make the installer
+        if: runner.os != 'macOS'
+        run: |
+          mkdir installers
+          cp -r out/Alif-OCR installer-files && rm "installer-files/${{ matrix.exe }}"
+          cd app/src-tauri
+          ../ui/node_modules/.bin/tauri bundle --config installer.json --bundles ${{ runner.os == 'Windows' && 'nsis' || 'deb,appimage' }}
+          cp ../../target/release/bundle/*/Alif-OCR*.{exe,deb,AppImage} ../../installers/ 2>/dev/null || true
+          ls -l ../../installers && [ -n "$(ls ../../installers)" ]
+      # Packed by hand, because a plain upload forgets that the file is a program.
+      - if: runner.os == 'Linux'
+        run: tar -C out -czf Alif-OCR.tar.gz Alif-OCR && rm -r out/Alif-OCR && mv Alif-OCR.tar.gz out/
+      - name: Try the installed app
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get install -y ./installers/*.deb xvfb dbus-x11
+          chmod +x installers/*.AppImage
+          read_with() {
+            rm -rf home && mkdir -p home/Documents
+            HOME=$PWD/home timeout 40 xvfb-run -a dbus-run-session "$@" "$PWD/tests/line.png" || true
+            found=$(sqlite3 "$(find home -name line.alif)" "select count(*) from line where length(text) > 15")
+            [ "$found" = 1 ]
+          }
+          read_with Alif-OCR
+          read_with env APPIMAGE_EXTRACT_AND_RUN=1 $(ls $PWD/installers/*.AppImage)
+      - name: Install it
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Start-Process (Get-ChildItem installers/*.exe).FullName -ArgumentList "/S" -Wait
+          $there = "$env:LOCALAPPDATA/Alif-OCR"
+          foreach ($file in "Alif-OCR.exe", "alif-screen-ai.exe", "models/reader.onnx", "runtime/onnxruntime.dll") {
+            if (-not (Test-Path "$there/$file")) { throw "$file was not installed" }
+          }
       # Starts the app with a picture and checks that it reads it by itself.
       - if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          $app = Start-Process "out/Alif-OCR/Alif-OCR.exe" -ArgumentList "tests/line.png" -PassThru
+          $app = Start-Process "$env:LOCALAPPDATA/Alif-OCR/Alif-OCR.exe" -ArgumentList "tests/line.png" -PassThru
           Start-Sleep 40
           if ($app.HasExited) { throw "the app closed by itself: $($app.ExitCode)" }
           Add-Type -AssemblyName System.Windows.Forms, System.Drawing
@@ -90,3 +124,22 @@ jobs:
         with: { name: "${{ runner.os }}-screen", path: screen.png, if-no-files-found: ignore }
       - uses: actions/upload-artifact@v4
         with: { name: "${{ matrix.name }}", path: out, compression-level: 1 }
+      - if: runner.os != 'macOS'
+        uses: actions/upload-artifact@v4
+        with: { name: "${{ matrix.name }}-installer", path: installers, compression-level: 0 }
+  # A version tag makes a draft. It is public only once a person publishes it.
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { path: files }
+      - run: |
+          (cd files/Alif-OCR-Windows && zip -qr ../../Alif-OCR-Windows-no-install.zip Alif-OCR)
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft --title "Alif-OCR $GITHUB_REF_NAME" --generate-notes \
+            files/*-installer/* files/Alif-OCR-Mac/*.dmg files/Alif-OCR-Linux/*.tar.gz Alif-OCR-Windows-no-install.zip
+        env:
+          GH_TOKEN: ${{ github.token }}

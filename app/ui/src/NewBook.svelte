@@ -10,6 +10,7 @@
   import { agreeTo } from "./consent.js";
   import Dialog from "./Dialog.svelte";
   import { pickTarget } from "./files.ts";
+  import { TONGUES } from "./options.ts";
   import { anyThere, readPages } from "./ranges.ts";
   import Switch from "./Switch.svelte";
 
@@ -29,6 +30,7 @@
   let reader = $state<Reader>(usualReader());
   let steps = $state({ ...usual.steps });
   let verses = $state(usual.verses);
+  let tongue = $state(usual.tongue);
   let total = $state<number | null>(null);
   let trouble = $state("");
   let busy = $state(false);
@@ -80,7 +82,7 @@
       }
       const save_to = straight ? await pickTarget(files[0].replace(/\.[^.\\/]*$/, ""), "docx") : null;
       if (straight && !save_to) return;
-      await invoke("new_book", { new: { files, only, save_to, steps: $state.snapshot(steps), reader, verses } });
+      await invoke("new_book", { new: { files, only, save_to, steps: $state.snapshot(steps), reader, verses, tongue } });
       app.files = null;
       app.screen = "library";
       toast(w("added"));
@@ -110,6 +112,12 @@
         <Icon /><strong>{w(name)}</strong><span class="soft">{w(more)}</span>
       </button>
     {/each}
+  </div>
+  <div class="row" hidden={adding}>
+    <div><strong>{w("tongue")}</strong><span class="soft">{w("tongueMore")}</span></div>
+    <div class="tabs" role="group" aria-label={w("tongue")}>
+      {#each TONGUES as [id, name]}<button aria-pressed={tongue === id} onclick={() => (tongue = id)}>{w(name)}</button>{/each}
+    </div>
   </div>
   <div class="row" hidden={adding}>
     <div><strong>{w("straight")}</strong><span class="soft">{w("straightMore")}</span></div>

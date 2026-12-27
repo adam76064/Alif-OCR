@@ -6,7 +6,7 @@
   import { findings } from "./checks.ts";
   import { fixVerse, settle, verseAsRead } from "./edit.ts";
   import type { Line } from "./spots.ts";
-  import { info, r } from "./state.svelte.ts";
+  import { info, r, type KnownVerse } from "./state.svelte.ts";
 
   let { lines }: { lines: Line[] } = $props();
 
@@ -15,6 +15,13 @@
   const left = $derived(findings(page).filter((f) => mine(f.line)));
   const verses = $derived((r.checks[page.id]?.verses ?? []).filter((v) => mine(v.line)));
   const hadiths = $derived((r.hadiths[page.id] ?? []).filter(([line]) => mine(line)));
+  const known = $derived((r.poems[page.id] ?? []).filter(([line]) => mine(line)));
+  const nameOf = (v: KnownVerse) => w("poemKnown", v.poet, v.title);
+  /** The verses that a collection has, told of together for each poem. */
+  const poems = $derived([...new Set(known.map(([, v]) => nameOf(v)))].map((name) => {
+    const verses = known.filter(([, v]) => nameOf(v) === name);
+    return { name, verses, other: verses.filter(([, v]) => !v.same).length };
+  }));
   const vowelled = $derived(lines.some((l) => l.vowelled));
 
   /** Verses that begin in the same line are told of, and corrected, together. */
@@ -49,6 +56,13 @@
     <CircleCheck /><span>{hadith.sources.map((s) => w("hadithSource", s.book, s.number)).join(w("comma"))}</span>
     <button onclick={() => (r.panel = { kind: "hadith", hadith })}>{w("hadithCompare")}</button>
     {@render keep(`hadith:${line}`)}
+  </p>
+{/each}
+{#each poems as { name, verses, other } (name)}
+  <p class={["find", { open: other }]}>
+    {#if other}<TriangleAlert />{:else}<CircleCheck />{/if}
+    <span>{name}{other ? `${w("comma")}${w("poemDiffers", other)}` : ""}</span>
+    <button onclick={() => (r.panel = { kind: "poem", verses })}>{w("hadithCompare")}</button>
   </p>
 {/each}
 {#each left.filter((f) => f.kind === "poem" || f.kind === "table") as f (f.name)}

@@ -1,7 +1,7 @@
 //! What the person chose for the whole app, kept in one file on this computer.
 
 use alif_export::Options;
-use alif_ocr::{Reader, Steps, Strictness};
+use alif_ocr::{Reader, Steps, Strictness, Tongue};
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -23,6 +23,8 @@ pub struct Settings {
     /// Where new books go; without one, in the documents.
     pub folder: Option<PathBuf>,
     pub reader: Reader,
+    /// The language most books are in.
+    pub tongue: Tongue,
     /// Offer another reader for pages that were hard to read.
     pub offer: bool,
     /// Leave half of the processor to other programs while reading.
@@ -42,6 +44,12 @@ pub struct Settings {
     /// Whether the readers that send pages away are offered at all.
     pub lens: bool,
     pub ai: bool,
+    /// The most to spend on AI in a month, in US dollars. 0 is no limit.
+    pub ai_limit: f64,
+    /// Wait with reading while the computer runs on its battery.
+    pub save_battery: bool,
+    /// Look for a new version of the app now and then.
+    pub updates: bool,
     /// The kind of file offered first when a book is saved.
     pub file: String,
     /// How the files of a book are made, unless the person chose otherwise for it.
@@ -59,6 +67,7 @@ impl Default for Settings {
             text_size: 1.35,
             folder: None,
             reader: Reader::Offline,
+            tongue: Tongue::Arabic,
             offer: true,
             quiet: false,
             steps: Steps::for_reading(),
@@ -70,6 +79,9 @@ impl Default for Settings {
             go_on: true,
             lens: false,
             ai: false,
+            ai_limit: 0.0,
+            save_battery: false,
+            updates: false,
             file: "docx".into(),
             export: Options::default(),
         }

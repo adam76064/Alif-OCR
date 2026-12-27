@@ -3,7 +3,6 @@
 mod ai;
 mod book;
 mod combine;
-mod english;
 mod flatten;
 mod font_match;
 mod fonts;
@@ -16,6 +15,8 @@ mod lens;
 mod lines;
 mod page;
 mod pdf;
+mod persian;
+mod poem_files;
 mod picture;
 mod place;
 mod printed;
@@ -24,21 +25,26 @@ mod readers;
 mod runtime;
 mod screen_ai;
 mod search;
+mod small;
 mod tables;
 mod tashkeel;
+mod updates;
 mod words;
 mod yeh;
 
-pub use ai::{AiSettings, Price, Service, PRICES};
+pub use ai::{AiSettings, Price, Purse, Service, PRICES};
 pub use alif_clean::Steps;
 pub use alif_core::project::Reader;
+pub use alif_core::Tongue;
 pub use book::{
-    add_files, add_planned, better_copied, better_picture, clean_files, count_pages, draw_page, draw_pages, find_fold, plan_files,
-    read_offline, read_waiting, reading_picture, redraw, redraw_all, turn_pages, unopened, PagePicture,
+    add_files, add_planned, better_copied, better_picture, clean_files, count_pages, draw_page, draw_pages, find_fold,
+    plan_files, read_offline, read_waiting, reading_picture, redraw, redraw_all, turn_pages, unopened, PagePicture,
     PageRange, Plan, Progress, Scanned, CORRECT_VERSES,
 };
 pub use font_match::{book_font, choose_font, chosen_font, Fonts};
 pub use hadith_books::fetch_hadiths;
+pub use updates::{newer_version, DOWNLOADS};
+pub use poem_files::{add_poems, POEM_FILES};
 pub use lens::Unavailable;
 pub use page::{differences, make_picture, make_table, put_read, take_lines, Other};
 pub use pdf::{Detail, PdfFile};

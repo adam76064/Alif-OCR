@@ -86,8 +86,10 @@ fn newest(place: &Path) -> Option<PathBuf> {
 /// The program that runs the library. It stands beside the app.
 pub fn find_program() -> Option<PathBuf> {
     let name = if cfg!(windows) { "alif-screen-ai.exe" } else { "alif-screen-ai" };
-    let program = std::env::current_exe().ok()?.parent()?.join(name);
-    program.is_file().then_some(program)
+    let me = std::env::current_exe().ok()?;
+    let folder = me.parent()?;
+    // The packages for Linux keep it with the models.
+    [folder.join(name), folder.join("../lib/Alif-OCR").join(name)].into_iter().find(|p| p.is_file())
 }
 
 /// ScreenAI, ready to read. It stops when this is dropped.

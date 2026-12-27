@@ -15,6 +15,12 @@ for name in lines english layout; do get "$MODELS/book/$name.onnx" "models/$name
 for name in ar.aff ar.dic; do get "$WORDS/$name" "models/$name"; done
 get https://huggingface.co/TigreGotico/catt-diacritizer/resolve/main/catt_eo.int8.onnx models/tashkeel.onnx
 get https://huggingface.co/PaddlePaddle/UVDoc_grid_v1_onnx/resolve/5bc4999aa3f5f2f47297bed660bba01e3782bda9/inference.onnx models/flatten.onnx
+# For books in French and Persian.
+small() {
+  for kind in onnx yml; do get "https://huggingface.co/PaddlePaddle/$1/resolve/$2/inference.$kind" "models/$3.$kind"; done
+}
+small latin_PP-OCRv5_mobile_rec_onnx 89d3a50e2c27e2e7cceeab0e944c25c807d5db4f latin
+small arabic_PP-OCRv5_mobile_rec_onnx 14aaedcd75825982689ecf5cd64ab33ee083215a persian
 
 case "$(uname -s)-$(uname -m)" in
   Linux-x86_64) ort=linux-x64 pdf=linux-x64 lib=libonnxruntime.so pdflib=lib/libpdfium.so ;;

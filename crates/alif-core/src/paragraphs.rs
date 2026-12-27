@@ -102,7 +102,7 @@ fn join(p: &mut Paragraph, next: &str) {
 }
 
 /// A verse on a single line can have its halves parted by stars or dots, as in `... *** ...`.
-fn part_halves(text: &mut String) {
+pub(crate) fn part_halves(text: &mut String) {
     if text.contains('\t') {
         return;
     }

@@ -9,6 +9,7 @@ use image::codecs::jpeg::JpegEncoder;
 use image::GrayImage;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use std::sync::Arc;
 use std::time::Duration;
 
 /// Longer sides cost more and are shrunk by most services anyway.
@@ -168,9 +169,18 @@ pub(crate) struct AiLine {
     pub role: Option<Role>,
 }
 
+/// Counts what reading costs.
+pub trait Purse: Send + Sync {
+    /// Whether nothing more may be spent.
+    fn is_empty(&self) -> bool;
+    /// Dollars that the service will ask for. Only told for models whose price is known.
+    fn pay(&self, dollars: f64);
+}
+
 pub(crate) struct Ai {
     settings: AiSettings,
     agent: ureq::Agent,
+    pub purse: Option<Arc<dyn Purse>>,
 }
 
 impl Ai {
@@ -187,7 +197,7 @@ impl Ai {
         if host(settings.base()).is_some_and(is_near) {
             config = config.proxy(None);
         }
-        Ok(Self { settings, agent: config.build().into() })
+        Ok(Self { settings, agent: config.build().into(), purse: None })
     }
 
     pub fn engine(&self) -> String {
@@ -200,6 +210,9 @@ impl Ai {
     }
 
     fn read_waiting(&self, page: &GrayImage, waits: &[u64]) -> Result<Vec<AiLine>> {
+        if self.purse.as_ref().is_some_and(|p| p.is_empty()) {
+            return Err(anyhow!(Unavailable("your limit for AI this month is reached".into())));
+        }
         let claude = self.settings.service == Service::Claude;
         let picture = BASE64_STANDARD.encode(jpeg(page)?);
         let body = if claude { self.for_claude(&picture) } else { self.for_openai(&picture) }.to_string();
@@ -209,6 +222,10 @@ impl Ai {
                 Ok((status, _, answer)) if (200..300).contains(&status) => {
                     let answer: Value = serde_json::from_str(&answer)
                         .map_err(|_| self.unavailable("the AI service did not answer", "the answer is not JSON"))?;
+                    // An answer that is no use costs money, too.
+                    if let (Some(purse), Some(cost)) = (&self.purse, self.cost_of(&answer["usage"])) {
+                        purse.pay(cost);
+                    }
                     return lines(&if claude { claude_text(&answer)? } else { openai_text(&answer)? });
                 }
                 Ok((status, asked, answer)) => (reason(&answer), status, asked),
@@ -233,6 +250,17 @@ impl Ai {
             };
             std::thread::sleep(Duration::from_secs(asked.unwrap_or(0).max(wait)));
         }
+    }
+
+    /// Dollars for one answer, if the price of the model is known.
+    fn cost_of(&self, usage: &Value) -> Option<f64> {
+        let (service, model) = (self.settings.service, self.settings.model.trim());
+        let price = PRICES.iter().find(|p| p.service == service && p.model == model)?;
+        // Claude and the others name them differently.
+        let count = |names: [&str; 2]| names.iter().find_map(|n| usage[n].as_f64()).unwrap_or(0.0);
+        let input = count(["input_tokens", "prompt_tokens"]);
+        let output = count(["output_tokens", "completion_tokens"]);
+        Some((input * price.input + output * price.output) / 1e6)
     }
 
     /// Returns the status, the seconds the service asks to wait, and the answer.
@@ -447,6 +475,32 @@ mod tests {
         assert!(error.is::<Unavailable>());
         assert_eq!(error.to_string(), "the AI service refused the key: 401 bad key …");
         assert!(!format!("{:?}", other("")).contains("secret"));
+    }
+
+    #[test]
+    fn nothing_is_sent_beyond_the_limit() {
+        struct Limit(std::sync::Mutex<f64>);
+        impl Purse for Limit {
+            fn is_empty(&self) -> bool {
+                *self.0.lock().unwrap() <= 0.0
+            }
+            fn pay(&self, dollars: f64) {
+                *self.0.lock().unwrap() -= dollars;
+            }
+        }
+        let price = PRICES.iter().find(|p| p.service == Service::Claude).unwrap();
+        let settings = AiSettings { service: price.service, model: price.model.into(), key: "k".into(), ..Default::default() };
+        let mut ai = Ai::new(settings).unwrap();
+        let cost = ai.cost_of(&json!({"input_tokens": 1_000_000, "output_tokens": 1_000_000})).unwrap();
+        assert_eq!(cost, price.input + price.output);
+        assert!(Ai::new(other("http://localhost/v1")).unwrap().cost_of(&json!({})).is_none());
+
+        let purse = Arc::new(Limit(cost.into()));
+        ai.purse = Some(purse.clone());
+        purse.pay(cost);
+        let error = ai.read_waiting(&page(), &[]).unwrap_err();
+        assert!(error.is::<Unavailable>());
+        assert_eq!(error.to_string(), "your limit for AI this month is reached");
     }
 
     #[test]

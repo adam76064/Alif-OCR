@@ -3,6 +3,7 @@
 import BookOpen from "@lucide/svelte/icons/book-open";
 import BookType from "@lucide/svelte/icons/book-type";
 import Files from "@lucide/svelte/icons/files";
+import CircleQuestionMark from "@lucide/svelte/icons/circle-question-mark";
 import FileDown from "@lucide/svelte/icons/file-down";
 import FolderOpen from "@lucide/svelte/icons/folder-open";
 import Languages from "@lucide/svelte/icons/languages";
@@ -21,7 +22,7 @@ import type { Component } from "svelte";
 import { redoText, undoText } from "./book/editor.ts";
 import { saveText } from "./book/state.svelte.ts";
 import { app, change, guard, isKey, w } from "./app.svelte.ts";
-import { cleanOnly, newBook, openOther } from "./files.ts";
+import { cleanOnly, newBook, openOther, trySamples } from "./files.ts";
 import { setPaused, show, titleOf } from "./library.ts";
 import { GROUPS } from "./options.ts";
 import { openBook } from "./review/book.ts";
@@ -72,6 +73,9 @@ export function actions(): Action[] {
     !!library?.queue.books.length && !library.queue.paused && { name: w("pause"), icon: Pause, run: () => setPaused(true) },
     library?.queue.paused && { name: w("goOnReading"), icon: Play, run: () => setPaused(false) },
     { name: w("openFolder"), icon: FolderOpen, run: () => show(null) },
+    { name: w("helpTitle"), icon: CircleQuestionMark, run: () => (app.help = true), keys: "F1" },
+    { name: w("showAround"), icon: CircleQuestionMark, run: () => go("library").then(() => (app.tour = true)) },
+    { name: w("trySamples"), icon: FileDown, run: trySamples },
     { name: w("otherLanguage"), icon: Languages, run: otherLanguage },
     { name: `${w("setColours")}: ${w(isDark() ? "coloursLight" : "coloursDark")}`, icon: Moon, run: guard(() => change({ colours: isDark() ? "light" : "dark" })) },
     ...GROUPS.map(({ id, name, icon }) => ({ name: `${w("settings")}: ${w(name)}`, icon: icon ?? SettingsIcon, run: () => go("settings", id) })),
@@ -82,7 +86,12 @@ export function actions(): Action[] {
 
 /** The keys that work on every screen. */
 export function onKey(e: KeyboardEvent) {
-  if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey || document.querySelector("dialog[open]")) return;
+  if (document.querySelector("dialog[open]")) return;
+  if (e.key === "F1") {
+    e.preventDefault();
+    app.help = true;
+  }
+  if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey) return;
   const run = isKey(e, "k") ? () => (app.finder = true)
     : isKey(e, "n") ? newBook
     : isKey(e, "o") ? openOther

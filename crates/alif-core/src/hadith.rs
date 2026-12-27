@@ -258,7 +258,7 @@ impl<R: Read + Seek> Hadiths<R> {
 }
 
 /// Which words of `a` are also in `b`, in the same order.
-fn in_both(a: &[u32], b: &[u32]) -> Vec<bool> {
+pub(crate) fn in_both(a: &[u32], b: &[u32]) -> Vec<bool> {
     let mut most = vec![vec![0u16; b.len() + 1]; a.len() + 1];
     for i in (0..a.len()).rev() {
         for j in (0..b.len()).rev() {
@@ -309,23 +309,23 @@ fn page_words(lines: &[Line]) -> Vec<PageWord> {
     out
 }
 
-/// A number for the letters of a word, the same for the ways it is often written. `None` for other things.
-fn hash(word: &str) -> Option<u32> {
-    let mut hash = 0x811c_9dc5u32;
-    let mut any = false;
-    for c in word.chars().filter(|&c| is_letter(c) && !is_mark(c)) {
-        let c = match c {
-            'أ' | 'إ' | 'آ' | 'ٱ' => 'ا',
-            'ى' | 'ئ' => 'ي',
-            'ؤ' => 'و',
-            'ة' => 'ه',
-            'ء' => continue,
-            c => c,
-        };
-        hash = (hash ^ c as u32).wrapping_mul(0x0100_0193);
-        any = true;
+/// A letter in one form for the ways it is often written. `None` for tashkeel, signs and other things.
+pub(crate) fn plain(c: char) -> Option<char> {
+    match c {
+        'أ' | 'إ' | 'آ' | 'ٱ' => Some('ا'),
+        'ى' | 'ئ' => Some('ي'),
+        'ؤ' => Some('و'),
+        'ة' => Some('ه'),
+        'ء' => None,
+        c => (is_letter(c) && !is_mark(c)).then_some(c),
     }
-    any.then_some(hash)
+}
+
+/// A number for the letters of a word, the same for the ways it is often written. `None` for other things.
+pub(crate) fn hash(word: &str) -> Option<u32> {
+    let mut letters = word.chars().filter_map(plain).peekable();
+    letters.peek()?;
+    Some(letters.fold(0x811c_9dc5, |hash, c| (hash ^ c as u32).wrapping_mul(0x0100_0193)))
 }
 
 fn run_at(words: &[u32], at: u32) -> u32 {

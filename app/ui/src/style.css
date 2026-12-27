@@ -86,6 +86,16 @@ legend { padding: 0 0 .2rem; color: var(--soft); font-size: .88rem; }
 .strip > span { flex: 1; overflow-wrap: anywhere; min-width: 0; }
 .strip progress { flex: 0 1 20rem; }
 #toast { position: fixed; z-index: 9; bottom: 1.5rem; left: 50%; translate: -50% 0; display: flex; align-items: center; gap: .8rem; background: var(--ink); color: var(--ground); padding: .7rem 1.1rem; border-radius: .4rem; max-width: min(40rem, 92vw); width: max-content; overflow-wrap: anywhere; pointer-events: none; }
+#tour { position: fixed; inset: auto; margin: 0; padding: 0; border: 0; background: none; box-shadow: none; overflow: visible; width: min(25rem, 94vw); }
+#tour::backdrop { background: none; }
+#tour .light { position: fixed; border-radius: .6rem; box-shadow: 0 0 0 300vmax #000a, 0 0 0 3px #f2c25c; pointer-events: none; transition: all .2s; }
+#tour .card { position: relative; background: var(--panel); border-radius: .6rem; padding: 1.1rem 1.3rem; }
+#tour p { margin-top: .5rem; }
+#tour footer { align-items: center; }
+#helps summary { cursor: pointer; font-weight: 600; padding: .6rem 0; }
+#helps details { border-top: 1px solid var(--line); }
+#helps p { padding: 0 1rem .7rem; }
+.none .buttons { justify-content: center; }
 /* On the pages it stands over the list, not over the tools. */
 #frame:has(#pages) + #toast { translate: none; left: auto; inset-inline-start: 7rem; max-width: 45vw; }
 #toast button { background: none; border-color: currentColor; pointer-events: auto; min-height: 2rem; }
@@ -505,6 +515,16 @@ button.good { color: var(--good); border-color: currentColor; }
 .dictionary { padding: .8rem 0; display: grid; gap: .7rem; }
 .dictionary form { display: flex; gap: .5rem; }
 .dictionary input { flex: 0 1 18rem; }
+.dictionary .buttons { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1rem; }
+.dictionary li .soft { padding-inline-start: .7rem; }
+.both { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(16rem, 100%), 1fr)); gap: 1rem; align-items: center; margin: .6rem 0; }
+.both figure { margin: 0; display: grid; gap: .4rem; justify-items: center; }
+.both img { max-width: 100%; max-height: 55vh; }
+.both figcaption { color: var(--soft); font-size: .88rem; }
+.known { display: grid; gap: .6rem; padding: 0; margin: .6rem 0; list-style: none; }
+.known li { display: flex; align-items: center; gap: .8rem; border-bottom: 1px solid var(--line); padding-bottom: .5rem; }
+.known .said { flex: 1; min-width: 0; }
+.known p { margin: 0; }
 .dictionary ul { display: flex; flex-wrap: wrap; gap: .5rem; max-height: 20rem; overflow: auto; }
 .dictionary li { display: flex; align-items: center; background: var(--raised); border: 1px solid var(--line); border-radius: .4rem; padding-inline-start: .8rem; }
 

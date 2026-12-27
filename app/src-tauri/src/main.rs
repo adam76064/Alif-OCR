@@ -1,9 +1,11 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 //! The Alif-OCR window. Screens are in `app/ui`; the work is done by the crates.
 
+mod ai;
 mod export;
 mod library;
 mod pages;
+mod poetry;
 mod queue;
 mod reading;
 mod review;
@@ -16,12 +18,12 @@ use alif_core::hadith::{Found, Hadiths};
 use alif_core::project::{Format, PageInfo};
 use alif_core::quran::{correct, find_verses};
 use alif_core::table::{cell_of, change_table, shape, Shape, TableChange};
-use alif_core::{BBox, NewPage, Page, Project};
+use alif_core::{BBox, NewPage, Page, Project, Tongue};
 use alif_export::Kind;
 use alif_ocr::{
-    chosen_font, clean_files, count_pages, fetch_hadiths, find_folder, has_screen_ai, make_picture,
-    make_table, plan_files, read_offline, redraw_all, unopened, AiSettings, Fonts, PageRange, Reader, Runtime, Service,
-    Steps, Vowels, CORRECT_VERSES, PRICES,
+    chosen_font, clean_files, count_pages, fetch_hadiths, find_folder, has_screen_ai, make_picture, make_table,
+    plan_files, read_offline, unopened, Fonts, PageRange, Reader, Runtime, Steps, Vowels,
+    CORRECT_VERSES,
 };
 use anyhow::{anyhow, bail, ensure, Context, Result};
 use serde::{Deserialize, Serialize};
@@ -39,6 +41,10 @@ struct App {
     cleaning: Mutex<Option<Arc<AtomicBool>>>,
     /// The hadith books, once they were needed.
     hadiths: Mutex<Option<Arc<Hadiths<File>>>>,
+    /// The picture that was copied last, to be looked at before it is used.
+    copied: Mutex<Vec<u8>>,
+    /// Files opened with the app while it was running already. The window takes them.
+    asked: Mutex<Vec<PathBuf>>,
 }
 
 struct Book {
@@ -116,6 +122,8 @@ struct NewBook {
     reader: Reader,
     /// Correct clear verses of the Quran as the pages are read.
     verses: bool,
+    #[serde(default)]
+    tongue: Tongue,
 }
 
 /// Makes a book from PDFs and pictures and puts it at the end of the queue.
@@ -133,6 +141,7 @@ fn new_book(app: AppHandle, new: NewBook) -> Answer<PathBuf> {
         let mut project = Project::create(&path, &title)?;
         plan_files(&mut project, &new.files, &new.only, new.steps, new.reader)?;
         project.set_note(CORRECT_VERSES, new.verses.then_some("yes"))?;
+        project.set_tongue(new.tongue)?;
         project.set_note(SAVE_TO, new.save_to.as_deref().and_then(Path::to_str))?;
         reading::change(&app, |q| q.add(&path));
         Ok(path)
@@ -193,90 +202,36 @@ fn read_again(app: AppHandle, id: i64, reader: Reader) -> Answer<()> {
     App::read_now(&app, |project| project.want(id, reader))
 }
 
-/// Where the AI settings are kept: on this computer, for this person, and never in a book.
-fn ai_file(app: &AppHandle) -> Result<PathBuf> {
-    Ok(app.path().app_config_dir()?.join("ai.json"))
-}
-
-fn ai_settings(app: &AppHandle) -> Result<AiSettings> {
-    let saved = std::fs::read(ai_file(app)?).ok();
-    Ok(saved.and_then(|s| serde_json::from_slice(&s).ok()).unwrap_or_default())
-}
-
-/// What the window shows of the AI settings. The key itself never goes back to it.
-#[derive(Serialize)]
-struct AiInfo {
-    service: Service,
-    model: String,
-    address: String,
-    has_key: bool,
-    known: Vec<KnownModel>,
-}
-
-/// A model whose price is known, in US dollars for a plain page and for a full one.
-#[derive(Serialize)]
-struct KnownModel {
-    service: Service,
-    model: &'static str,
-    page: (f64, f64),
-}
-
-#[tauri::command]
-fn ai(app: AppHandle) -> Answer<AiInfo> {
-    let saved = ai_settings(&app).map_err(text)?;
-    let known = PRICES.iter().map(|p| KnownModel { service: p.service, model: p.model, page: p.of_a_page() });
-    Ok(AiInfo {
-        service: saved.service,
-        model: saved.model,
-        address: saved.address,
-        has_key: !saved.key.is_empty(),
-        known: known.collect(),
-    })
-}
-
-/// Keeps the AI settings. Without a new key, the old one stays if it is still for the same service.
-#[tauri::command]
-fn set_ai(app: AppHandle, mut settings: AiSettings) -> Answer<()> {
-    let save = |settings: &mut AiSettings| -> Result<()> {
-        let old = ai_settings(&app)?;
-        if settings.key.trim().is_empty() && (old.service, &old.address) == (settings.service, &settings.address) {
-            settings.key = old.key;
-        }
-        settings.check()?;
-        let path = ai_file(&app)?;
-        std::fs::create_dir_all(path.parent().context("no folder for settings")?)?;
-        write_private(&path, &serde_json::to_vec(settings)?).context("cannot keep the AI settings")
-    };
-    save(&mut settings).map_err(text)
-}
-
-#[tauri::command]
-fn forget_ai(app: AppHandle) -> Answer<()> {
-    let forget = || -> Result<()> {
-        let path = ai_file(&app)?;
-        if path.exists() {
-            std::fs::remove_file(path)?;
-        }
-        Ok(())
-    };
-    forget().map_err(text)
-}
-
-/// Writes a file that other people on this computer cannot read.
-fn write_private(path: &Path, what: &[u8]) -> std::io::Result<()> {
-    use std::io::Write;
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true).create(true).truncate(true);
-    // On Windows the person's own folder is private already.
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    options.open(path)?.write_all(what)
-}
-
 /// How many pages some files have, to tell what sending them may cost.
 #[tauri::command(async)]
 fn pages_in(files: Vec<PathBuf>) -> Answer<usize> {
     find_folder("runtime", "ALIF_RUNTIME").and_then(|runtime| count_pages(&files, &runtime)).map_err(text)
+}
+
+/// Puts the pages that come with the app where they can be read from.
+#[tauri::command(async)]
+fn sample_pages(app: AppHandle) -> Answer<PathBuf> {
+    let write = || -> Result<PathBuf> {
+        let folder = app.path().app_cache_dir()?;
+        std::fs::create_dir_all(&folder)?;
+        let path = folder.join("صفحات للتجربة.pdf");
+        std::fs::write(&path, include_bytes!("../sample/sample.pdf"))?;
+        Ok(path)
+    };
+    write().map_err(text)
+}
+
+/// The number of a newer version of the app, if there is one.
+#[tauri::command(async)]
+fn look_for_update(app: AppHandle) -> Answer<Option<String>> {
+    alif_ocr::newer_version(&app.package_info().version.to_string()).map_err(text)
+}
+
+/// Shows the page with the new version in the person's browser.
+#[tauri::command]
+fn open_downloads(app: AppHandle) -> Answer<()> {
+    use tauri_plugin_opener::OpenerExt;
+    app.opener().open_url(alif_ocr::DOWNLOADS, None::<&str>).map_err(|e| e.to_string())
 }
 
 /// Cleans files and saves them without reading them. Books wait until it is done.
@@ -551,6 +506,25 @@ fn copied_picture() -> Result<NewPage> {
     alif_ocr::better_copied(copied.width as u32, copied.height as u32, copied.bytes.into_owned())
 }
 
+/// What is known of a copied picture before it is used.
+#[derive(Serialize)]
+struct Copied {
+    /// Tells it from other pictures, and is its address in the window.
+    mark: String,
+    width: u32,
+    height: u32,
+}
+
+/// Looks whether a picture was copied. The window shows it before it takes the place of another.
+#[tauri::command(async)]
+fn look_at_copied(app: State<App>) -> Option<Copied> {
+    let new = copied_picture().ok()?;
+    let mark = new.image.iter().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ u64::from(*b)).wrapping_mul(0x100_0000_01b3));
+    let copied = Copied { mark: format!("{mark:x}"), width: new.width, height: new.height };
+    *app.copied.lock().unwrap_or_else(|e| e.into_inner()) = new.image;
+    Some(copied)
+}
+
 /// Shows the page's own picture again.
 #[tauri::command]
 fn picture_as_printed(app: State<App>, id: i64) -> Answer<()> {
@@ -660,6 +634,7 @@ fn picture(app: &App, path: &str) -> tauri::http::Response<Vec<u8>> {
         "part" => review::part(app, what),
         "thumb" => review::thumb(app, id),
         "picture" => app.with(|b| b.project.picture(id)),
+        "copied" => Ok(app.copied.lock().unwrap_or_else(|e| e.into_inner()).clone()),
         "scan" => app.with(|b| b.project.scan(id)),
         _ => pages::draw(app, id).and_then(|()| app.with(|b| b.project.image(id))),
     };
@@ -676,11 +651,31 @@ fn picture(app: &App, path: &str) -> tauri::http::Response<Vec<u8>> {
     .expect("a plain answer")
 }
 
+/// Opens files in the app that is running, as if they were dropped on its window.
+fn ask(app: &AppHandle, files: impl IntoIterator<Item = PathBuf>) {
+    app.state::<App>().asked.lock().unwrap_or_else(|e| e.into_inner()).extend(files);
+    let _ = app.emit("asked", ());
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.unminimize();
+        let _ = window.set_focus();
+    }
+}
+
+#[tauri::command]
+fn take_asked(app: State<App>) -> Vec<PathBuf> {
+    std::mem::take(&mut app.asked.lock().unwrap_or_else(|e| e.into_inner()))
+}
+
 fn main() {
     tauri::Builder::default()
+        // Two at once would read the same books. This one has to come first.
+        .plugin(tauri_plugin_single_instance::init(|app, args, folder| {
+            ask(app, args.iter().skip(1).map(|a| Path::new(&folder).join(a)).filter(|p| p.is_file()));
+        }))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .manage(App::default())
+        .manage(poetry::Poetry::default())
         .register_asynchronous_uri_scheme_protocol("page", |context, request, responder| {
             let app = context.app_handle().clone();
             // Beside the window, which goes on moving while small pictures are made.
@@ -696,7 +691,7 @@ fn main() {
             let files: Vec<PathBuf> = std::env::args_os().skip(1).map(PathBuf::from).filter(|p| p.is_file()).collect();
             let app = app.handle().clone();
             library::go_on(&app);
-            let Settings { steps, verses, .. } = settings::load(&app);
+            let Settings { steps, verses, tongue, .. } = settings::load(&app);
             let opened = match files.first() {
                 Some(f) if f.extension().is_some_and(|e| e == "alif") => open_book(app, f.clone()),
                 Some(_) => {
@@ -707,6 +702,7 @@ fn main() {
                         steps: Some(steps),
                         reader: Reader::Offline,
                         verses,
+                        tongue,
                     };
                     new_book(app, new).map(drop)
                 }
@@ -738,9 +734,14 @@ fn main() {
             resume,
             read_again,
             screen_ai,
-            ai,
-            set_ai,
-            forget_ai,
+            ai::ai,
+            ai::set_ai,
+            ai::forget_ai,
+            ai::ai_spent,
+            sample_pages,
+            take_asked,
+            look_for_update,
+            open_downloads,
             pages_in,
             pages::set_order,
             pages::set_shapes,
@@ -766,6 +767,7 @@ fn main() {
             get_hadiths,
             search_picture,
             better_picture,
+            look_at_copied,
             picture_as_printed,
             hadiths,
             correct_verses,
@@ -786,6 +788,12 @@ fn main() {
             usual_settings,
             set_settings,
             delete_hadiths,
+            poetry::poem_collections,
+            poetry::add_poem_file,
+            poetry::remove_poems,
+            poetry::open_ashaar,
+            poetry::known_verses,
+            poetry::use_known_verses,
             review::undo,
             review::redo,
             review::set_done,
@@ -815,10 +823,13 @@ fn main() {
         ])
         .build(tauri::generate_context!())
         .expect("the window could not be opened")
-        .run(|app, event| {
-            if let tauri::RunEvent::Exit = event {
+        .run(|app, event| match event {
+            tauri::RunEvent::Exit => {
                 app.state::<App>().set_cleaning(None);
                 reading::finish(app);
             }
+            #[cfg(target_os = "macos")]
+            tauri::RunEvent::Opened { urls } => ask(app, urls.iter().filter_map(|url| url.to_file_path().ok())),
+            _ => {}
         });
 }

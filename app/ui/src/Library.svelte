@@ -8,7 +8,7 @@
   import { app, guard, w, type Book } from "./app.svelte.ts";
   import Cover from "./Cover.svelte";
   import Dialog from "./Dialog.svelte";
-  import { cleanOnly, newBook, openOther } from "./files.ts";
+  import { cleanOnly, newBook, openOther, trySamples } from "./files.ts";
   import { remove, rename, setPaused, show, stateOf, titleOf } from "./library.ts";
   import { openBook } from "./review/book.ts";
 
@@ -131,7 +131,17 @@
           {/if}
         </li>
       {:else}
-        {#if library}<li class="none">{w(library.books.length ? "noFit" : "noBooks")}</li>{/if}
+        {#if library?.books.length}
+          <li class="none">{w("noFit")}</li>
+        {:else if library}
+          <li class="none">
+            <p>{w("noBooks")}</p>
+            <div class="buttons">
+              <button onclick={trySamples}>{w("trySamples")}</button>
+              <button onclick={() => (app.tour = true)}>{w("showAround")}</button>
+            </div>
+          </li>
+        {/if}
       {/each}
     </ul>
   </div>

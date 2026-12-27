@@ -2,7 +2,7 @@
 
 import { invoke } from "@tauri-apps/api/core";
 import * as dialog from "@tauri-apps/plugin-dialog";
-import { app, guard, toast, w } from "./app.svelte.ts";
+import { app, guard, toast, w, watch } from "./app.svelte.ts";
 import { ask } from "./consent.js";
 import { openBook } from "./review/book.ts";
 
@@ -26,9 +26,21 @@ export async function take(files: string[]) {
   else toast(w("notThese"));
 }
 
+/** Files that were opened with the app while it was running already. */
+export const takeAsked = watch(async () => {
+  const files = await invoke<string[]>("take_asked");
+  if (files.length) await take(files);
+});
+
 export const newBook = guard(async () => {
   const files = await pickFiles();
   if (files) await take(files);
+});
+
+/** Two pages that come with the app, to see how it works. */
+export const trySamples = guard(async () => {
+  app.adding = false;
+  app.files = [await invoke<string>("sample_pages")];
 });
 
 export const openOther = guard(async () => {

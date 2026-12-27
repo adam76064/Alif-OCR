@@ -1,4 +1,4 @@
-use crate::ai::{Ai, AiSettings};
+use crate::ai::{Ai, AiSettings, Purse};
 use crate::combine::combine;
 use crate::lens::Lens;
 use crate::page::{only_part, WaraqaEngine};
@@ -6,7 +6,7 @@ use crate::place::place;
 use crate::screen_ai::{join_pieces, mend, Screen};
 use crate::{Runtime, Strictness};
 use alif_core::project::Reader;
-use alif_core::{BBox, Line, Page};
+use alif_core::{BBox, Line, Page, Tongue};
 use anyhow::{anyhow, Result};
 use image::GrayImage;
 use std::path::Path;
@@ -38,9 +38,16 @@ impl Readers {
         self.offline.mark(strictness);
     }
 
-    /// Says which AI service reads the pages that ask for one.
-    pub fn use_ai(&mut self, settings: AiSettings) -> Result<()> {
-        self.ai = Some(Ai::new(settings)?);
+    /// The language of the pages read from now on.
+    pub fn speak(&mut self, tongue: Tongue) -> Result<()> {
+        self.offline.speak(tongue)
+    }
+
+    /// Says which AI service reads the pages that ask for one, and who counts what it costs.
+    pub fn use_ai(&mut self, settings: AiSettings, purse: Option<Arc<dyn Purse>>) -> Result<()> {
+        let mut ai = Ai::new(settings)?;
+        ai.purse = purse;
+        self.ai = Some(ai);
         Ok(())
     }
 

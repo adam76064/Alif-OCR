@@ -47,7 +47,7 @@
     {const line = $derived(now.line)}
     {const spot = $derived(now.spot)}
     <div class="steps"><progress max={r.start} value={r.start - left} aria-label={w("left", left)}></progress><span role="status">{w("left", left)}</span></div>
-    <Crop box={roomy} marks={[{ across: spot.across, now: true }]} />
+    <Crop box={roomy} marks={[{ spot: `${line.id},${r.word}`, across: spot.across, now: true }]} />
     <p class="reading" dir="auto">{line.text.slice(0, spot.start)}<mark>{spot.text}</mark>{line.text.slice(spot.end)}</p>
     <div class="choices">
       {#each offered as other, i}

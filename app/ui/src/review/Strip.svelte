@@ -21,7 +21,7 @@
   {#each r.book!.pages as p, i (p.id)}
     {const now = $derived(state(p))}
     <li>
-      <button aria-current={p.id === r.page?.id ? "page" : undefined} aria-label="{w('page', i + 1)}{w('comma')}{w(`page_${now}`)}" title={isTaken(p.id) ? closed(p.id) : w(`page_${now}`)}
+      <button data-page={p.id} aria-current={p.id === r.page?.id ? "page" : undefined} aria-label="{w('page', i + 1)}{w('comma')}{w(`page_${now}`)}" title={isTaken(p.id) ? closed(p.id) : w(`page_${now}`)}
         onclick={() => go(p.id)} {@attach follow}>
         {#if p.blank}<i class="blank" style:aspect-ratio="{p.width} / {p.height}"><FileQuestionMark /></i>
         {:else}<img src={thumb(p.id)} alt="" loading="lazy" decoding="async" style:aspect-ratio="{p.width} / {p.height}">{/if}

@@ -39,7 +39,7 @@ pub struct Settings {
     pub hadiths: bool,
     /// Who suggests what a picture shows.
     pub describer: Describer,
-    /// "side", "lines" or "words": how a page is shown beside its text at first.
+    /// "side", "blocks", "lines" or "words": how a page is shown beside its text at first.
     pub view: String,
     /// How soon a word is marked as doubtful.
     pub strict: Strictness,

@@ -1,6 +1,7 @@
 <script lang="ts">
   // One line of text to correct, with the words in doubt coloured behind it.
   import { guard, w } from "../app.svelte.ts";
+  import { rightBlock, stepBlock } from "./blocks.ts";
   import { toNextDoubt } from "./checks.ts";
   import { chooseTo, chosen } from "./edit.ts";
   import { inTable, type Line } from "./spots.ts";
@@ -34,15 +35,19 @@
   function keys(e: KeyboardEvent & { currentTarget: HTMLTextAreaElement }) {
     const fields = [...document.querySelectorAll<HTMLTextAreaElement>("#middle textarea[data-line]")];
     const at = fields.indexOf(e.currentTarget);
+    const beside = (step: 1 | -1) => (fields[at + step] ? fields[at + step].focus() : r.view === "blocks" && stepBlock(step));
     if (e.key === "Enter" && !e.isComposing) {
       e.preventDefault();
-      if (closed()) return fields[at + 1]?.focus();
+      if (r.view === "blocks" && (e.ctrlKey || e.metaKey)) return void rightBlock();
+      if (closed()) return void beside(1);
       const accept = guard(saveLine)(line.id, e.currentTarget.value);
       if (e.ctrlKey || e.metaKey) accept.then(guard(toNextDoubt));
-      else fields[at + 1]?.focus();
+      else beside(1);
     } else if (e.altKey && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
       e.preventDefault();
-      const next = fields[at + (e.key === "ArrowDown" ? 1 : -1)];
+      const step = e.key === "ArrowDown" ? 1 : -1;
+      const next = fields[at + step];
+      if (!next && !e.shiftKey) return void beside(step);
       if (next && e.shiftKey) chooseTo(Number(next.dataset.line));
       const more = r.chosen;
       next?.focus();
@@ -59,6 +64,8 @@
 
   // Shift adds everything from the line before to this one.
   function press(e: MouseEvent) {
+    // The menu says itself what it is about.
+    if (e.button) return e.preventDefault();
     if (!e.shiftKey || r.line === null || r.line === line.id) return void (r.chosen = []);
     e.preventDefault();
     chooseTo(line.id);

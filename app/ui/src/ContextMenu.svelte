@@ -3,12 +3,19 @@
   import Check from "@lucide/svelte/icons/check";
   import ChevronLeft from "@lucide/svelte/icons/chevron-left";
   import ChevronRight from "@lucide/svelte/icons/chevron-right";
-  import { onDestroy, tick } from "svelte";
-  import { app } from "../app.svelte.ts";
-  import { b, editor, type Item } from "./state.svelte.ts";
+  import { onDestroy, tick, untrack } from "svelte";
+  import { app } from "./app.svelte.ts";
+  import type { Item, Menu } from "./menu.ts";
+
+  let { menu: given, closed, gone }: {
+    menu: Menu;
+    /** Takes the menu away, and goes back to what it was opened on if `back`. */
+    closed: (menu: Menu, back: boolean) => void;
+    gone?: () => void;
+  } = $props();
 
   // It is drawn anew for every right click.
-  const menu = b.menu!;
+  const menu = untrack(() => given);
 
   const GAP = 8; // px between a menu and the edge of the window
   const rtl = app.settings.language === "ar";
@@ -21,15 +28,8 @@
   const panels: HTMLElement[] = $state([]);
   const buttons = (level: number) => [...panels[level].querySelectorAll<HTMLElement>("button")];
 
-  function close(back = true) {
-    if (b.menu === menu) b.menu = null;
-    if (back) editor.view?.focus();
-  }
-
-  onDestroy(() => {
-    const { view } = editor;
-    if (view && !b.menu) view.dispatch(view.state.tr.setMeta("held", false));
-  });
+  const close = (back = true) => closed(menu, back);
+  onDestroy(() => gone?.());
 
   /** Puts a menu where it fits: beside the item it belongs to, or at the place that was clicked. */
   function put(panel: HTMLElement, from: HTMLElement | null) {
@@ -102,7 +102,7 @@
   <div class="popup" role="menu" aria-label={label} tabindex="-1" bind:this={panels[level]} {@attach (panel) => put(panel, from)} {onkeydown} oncontextmenu={(e) => e.preventDefault()} onmousedown={(e) => e.preventDefault()}>
     {#each items as item}
       {#if item}
-        {const { name, icon: Icon, on, one, off, keys, bad, items: more } = $derived(item)}
+        {const { name, icon: Icon, on, one, off, keys, bad, ofBook, items: more } = $derived(item)}
         <!-- Only a mouse that moves counts, as a menu may open under one that rests. -->
         <button role={on === undefined ? "menuitem" : one ? "menuitemradio" : "menuitemcheckbox"} aria-checked={on} tabindex="-1" class={{ bad }} aria-disabled={off || undefined}
           aria-haspopup={more ? "menu" : undefined} aria-expanded={more ? levels[level + 1]?.from != null && levels[level + 1].label === name : undefined}
@@ -112,7 +112,7 @@
             openFrom(level, item, e.currentTarget, false);
           }}
           onclick={(e) => choose(level, item, e.currentTarget)}>
-          <i>{#if on}<Check />{:else if Icon}<Icon />{/if}</i><span>{name}</span>
+          <i>{#if on}<Check />{:else if Icon}<Icon />{/if}</i><span class={{ naskh: ofBook }} dir={ofBook ? "auto" : undefined}>{name}</span>
           {#if keys}<kbd dir="ltr">{keys}</kbd>{/if}
           {#if more}<Into />{/if}
         </button>

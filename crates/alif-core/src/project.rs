@@ -226,6 +226,8 @@ pub enum Format {
     Bold(bool),
     /// Whether the line starts a paragraph or goes on with the one before it.
     Starts(bool),
+    /// Whether a person found the lines right as they are.
+    Reviewed(bool),
 }
 
 impl Reader {
@@ -652,6 +654,9 @@ impl Project {
                     Format::Bold(bold) => db.execute("UPDATE line SET bold = ?2 WHERE id = ?1", params![id, bold])?,
                     Format::Starts(starts) => {
                         db.execute("UPDATE line SET starts_paragraph = ?2 WHERE id = ?1", params![id, starts])?
+                    }
+                    Format::Reviewed(reviewed) => {
+                        db.execute("UPDATE line SET reviewed = ?2 WHERE id = ?1", params![id, reviewed])?
                     }
                 };
             }
@@ -1294,6 +1299,13 @@ mod tests {
         assert_eq!(first.doubts, [0, 2]);
         p.edit_line(first.id, &first.text).unwrap();
         assert_eq!(p.pages().unwrap()[0].doubts, 2);
+        p.undo().unwrap();
+        assert_eq!(p.pages().unwrap()[0].doubts, 4);
+        // A block that was found right is one step, and its text stays.
+        let ids: Vec<i64> = p.page(page).unwrap().lines.iter().map(|l| l.id).collect();
+        p.format_lines(&ids, Format::Reviewed(true)).unwrap();
+        assert_eq!(p.pages().unwrap()[0].doubts, 0);
+        assert!(p.page(page).unwrap().lines.iter().all(|l| l.reviewed && l.text == "قال الشاعز ثم"));
         p.undo().unwrap();
         assert_eq!(p.pages().unwrap()[0].doubts, 4);
     }

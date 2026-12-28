@@ -3,8 +3,8 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { Node } from "prosemirror-model";
 import type { EditorView } from "prosemirror-view";
-import type { Component } from "svelte";
 import { app, guard } from "../app.svelte.ts";
+import type { Menu } from "../menu.ts";
 import { reload, type PageInfo } from "../review/state.svelte.ts";
 import type { Look } from "./look.ts";
 import { TITLES } from "./schema.ts";
@@ -25,21 +25,6 @@ export type Here = {
   undo: boolean;
   redo: boolean;
 };
-
-/** One thing in a menu. `on` tells of those that can be on, and `one` that only one of them can. */
-export type Item = {
-  name: string;
-  icon?: Component;
-  keys?: string;
-  off?: boolean;
-  on?: boolean;
-  one?: boolean;
-  bad?: boolean;
-  items?: (Item | null)[];
-  run?: () => void;
-};
-/** A menu at a place in the window. Without an item there is a line. */
-export type Menu = { label: string; items: (Item | null)[]; x: number; y: number; byKey: boolean };
 
 // The font of a file when none is like the book.
 export const USUAL_FONT = "Times New Roman";

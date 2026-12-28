@@ -53,6 +53,7 @@ struct Written {
     pages: Vec<(u32, usize)>,
     notes: usize,
     digits: Digits,
+    tongue: Tongue,
     /// The size of the plain text, in points.
     size: f32,
 }
@@ -206,6 +207,7 @@ fn write_parts(book: &Book) -> Written {
     let mut out = Written {
         parts: vec![first],
         digits: book.options.digits,
+        tongue: book.tongue,
         size: book.look.styles.body.size.max(1.0),
         ..Written::default()
     };
@@ -292,9 +294,12 @@ impl Written {
                 let (n, width) = (self.pictures.len(), (100.0 * attrs.width).clamp(1.0, 100.0));
                 let about = attrs.description.clone().unwrap_or_default();
                 let (alt, role) = (quoted(&about.text), if about.decoration { r#" role="presentation""# } else { "" });
+                // Screen readers would read English words with an Arabic voice.
+                let foreign = self.tongue != Tongue::French && !right_to_left(&about.text);
+                let language = if foreign { r#" xml:lang="en" lang="en""# } else { "" };
                 let _ = writeln!(
                     self.body(),
-                    r#"{}<figure><img src="picture{n}.jpg" alt="{alt}"{role} style="width: {width:.0}%"/></figure>"#,
+                    r#"{}<figure><img src="picture{n}.jpg" alt="{alt}"{language}{role} style="width: {width:.0}%"/></figure>"#,
                     boxed(&mark)
                 );
             }
@@ -507,7 +512,7 @@ mod tests {
     #[test]
     fn blind_readers_are_told_of_pictures_and_header_rows() {
         let mut p = table_page();
-        for (text, decoration) in [("امرأة \"تغسل\" & طفل", false), ("", true)] {
+        for (text, decoration) in [("امرأة \"تغسل\" & طفل", false), ("", true), ("a man, a book", false)] {
             let description = Some(Description { text: text.into(), decoration });
             p.lines.push(Line { role: Role::Figure, description, ..Line::new(BBox::new(0., 20., 50., 40.), "") });
         }
@@ -517,6 +522,7 @@ mod tests {
         let body = &write_parts(&book).parts[0].body;
         assert!(body.contains(r#"alt="امرأة &quot;تغسل&quot; &amp; طفل" style"#), "{body}");
         assert!(body.contains(r#"alt="" role="presentation" style"#), "{body}");
+        assert!(body.contains(r#"alt="a man, a book" xml:lang="en" lang="en" style"#), "{body}");
         assert_eq!((body.matches(r#"<th scope="col""#).count(), body.matches("</th>").count()), (1, 1));
         assert_eq!((body.matches("<td ").count(), body.matches("</td>").count()), (3, 3));
     }

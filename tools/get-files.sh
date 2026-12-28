@@ -5,6 +5,7 @@ cd "$(dirname "$0")/.."
 mkdir -p models runtime
 ORT=1.32.0
 PDFIUM=8230
+CACTUS=https://huggingface.co/Cactus-Compute/cactus/resolve/d5ad8824d2f5305114f9b2eceb1e7c682b4edfc1/releases/4.2.2/python/cactus_runtime-4.2.2-py3-none
 MODELS=https://huggingface.co/ieasybooks-org/waraqa/resolve/main
 WORDS=https://raw.githubusercontent.com/LibreOffice/dictionaries/libreoffice-27.2.0.1/ar
 
@@ -23,10 +24,10 @@ small latin_PP-OCRv5_mobile_rec_onnx 89d3a50e2c27e2e7cceeab0e944c25c807d5db4f la
 small arabic_PP-OCRv5_mobile_rec_onnx 14aaedcd75825982689ecf5cd64ab33ee083215a persian
 
 case "$(uname -s)-$(uname -m)" in
-  Linux-x86_64) ort=linux-x64 pdf=linux-x64 lib=libonnxruntime.so pdflib=lib/libpdfium.so ;;
-  Linux-aarch64) ort=linux-aarch64 pdf=linux-arm64 lib=libonnxruntime.so pdflib=lib/libpdfium.so ;;
-  Darwin-arm64) ort=osx-arm64 pdf=mac-arm64 lib=libonnxruntime.dylib pdflib=lib/libpdfium.dylib ;;
-  MINGW*|MSYS*) ort=win-x64 pdf=win-x64 lib=onnxruntime.dll pdflib=bin/pdfium.dll ;;
+  Linux-x86_64) ort=linux-x64 pdf=linux-x64 cactus=manylinux2014_x86_64 lib=libonnxruntime.so pdflib=lib/libpdfium.so ;;
+  Linux-aarch64) ort=linux-aarch64 pdf=linux-arm64 cactus=manylinux2014_aarch64 lib=libonnxruntime.so pdflib=lib/libpdfium.so ;;
+  Darwin-arm64) ort=osx-arm64 pdf=mac-arm64 cactus=macosx_11_0_arm64 lib=libonnxruntime.dylib pdflib=lib/libpdfium.dylib ;;
+  MINGW*|MSYS*) ort=win-x64 pdf=win-x64 cactus=win_amd64 lib=onnxruntime.dll pdflib=bin/pdfium.dll ;;
   *) echo "This computer type is not supported yet: $(uname -s) $(uname -m)" >&2; exit 1 ;;
 esac
 tmp=$(mktemp -d)
@@ -44,5 +45,17 @@ if [ ! -s "runtime/$(basename "$pdflib")" ]; then
   get "https://github.com/bblanchon/pdfium-binaries/releases/download/chromium%2F$PDFIUM/pdfium-$pdf.tgz" "$tmp/pdfium.tgz"
   tar -xzf "$tmp/pdfium.tgz" -C "$tmp"
   cp "$tmp/$pdflib" runtime/
+fi
+# Only the engine is taken from the Python package, not the code that sends usage counts.
+case "$lib" in *.dll) eyes=libcactus.dll ;; *.dylib) eyes=libcactus.dylib ;; *) eyes=libcactus.so ;; esac
+if [ ! -s "runtime/$eyes" ]; then
+  get "$CACTUS-$cactus.whl" "$tmp/cactus.zip"
+  if [ "$eyes" = libcactus.dll ]; then
+    (cd "$tmp" && /c/Windows/System32/tar.exe -xf cactus.zip)
+  else
+    unzip -q "$tmp/cactus.zip" -d "$tmp"
+  fi
+  cp "$tmp/cactus/$eyes" runtime/
+  chmod 644 "runtime/$eyes"
 fi
 echo "Ready."

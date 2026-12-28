@@ -15,7 +15,7 @@
   import { ACCENTS, FONTS, THEMES, GROUPS, KEYS, type Group, type Option } from "./options.ts";
   import Switch from "./Switch.svelte";
 
-  type Storage = { folder: string; books: [number, number]; deleted: [number, number]; hadiths: number };
+  type Storage = { folder: string; books: [number, number]; deleted: [number, number]; hadiths: number; describers: number };
 
   let search = $state("");
   let storage = $state<Storage | null>(null);
@@ -93,6 +93,10 @@
   const deleteHadiths = guard(async () => {
     await change({ hadiths: false });
     await invoke("delete_hadiths");
+    await measure();
+  });
+  const deleteDescribers = guard(async () => {
+    await invoke("delete_describers");
     await measure();
   });
   const size = (bytes: number) => w("megabytes", (bytes / 1e6).toLocaleString("en", { maximumFractionDigits: bytes < 1e7 ? 1 : 0 }));
@@ -180,13 +184,15 @@
             {#each KEYS as [keys, name]}<div><dt>{w(name)}</dt><dd><kbd dir="ltr">{keys}</kbd></dd></div>{/each}
           </dl>
         {:else if group.id === "storage" && storage}
-          {const { books, deleted, hadiths } = $derived(storage)}
+          {const { books, deleted, hadiths, describers } = $derived(storage)}
           {#snippet openButton()}<button onclick={() => show(null)}>{w("openFolder")}</button>{/snippet}
           {#snippet emptyButton()}<button disabled={!deleted[0]} onclick={() => (emptying = true)}>{w("empty")}</button>{/snippet}
           {#snippet hadithButton()}<button disabled={!hadiths} onclick={deleteHadiths}>{w("remove")}</button>{/snippet}
+          {#snippet describerButton()}<button disabled={!describers} onclick={deleteDescribers}>{w("remove")}</button>{/snippet}
           {@render line(w("storageBooks"), w("storageSize", books[0], size(books[1])), openButton)}
           {@render line(w("storageDeleted"), deleted[0] ? w("storageSize", deleted[0], size(deleted[1])) : w("storageNone"), emptyButton)}
           {@render line(w("storageHadiths"), hadiths ? size(hadiths) : w("storageNone"), hadithButton)}
+          {@render line(w("storageDescribers"), describers ? size(describers) : w("storageNone"), describerButton)}
         {:else if group.id === "about"}
           {#snippet noticeButton()}<button onclick={() => (showNotice = true)}>{w("show")}</button>{/snippet}
           {#snippet updateButton()}<button disabled={looking} onclick={look}>{w(looking ? "lookingNow" : "lookNow")}</button>{/snippet}

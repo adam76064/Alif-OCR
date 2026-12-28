@@ -10,6 +10,7 @@ mod queue;
 mod reading;
 mod review;
 mod settings;
+mod suggest;
 mod teams;
 
 use crate::reading::{Reading, Told, Work};
@@ -675,21 +676,24 @@ fn fonts(app: State<App>) -> Answer<FontChoice> {
 
 /// A page is asked for by its number, and other pictures by a word and a number: "thumb-" for a small one of a page,
 /// "picture-" for one put in by a person, "scan-" for the scan of a page, "part-" for a part of a page.
-fn picture(app: &App, path: &str) -> tauri::http::Response<Vec<u8>> {
+fn picture_bytes(app: &App, path: &str) -> Answer<Vec<u8>> {
     let path = path.trim_start_matches('/');
     let (kind, id) = path.split_once('-').unwrap_or(("page", path));
     let what = id;
     let id = id.parse().unwrap_or(-1);
-    let image = match kind {
+    match kind {
         "part" => review::part(app, what),
         "thumb" => review::thumb(app, id),
         "picture" => app.with(|b| b.project.picture(id)),
         "copied" => Ok(app.copied.lock().unwrap_or_else(|e| e.into_inner()).clone()),
         "scan" => app.with(|b| b.project.scan(id)),
         _ => pages::draw(app, id).and_then(|()| app.with(|b| b.project.image(id))),
-    };
+    }
+}
+
+fn picture(app: &App, path: &str) -> tauri::http::Response<Vec<u8>> {
     let answer = tauri::http::Response::builder();
-    match image {
+    match picture_bytes(app, path) {
         Ok(image) => answer
             .header("Content-Type", "image/jpeg")
             .header("Cache-Control", "no-store")
@@ -814,6 +818,10 @@ fn main() {
             table,
             new_table,
             new_picture,
+            suggest::to_fetch,
+            suggest::fetch_describer,
+            suggest::delete_describers,
+            suggest::suggest,
             has_hadiths,
             get_hadiths,
             search_picture,

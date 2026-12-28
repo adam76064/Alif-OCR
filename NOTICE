@@ -18,6 +18,13 @@ CATT (https://github.com/abjadai/catt), Apache License 2.0
   https://huggingface.co/TigreGotico/catt-diacritizer.
 Open-Hadith-Data (https://github.com/mhashim6/Open-Hadith-Data), Open Database License 1.0
   The nine hadith books. They are not part of the app: it fetches them when the person asks for them.
+Cactus (https://huggingface.co/Cactus-Compute/cactus), Apache License 2.0
+  Runs Mirage (https://huggingface.co/Cactus-Compute/mirage), Apache License 2.0, which suggests what a picture shows.
+  Mirage is not part of the app: it fetches it when the person asks for it.
+LFM2.5-VL-450M by Liquid AI (https://huggingface.co/LiquidAI/LFM2.5-VL-450M), LFM Open License 1.0, as converted at
+  https://huggingface.co/onnx-community/LFM2.5-VL-450M-ONNX
+  Suggests what a picture shows, in Arabic. It is not part of the app: it fetches it when the person asks for it. A
+  company that earns 10 million US dollars a year or more may not use it for its business under this licence.
 ONNX Runtime (https://github.com/microsoft/onnxruntime), MIT License
 PDFium (https://pdfium.googlesource.com/pdfium), Apache License 2.0 and BSD 3-Clause
 chrome-lens-py (https://github.com/bropines/chrome-lens-py), MIT License

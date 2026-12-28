@@ -240,6 +240,8 @@ pub struct Storage {
     books: (usize, u64),
     deleted: (usize, u64),
     hadiths: u64,
+    /// The models that describe pictures.
+    describers: u64,
 }
 
 #[tauri::command(async)]
@@ -255,6 +257,7 @@ pub fn storage(app: AppHandle) -> Answer<Storage> {
             books: all(&folder),
             deleted: all(&folder.join(DELETED)),
             hadiths: size(&hadith_file(&app)?),
+            describers: crate::suggest::size(&app)?,
             folder,
         })
     };

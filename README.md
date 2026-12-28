@@ -141,6 +141,12 @@ Right-click text, a table or a picture for what can be done with it, or press Sh
 there, and a picture a description for blind readers, or a mark that it is only decoration. Descriptions go into the
 Word file, the EPUB and the JSON data, and the Export screen counts the pictures that have none.
 
+"Suggest a description" lets a model look at the picture. Mirage (22 MB) lists what it sees in English, and LFM2.5
+(368 MB) writes in Arabic. Both run on your computer, and are downloaded when you first ask for one. If you have set up an
+AI service, it can do it too; then the picture is sent there. All of them make mistakes: on 48 old European drawings the
+Arabic model had the main subject right in about 35, and Mirage in about 17. So a suggestion stays out of the book until
+you accept it.
+
 ## Themes
 
 Settings, Appearance: light, dark, sepia, and high contrast in light or dark, or whatever the computer uses, with five

@@ -30,6 +30,8 @@ export type Settings = {
   steps: Steps;
   verses: boolean;
   hadiths: boolean;
+  /** Who suggests what a picture shows. */
+  describer: "mirage" | "arabic" | "ai";
   view: string;
   strict: string;
   suggest: boolean;

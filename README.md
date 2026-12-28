@@ -137,6 +137,10 @@ paper. What is changed here stays when a page is corrected later: the correction
 changed the same words, the words of the Book screen win. It does not work the other way round, so the PDF you can
 search and the JSON data, which are made from the pages, do not get what was changed only here.
 
+Right-click text, a table or a picture for what can be done with it, or press Shift F10. A table can get a header row
+there, and a picture a description for blind readers, or a mark that it is only decoration. Descriptions go into the
+Word file, the EPUB and the JSON data, and the Export screen counts the pictures that have none.
+
 ## Working together
 
 This is newer than 0.2.0-beta.1 and comes with the next version.

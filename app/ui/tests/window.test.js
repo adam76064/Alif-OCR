@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 import { anyThere, readPages } from "../src/ranges.ts";
 import { WORDS } from "../src/words.js";
@@ -30,4 +30,11 @@ test("both languages have the same words", () => {
 test("no word is written twice, as the second would win", () => {
   const names = readFileSync(new URL("../src/words.js", import.meta.url), "utf8").match(/^ {2}\w+(?=: \[)/gm);
   assert.deepEqual(names.filter((name, i) => names.indexOf(name) !== i), []);
+});
+
+test("every word the window asks for is there", () => {
+  const src = new URL("../src/", import.meta.url);
+  const files = readdirSync(src, { recursive: true }).filter((name) => /\.(svelte|ts|js)$/.test(name));
+  const missing = files.flatMap((name) => [...readFileSync(new URL(name.replaceAll("\\", "/"), src), "utf8").matchAll(/\bw\("(\w+)"/g)].map((m) => m[1]).filter((word) => !(word in WORDS.en)));
+  assert.deepEqual(missing, []);
 });

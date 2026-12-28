@@ -115,6 +115,9 @@ pub struct Line {
     /// What stands in the place of this picture instead of its part of the page.
     #[serde(default)]
     pub better: Option<Better>,
+    /// What this picture shows, for people who cannot see it. `None` until a person said so.
+    #[serde(default)]
+    pub description: Option<Description>,
     /// Where each word of `ocr_text` begins and ends across the page. Empty when nobody knows.
     #[serde(default)]
     pub words: Vec<(f32, f32)>,
@@ -126,6 +129,24 @@ pub struct Better {
     pub id: i64,
     pub width: u32,
     pub height: u32,
+}
+
+/// What a picture shows, in the words of a person.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Description {
+    pub text: String,
+    /// It only decorates the page, so that nobody misses anything without it.
+    pub decoration: bool,
+}
+
+impl Description {
+    /// Without empty ones, which say nothing.
+    pub fn checked(self) -> Option<Self> {
+        let text =
+            if self.decoration { String::new() } else { self.text.split_whitespace().collect::<Vec<_>>().join(" ") };
+        (self.decoration || !text.is_empty()).then_some(Self { text, decoration: self.decoration })
+    }
 }
 
 impl Line {
@@ -148,6 +169,7 @@ impl Line {
             vowelled: false,
             cell: None,
             better: None,
+            description: None,
             words: Vec::new(),
         }
     }

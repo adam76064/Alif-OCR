@@ -19,7 +19,7 @@ use alif_core::hadith::{Found, Hadiths};
 use alif_core::project::{Format, NotHeld, PageInfo};
 use alif_core::quran::{correct, find_verses};
 use alif_core::table::{cell_of, change_table, shape, Shape, TableChange};
-use alif_core::{BBox, NewPage, Page, Project, Tongue};
+use alif_core::{BBox, Description, NewPage, Page, Project, Tongue};
 use alif_export::Kind;
 use alif_ocr::{
     chosen_font, clean_files, count_pages, fetch_hadiths, find_folder, has_screen_ai, make_picture, make_table,
@@ -534,6 +534,19 @@ fn copied_picture() -> Result<NewPage> {
     alif_ocr::better_copied(copied.width as u32, copied.height as u32, copied.bytes.into_owned())
 }
 
+/// Text that was copied, here or in another program. The window may not look by itself.
+#[derive(Serialize)]
+struct CopiedText {
+    html: Option<String>,
+    text: Option<String>,
+}
+
+#[tauri::command(async)]
+fn copied_text() -> CopiedText {
+    let Ok(mut clipboard) = arboard::Clipboard::new() else { return CopiedText { html: None, text: None } };
+    CopiedText { html: clipboard.get().html().ok(), text: clipboard.get_text().ok() }
+}
+
 /// What is known of a copied picture before it is used.
 #[derive(Serialize)]
 struct Copied {
@@ -552,6 +565,12 @@ fn look_at_copied(app: State<App>) -> Option<Copied> {
     let copied = Copied { mark: format!("{mark:x}"), width: new.width, height: new.height };
     *app.copied.lock().unwrap_or_else(|e| e.into_inner()) = new.image;
     Some(copied)
+}
+
+/// Says what a picture shows, for people who cannot see it.
+#[tauri::command]
+fn describe(app: State<App>, id: i64, description: Option<Description>) -> Answer<()> {
+    app.with(|b| b.project.describe(id, description.clone()))
 }
 
 /// Shows the page's own picture again.
@@ -800,7 +819,9 @@ fn main() {
             search_picture,
             better_picture,
             look_at_copied,
+            copied_text,
             picture_as_printed,
+            describe,
             hadiths,
             correct_verses,
             verses_as_read,

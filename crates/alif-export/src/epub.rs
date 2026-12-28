@@ -1,7 +1,7 @@
 //! A book for phones and e-readers. The text flows from page to page, and footnotes open where they are.
 
 use crate::book::{Book, Digits};
-use crate::docx::{escape, right_to_left};
+use crate::docx::{escape, quoted, right_to_left};
 use crate::Cut;
 use alif_core::flow::{plain, Block, Inline, Kind, List, Mark, PageMark, PictureLook, Row, Style, StyleLook};
 use alif_core::{Align, Tongue};
@@ -20,8 +20,8 @@ h1, h2, h3 { line-height: 1.4; }
 .verse { display: table; width: 100%; table-layout: fixed; }
 .verse span.half { display: table-cell; padding: 0 0.5em; }
 table { width: 100%; border-collapse: collapse; margin: 0 0 0.7em; }
-td { border: 1px solid; padding: 0.2em 0.5em; vertical-align: top; }
-td p { margin: 0; text-align: start; }
+td, th { border: 1px solid; padding: 0.2em 0.5em; vertical-align: top; }
+td p, th p { margin: 0; text-align: start; }
 figure { margin: 0 0 0.7em; text-align: center; }
 aside { margin-top: 0.5em; }
 sup { line-height: 0; }
@@ -284,15 +284,17 @@ impl Written {
             Block::Table { attrs, content } => {
                 let _ =
                     write!(self.body(), r#"{}<table dir="{}">"#, boxed(&mark), if attrs.rtl { "rtl" } else { "ltr" });
-                self.rows(content);
+                self.rows(content, attrs.header);
                 self.body().push_str("</table>\n");
             }
             Block::Picture { attrs } => {
                 self.pictures.push(attrs.clone());
                 let (n, width) = (self.pictures.len(), (100.0 * attrs.width).clamp(1.0, 100.0));
+                let about = attrs.description.clone().unwrap_or_default();
+                let (alt, role) = (quoted(&about.text), if about.decoration { r#" role="presentation""# } else { "" });
                 let _ = writeln!(
                     self.body(),
-                    r#"{}<figure><img src="picture{n}.jpg" alt="" style="width: {width:.0}%"/></figure>"#,
+                    r#"{}<figure><img src="picture{n}.jpg" alt="{alt}"{role} style="width: {width:.0}%"/></figure>"#,
                     boxed(&mark)
                 );
             }
@@ -302,13 +304,18 @@ impl Written {
         }
     }
 
-    fn rows(&mut self, rows: &[Row]) {
-        for row in rows {
+    fn rows(&mut self, rows: &[Row], header: bool) {
+        for (r, row) in rows.iter().enumerate() {
+            let (tag, scope) = if header && r == 0 { ("th", r#" scope="col""#) } else { ("td", "") };
             self.body().push_str("<tr>");
             for cell in &row.content {
                 let span = &cell.attrs;
-                let _ =
-                    write!(self.body(), r#"<td rowspan="{}" colspan="{}">"#, span.rowspan.max(1), span.colspan.max(1));
+                let _ = write!(
+                    self.body(),
+                    r#"<{tag}{scope} rowspan="{}" colspan="{}">"#,
+                    span.rowspan.max(1),
+                    span.colspan.max(1)
+                );
                 for block in &cell.content {
                     let Block::Paragraph { attrs, content } = block else { continue };
                     if !content.is_empty() {
@@ -317,7 +324,7 @@ impl Written {
                         self.body().push_str("</p>");
                     }
                 }
-                self.body().push_str("</td>");
+                let _ = write!(self.body(), "</{tag}>");
             }
             self.body().push_str("</tr>");
         }
@@ -494,8 +501,25 @@ fn date(mut day: u64) -> (u64, u64, u64) {
 mod tests {
     use super::*;
     use crate::book::tests::book;
-    use crate::docx::tests::page;
-    use alif_core::Role;
+    use crate::docx::tests::{page, table_page};
+    use alif_core::{BBox, Description, Line, Role};
+
+    #[test]
+    fn blind_readers_are_told_of_pictures_and_header_rows() {
+        let mut p = table_page();
+        for (text, decoration) in [("امرأة \"تغسل\" & طفل", false), ("", true)] {
+            let description = Some(Description { text: text.into(), decoration });
+            p.lines.push(Line { role: Role::Figure, description, ..Line::new(BBox::new(0., 20., 50., 40.), "") });
+        }
+        let mut book = book(&[p]);
+        let Block::Table { attrs, .. } = &mut book.flow.content[1] else { panic!() };
+        attrs.header = true;
+        let body = &write_parts(&book).parts[0].body;
+        assert!(body.contains(r#"alt="امرأة &quot;تغسل&quot; &amp; طفل" style"#), "{body}");
+        assert!(body.contains(r#"alt="" role="presentation" style"#), "{body}");
+        assert_eq!((body.matches(r#"<th scope="col""#).count(), body.matches("</th>").count()), (1, 1));
+        assert_eq!((body.matches("<td ").count(), body.matches("</td>").count()), (3, 3));
+    }
 
     #[test]
     fn dates() {

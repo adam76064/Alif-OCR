@@ -9,7 +9,7 @@ pub use build::build;
 pub use look::{BookLook, Paper, StyleLook, Styles};
 pub use merge::merge;
 
-use crate::{Align, BBox, Picture};
+use crate::{Align, BBox, Description, Picture};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -118,12 +118,14 @@ pub struct TableLook {
     pub rtl: bool,
     /// The part of the whole width each column takes. Without them, all are the same.
     pub widths: Vec<f32>,
+    /// The first row says what is in the columns.
+    pub header: bool,
     pub starts: Option<PageMark>,
 }
 
 impl Default for TableLook {
     fn default() -> Self {
-        Self { rtl: true, widths: Vec::new(), starts: None }
+        Self { rtl: true, widths: Vec::new(), header: false, starts: None }
     }
 }
 
@@ -166,6 +168,11 @@ pub struct PictureLook {
     pub place: BBox,
     #[serde(default)]
     pub better: Option<i64>,
+    /// Its line on that page.
+    #[serde(default)]
+    pub line: Option<i64>,
+    #[serde(default)]
+    pub description: Option<Description>,
     /// The part of the width of the paper it takes.
     pub width: f32,
     /// Its height for a width of 1.
@@ -177,7 +184,9 @@ pub struct PictureLook {
 impl PictureLook {
     pub fn new(page: i64, picture: &Picture, width: f32) -> Self {
         let better = picture.better.map(|b| b.id);
-        Self { page, place: picture.place, better, width, shape: picture.shape(), starts: None }
+        let description = picture.description.clone();
+        let (line, shape) = (Some(picture.line), picture.shape());
+        Self { page, place: picture.place, better, line, description, width, shape, starts: None }
     }
 }
 

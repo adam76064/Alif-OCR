@@ -5,6 +5,7 @@
   import Check from "@lucide/svelte/icons/check";
   import FileDown from "@lucide/svelte/icons/file-down";
   import FileText from "@lucide/svelte/icons/file-text";
+  import ScanEye from "@lucide/svelte/icons/scan-eye";
   import FolderOpen from "@lucide/svelte/icons/folder-open";
   import Image from "@lucide/svelte/icons/image";
   import ScanText from "@lucide/svelte/icons/scan-text";
@@ -45,6 +46,8 @@
 
   const doubts = $derived(r.book?.pages.reduce((sum, p) => sum + p.doubts, 0) ?? 0);
   const missing = $derived(r.book ? unread() + r.book.pages.filter((p) => p.error).length : 0);
+  /** Pictures that blind readers are told nothing of. */
+  const silent = $derived((b.text?.flow.content ?? []).filter((block: any) => block.type === "picture" && !block.attrs.description).length);
   const ranges = $derived(range.trim() ? readPages(range) : []);
   // One stretch of pages is enough here.
   const wrong = $derived(ranges === null || ranges.length > 1 || (ranges.length === 1 && ranges[0][0] > (r.book?.pages.length ?? 0)));
@@ -139,6 +142,9 @@
         {#if doubts}
           <p class="hard"><SpellCheck /><span>{w("exportDoubts", doubts)}</span><button onclick={() => go("review")}>{w("checkThem")}</button></p>
         {/if}
+        {#if silent}
+          <p class="hard"><ScanEye /><span>{w("exportSilent", silent)}</span><button onclick={() => ((b.describing = true), go("book"))}>{w("describeThem")}</button></p>
+        {/if}
         <h2>{w("filesToMake")}</h2>
         <div class="kinds">
           {#each KINDS as [kind, Icon, name, about]}
@@ -175,7 +181,7 @@
         <footer>
           {#if saved.length}
             <p role="status"><Check /><bdi>{saved.length === 1 ? w("savedTo", saved[0]) : w("savedAll", saved.length)}</bdi>
-              <button onclick={() => showInFolder(saved[0])}><FolderOpen /><span>{w("showInFolder")}</span></button></p>
+              <button onclick={() => showInFolder(saved[0])}><FolderOpen /><span>{w("showFile")}</span></button></p>
           {/if}
           <button class="main" disabled={busy || !kinds.length || wrong} onclick={save}><FileDown /><span>{busy ? w("savingNow") : kinds.length > 1 ? w("saveFiles", kinds.length) : w("saveFile")}</span></button>
         </footer>

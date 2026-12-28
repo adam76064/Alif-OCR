@@ -19,7 +19,17 @@ pub const SETTINGS: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="y
 pub const SEPARATORS: &str = r#"<w:footnote w:type="separator" w:id="-1"><w:p><w:pPr><w:bidi/><w:spacing w:after="0" w:line="240" w:lineRule="auto"/></w:pPr><w:r><w:separator/></w:r></w:p></w:footnote><w:footnote w:type="continuationSeparator" w:id="0"><w:p><w:pPr><w:bidi/><w:spacing w:after="0" w:line="240" w:lineRule="auto"/></w:pPr><w:r><w:continuationSeparator/></w:r></w:p></w:footnote>"#;
 
 /// The settings of a table from the book, up to its columns.
-pub const TABLE: &str = r#"<w:tblW w:w="5000" w:type="pct"/><w:tblBorders><w:top w:val="single" w:sz="4" w:space="0" w:color="auto"/><w:left w:val="single" w:sz="4" w:space="0" w:color="auto"/><w:bottom w:val="single" w:sz="4" w:space="0" w:color="auto"/><w:right w:val="single" w:sz="4" w:space="0" w:color="auto"/><w:insideH w:val="single" w:sz="4" w:space="0" w:color="auto"/><w:insideV w:val="single" w:sz="4" w:space="0" w:color="auto"/></w:tblBorders><w:tblLayout w:type="fixed"/></w:tblPr><w:tblGrid>"#;
+const TABLE: &str = r#"<w:tblW w:w="5000" w:type="pct"/><w:tblBorders><w:top w:val="single" w:sz="4" w:space="0" w:color="auto"/><w:left w:val="single" w:sz="4" w:space="0" w:color="auto"/><w:bottom w:val="single" w:sz="4" w:space="0" w:color="auto"/><w:right w:val="single" w:sz="4" w:space="0" w:color="auto"/><w:insideH w:val="single" w:sz="4" w:space="0" w:color="auto"/><w:insideV w:val="single" w:sz="4" w:space="0" w:color="auto"/></w:tblBorders><w:tblLayout w:type="fixed"/>"#;
+
+/// The look of a table, up to the widths of its columns.
+pub fn table(header: bool) -> String {
+    let first = if header {
+        r#"<w:tblLook w:val="0020" w:firstRow="1" w:lastRow="0" w:firstColumn="0" w:lastColumn="0" w:noHBand="0" w:noVBand="0"/>"#
+    } else {
+        ""
+    };
+    format!("{TABLE}{first}</w:tblPr><w:tblGrid>")
+}
 
 pub const FOOTER: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <w:ftr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:p><w:pPr><w:pStyle w:val="Edge"/></w:pPr><w:r><w:rPr><w:rtl/></w:rPr><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:rPr><w:rtl/></w:rPr><w:instrText xml:space="preserve"> PAGE </w:instrText></w:r><w:r><w:rPr><w:rtl/></w:rPr><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:rPr><w:rtl/></w:rPr><w:t>1</w:t></w:r><w:r><w:rPr><w:rtl/></w:rPr><w:fldChar w:fldCharType="end"/></w:r></w:p></w:ftr>"#;
@@ -145,7 +155,9 @@ pub fn styles(book: &Book) -> String {
     style("Caption", "caption", &styles.caption, "");
     style("PageNote", "Page Note", &styles.note, "");
     style("FootnoteText", "footnote text", &styles.note, "");
-    style("TableText", "Table Text", &StyleLook { after: 0.0, align: alif_core::Align::Start, ..body.clone() }, "");
+    let cell = StyleLook { after: 0.0, align: alif_core::Align::Start, ..body.clone() };
+    style("TableText", "Table Text", &cell, "");
+    style("TableHead", "Table Head", &StyleLook { bold: true, ..cell.clone() }, "");
     let edge = StyleLook { size: 11.0, after: 0.0, align: alif_core::Align::Center, ..body.clone() };
     style("Edge", "Edge", &edge, "");
     let title = StyleLook { size: 30.0, after: 24.0, align: alif_core::Align::Center, ..styles.heading1.clone() };

@@ -3,7 +3,6 @@
   import List from "@lucide/svelte/icons/list";
   import Paintbrush from "@lucide/svelte/icons/paintbrush";
   import RotateCcw from "@lucide/svelte/icons/rotate-ccw";
-  import { convertFileSrc } from "@tauri-apps/api/core";
   import { Selection } from "prosemirror-state";
   import "prosemirror-view/style/prosemirror.css";
   import { onMount, tick } from "svelte";
@@ -11,10 +10,12 @@
   import { ask } from "../consent.js";
   import Waiting from "../review/Waiting.svelte";
   import { r, show } from "../review/state.svelte.ts";
+  import ContextMenu from "./ContextMenu.svelte";
   import { countAgain, mount } from "./editor.ts";
   import { CM, PAPERS, rules } from "./look.ts";
   import NoteCard from "./NoteCard.svelte";
   import { digits } from "./numbers.ts";
+  import { addressOf, describeAll } from "./pictures.ts";
   import { findPictures } from "./schema.ts";
   import { b, bookFont, editor, forgetText, loadFonts, loadText, saveText, startAgain } from "./state.svelte.ts";
   import Styles from "./Styles.svelte";
@@ -45,6 +46,8 @@
     editor.view?.destroy();
     editor.view = null;
     if (place && b.text) mount(place, b.text.flow, toPage);
+    if (b.describing) describeAll();
+    b.describing = false;
   }
 
   const again = guard(async () => {
@@ -63,10 +66,7 @@
     view.focus();
   }
 
-  findPictures(({ attrs: { page, place: { x0, y0, x1, y1 }, better } }) => {
-    const name = better ? `picture-${better}` : `part-${[page, x0, y0, x1, y1].map(Math.round).join("-")}`;
-    return `${convertFileSrc(name, "page")}?${encodeURIComponent(app.open?.path ?? "")}`;
-  });
+  findPictures(addressOf);
 
   onMount(() => {
     guard(begin)();
@@ -117,7 +117,7 @@
       </div>
       <div class="desk" bind:this={desk}>
         <div class="fit" bind:clientWidth={room}>
-          <div id="sheet" class="paper" style:--s={scale} style:--page={JSON.stringify(w("pageShort"))} bind:this={place} aria-label={app.open?.title}></div>
+          <div id="sheet" class="paper" style:--s={scale} style:--page={JSON.stringify(w("pageShort"))} style:--none={JSON.stringify(w("saysNone"))} style:--done={JSON.stringify(w("saysDone"))} style:--decoration={JSON.stringify(w("decoration"))} bind:this={place} aria-label={app.open?.title}></div>
         </div>
       </div>
       <NoteCard />
@@ -125,6 +125,8 @@
     <Styles />
   </div>
 </main>
+
+{#if b.menu}{#key b.menu}<ContextMenu />{/key}{/if}
 
 <dialog id="again" aria-labelledby="again-title">
   <form method="dialog">

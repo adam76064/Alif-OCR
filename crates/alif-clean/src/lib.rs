@@ -14,6 +14,7 @@ use anyhow::Result;
 pub use cover::is_picture;
 use image::imageops::{crop_imm, grayscale, rotate180, rotate270, rotate90};
 use image::RgbImage;
+pub use ink::{Blob, Ink};
 pub use shape::{is_sideways, warp};
 
 use serde::{Deserialize, Serialize};

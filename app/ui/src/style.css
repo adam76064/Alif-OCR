@@ -241,8 +241,10 @@ button.colour[aria-pressed=true] { outline: 2px solid var(--main); outline-offse
 :is([data-theme="dark"], [data-theme="contrast-dark"])[data-paper="theme"] :is(#sheet, #note) { --keep: 40%; }
 [data-paper="theme"] .paper [data-color] { color: color-mix(in srgb, var(--c) var(--keep), #fff) !important; }
 #sheet .ProseMirror { min-height: calc(var(--height) / 2); padding-block: var(--margin); outline: none; caret-color: var(--leaf-mark); }
-/* A long book is only laid out where it is seen. The margins belong to the paragraphs, so that numbers can stand in them. */
-#sheet .b { position: relative; box-sizing: border-box; content-visibility: auto; contain-intrinsic-size: auto 5em; }
+/* The margins belong to the paragraphs, so that numbers can stand in them. */
+#sheet .b { position: relative; box-sizing: border-box; }
+/* A long book is only laid out where it is seen, if that does not make typing slow. */
+#sheet.skips .b { content-visibility: auto; contain-intrinsic-size: auto 5em; }
 #sheet .ProseMirror > * { margin-inline: 0; padding-inline: var(--margin); }
 .paper { overflow-wrap: break-word; }
 .paper :is(h1, h2, h3) { margin: 0; }
@@ -258,7 +260,7 @@ button.colour[aria-pressed=true] { outline: 2px solid var(--main); outline-offse
 .paper .verse { display: grid; grid-template-columns: 1fr 1fr; gap: 2em; padding-top: 0; }
 .paper .verse .half { min-width: 0; min-height: 1em; }
 .paper table { width: 100%; border-collapse: collapse; table-layout: fixed; margin: 0 0 calc(8pt * var(--s)); color: var(--leaf-ink); }
-#sheet .ProseMirror > table { width: calc(var(--width) - 2 * var(--margin)); margin-inline: auto; padding: 0; content-visibility: visible; }
+#sheet .ProseMirror > table { width: calc(var(--width) - 2 * var(--margin)); margin-inline: auto; padding: 0; content-visibility: visible !important; }
 .paper td { border: 1px solid color-mix(in srgb, var(--leaf-ink) 75%, var(--leaf)); padding: .2em .5em; vertical-align: top; position: relative; }
 .paper td > .b { margin: 0; content-visibility: visible !important; }
 .paper td > .body { text-align: start; }
@@ -293,7 +295,9 @@ button.colour[aria-pressed=true] { outline: 2px solid var(--main); outline-offse
 #note .ProseMirror { display: block; padding: .3rem .7rem; min-height: 2.6rem; text-align: start; outline-offset: -2px; }
 #styles { width: 19rem; flex: none; overflow: auto; padding: 1rem; background: var(--panel); border-inline-start: 1px solid var(--line); display: grid; grid-template-columns: minmax(0, 1fr); gap: .8rem; align-content: start; }
 #styles .row { padding: 0; flex-wrap: nowrap; }
-.field { display: grid; grid-template-columns: minmax(0, 1fr); gap: .25rem; }
+.field { display: grid; grid-template-columns: minmax(0, 1fr); gap: .2rem; color: var(--soft); font-size: .88rem; }
+.field > * { color: var(--ink); }
+.field select { font-size: 1rem; }
 .field > span { display: flex; justify-content: space-between; color: var(--soft); font-size: .88rem; }
 .field output { color: var(--ink); }
 .field .tabs { display: flex; overflow: hidden; }
@@ -551,9 +555,6 @@ mark { color: inherit; border-radius: .2rem; }
 .paper { background: #fff; border: 1px solid var(--line); border-radius: .3rem; padding: .3rem; display: grid; justify-items: center; }
 .guesses { display: grid; gap: .3rem; }
 .guesses button { width: 100%; justify-content: start; }
-.field { display: grid; grid-template-columns: minmax(0, 1fr); gap: .2rem; color: var(--soft); font-size: .88rem; }
-.field > * { color: var(--ink); }
-.field select { font-size: 1rem; }
 .mini { display: flex; flex-wrap: wrap; gap: .15rem; }
 .mini.words { gap: .3rem; }
 .mini.words button { font-size: .85rem; min-height: 2.1rem; padding: .1rem .6rem; }
@@ -592,10 +593,10 @@ button.good { color: var(--good); border-color: currentColor; }
 .dictionary input { flex: 0 1 18rem; }
 .dictionary .buttons { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1rem; }
 .dictionary li .soft { padding-inline-start: .7rem; }
-.both { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(16rem, 100%), 1fr)); gap: 1rem; align-items: center; margin: .6rem 0; }
-.both figure { margin: 0; display: grid; gap: .4rem; justify-items: center; }
-.both img { max-width: 100%; max-height: 55vh; }
-.both figcaption { color: var(--soft); font-size: .88rem; }
+.compared { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(16rem, 100%), 1fr)); gap: 1rem; align-items: center; margin: .6rem 0; }
+.compared figure { margin: 0; display: grid; gap: .4rem; justify-items: center; }
+.compared img { max-width: 100%; max-height: 55vh; }
+.compared figcaption { color: var(--soft); font-size: .88rem; }
 .known { display: grid; gap: .6rem; padding: 0; margin: .6rem 0; list-style: none; }
 .known li { display: flex; align-items: center; gap: .8rem; border-bottom: 1px solid var(--line); padding-bottom: .5rem; }
 .known .said { flex: 1; min-width: 0; }

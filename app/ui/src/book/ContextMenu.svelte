@@ -99,7 +99,7 @@
 {#each levels as { label, items, from }, level (from ?? menu)}
   <!-- The text keeps what is chosen in it while the menu is used. -->
   <!-- svelte-ignore a11y_interactive_supports_focus -->
-  <div class="menu" role="menu" aria-label={label} tabindex="-1" bind:this={panels[level]} {@attach (panel) => put(panel, from)} {onkeydown} oncontextmenu={(e) => e.preventDefault()} onmousedown={(e) => e.preventDefault()}>
+  <div class="popup" role="menu" aria-label={label} tabindex="-1" bind:this={panels[level]} {@attach (panel) => put(panel, from)} {onkeydown} oncontextmenu={(e) => e.preventDefault()} onmousedown={(e) => e.preventDefault()}>
     {#each items as item}
       {#if item}
         {const { name, icon: Icon, on, one, off, keys, bad, items: more } = $derived(item)}

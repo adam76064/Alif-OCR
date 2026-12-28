@@ -9,7 +9,7 @@ CACTUS=https://huggingface.co/Cactus-Compute/cactus/resolve/d5ad8824d2f5305114f9
 MODELS=https://huggingface.co/ieasybooks-org/waraqa/resolve/main
 WORDS=https://raw.githubusercontent.com/LibreOffice/dictionaries/libreoffice-27.2.0.1/ar
 
-get() { [ -s "$2" ] || { echo "Fetching $2"; curl -fL --retry 3 -sS -o "$2.part" "$1"; mv "$2.part" "$2"; }; }
+get() { [ -s "$2" ] || { echo "Fetching $2"; curl -fL --retry 3 --speed-limit 2000 --speed-time 30 -sS -o "$2.part" "$1"; mv "$2.part" "$2"; }; }
 
 get "$MODELS/models/v1-int8.onnx" models/reader.onnx
 for name in lines english layout; do get "$MODELS/book/$name.onnx" "models/$name.onnx"; done

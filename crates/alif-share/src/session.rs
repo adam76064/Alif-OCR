@@ -3,7 +3,7 @@
 
 use crate::host::Host;
 use crate::pipe::{self, Pipe};
-use crate::{runtime, Place};
+use crate::{runtime, wait, Place};
 use alif_core::project::now;
 use alif_core::Project;
 use alif_team::{About, Ask, Asked, Content, Head, Member, MemberId, No, PageId, Reply, Role, Tell, PROTOCOL};
@@ -202,7 +202,7 @@ impl Session {
         let (send, answer) = oneshot::channel();
         self.orders.send(Order::Ask(ask, send)).map_err(|_| Fail::Offline)?;
         let answer = async { tokio::time::timeout(PATIENCE, answer).await };
-        runtime().block_on(answer).ok().and_then(|a| a.ok()).unwrap_or(Err(Fail::Offline))
+        wait(answer).ok().and_then(|a| a.ok()).unwrap_or(Err(Fail::Offline))
     }
 
     /// Takes pages for this person. Returns those that were given.
@@ -227,14 +227,14 @@ impl Session {
         if self.orders.send(Order::Flush(send)).is_err() {
             return false;
         }
-        runtime().block_on(async { tokio::time::timeout(patience, done).await }).is_ok_and(|d| d.is_ok())
+        wait(async { tokio::time::timeout(patience, done).await }).is_ok_and(|d| d.is_ok())
     }
 
     /// Ends the work and waits until the file is free.
     pub fn stop(&self) {
         if let Some(task) = lock(&self.task).take() {
             task.abort();
-            let _ = runtime().block_on(async { tokio::time::timeout(Duration::from_secs(5), task).await });
+            let _ = wait(async { tokio::time::timeout(Duration::from_secs(5), task).await });
         }
     }
 }

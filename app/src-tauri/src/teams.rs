@@ -6,7 +6,7 @@ use alif_core::project::{lines_in, Late};
 use alif_core::{Line, Project};
 use alif_ocr::{give_files, has_screen_ai, has_work, needed_files, unopened, Needed};
 use alif_share::cloud::{self, Service};
-use alif_share::{code, code_of, find, key, runtime, secret, Event, Fail, First, Host, HostKind};
+use alif_share::{code, code_of, find, key, secret, wait, Event, Fail, First, Host, HostKind};
 use alif_share::{Invitation, Place, Session, Standing, View, Way};
 use alif_team::{About, Ask, No, PageId, Reply};
 use anyhow::{anyhow, bail, ensure, Context, Result};
@@ -175,7 +175,7 @@ pub fn start(app: &AppHandle, path: &Path) -> Result<()> {
     let host = match &kept.how {
         How::Here { key, online, relay } => {
             let kind = HostKind { key: *key, online: *online, relay: relay.clone(), code: kept.code.clone() };
-            Some(Arc::new(runtime().block_on(Host::start(path, &kind))?))
+            Some(Arc::new(wait(Host::start(path, &kind))?))
         }
         _ => None,
     };
@@ -276,7 +276,7 @@ pub fn stop(app: &AppHandle, path: &Path) {
 fn end(running: &Running) {
     running.session.stop();
     if let Some(host) = &running.host {
-        runtime().block_on(host.stop());
+        wait(host.stop());
     }
 }
 
@@ -435,7 +435,7 @@ pub fn join_team(
     let join = || -> Result<PathBuf> {
         let invitation = match code_of(&invitation) {
             Some(code) => {
-                let at = runtime().block_on(find(&code))?;
+                let at = wait(find(&code))?;
                 Invitation { place: Place::Computer { at, online: false, relay: None }, secret: code, title }
             }
             None => Invitation::parse(&invitation)?,
@@ -520,7 +520,7 @@ pub fn team(app: AppHandle, state: State<App>) -> Answer<Option<TeamInfo>> {
                 How::Here { online, relay, .. } => {
                     how = if *online { "online" } else { "near" };
                     let host = running.host.as_ref().context("the door is closed")?;
-                    let at = runtime().block_on(host.address())?;
+                    let at = wait(host.address())?;
                     Some(Place::Computer { at, online: *online, relay: relay.clone() })
                 }
             };

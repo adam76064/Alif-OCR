@@ -13,6 +13,7 @@ pub use invitation::{code_of, Invitation, Place};
 pub use pipe::find;
 pub use session::{Event, Fail, First, Session, Standing, View, Way};
 
+use std::future::Future;
 use std::sync::OnceLock;
 use tokio::runtime::Runtime;
 
@@ -27,6 +28,11 @@ pub fn runtime() -> &'static Runtime {
             .build()
             .expect("the system gives threads")
     })
+}
+
+/// Waits for network work. It has a thread of its own, as the commands of the window run where nothing may wait.
+pub fn wait<T: Send>(work: impl Future<Output = T> + Send) -> T {
+    std::thread::scope(|s| s.spawn(|| runtime().block_on(work)).join()).unwrap_or_else(|e| std::panic::resume_unwind(e))
 }
 
 /// A secret that cannot be guessed, as text.

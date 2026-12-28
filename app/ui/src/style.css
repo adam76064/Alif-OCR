@@ -351,6 +351,7 @@ input.short { width: 8rem; }
 /* teams */
 #people.asked { border-color: var(--check); background: var(--check-bg); }
 .shared { display: inline-flex; align-items: center; gap: .3rem; color: var(--main); margin-inline-start: .4rem; }
+.ways { grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); }
 .ways .soft { font-weight: 400; }
 .how { list-style: decimal; padding-inline-start: 1.3rem; display: grid; gap: .6rem; margin: .8rem 0; }
 .how .key { margin-top: .4rem; }

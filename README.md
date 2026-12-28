@@ -139,6 +139,8 @@ search and the JSON data, which are made from the pages, do not get what was cha
 
 ## Working together
 
+This is newer than 0.2.0-beta.1 and comes with the next version.
+
 Several people can correct one book at the same time. Open it, press "Share" and choose where the shared copy is kept:
 
 | Choice | How it works |

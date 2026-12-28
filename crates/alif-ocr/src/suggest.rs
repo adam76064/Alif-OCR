@@ -15,8 +15,9 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::ffi::{c_char, c_int, c_ulonglong, CStr};
-use std::io::{Read, Write};
+use std::io::{Read, Seek, Write};
 use std::path::{Path, PathBuf};
+use std::sync::mpsc::{sync_channel, Receiver};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -112,13 +113,14 @@ impl Describer {
         self.parts().iter().filter(|p| !there(p)).map(|p| p.size).sum()
     }
 
-    /// The bytes its files take.
+    /// The bytes its files take, with those that have not come whole.
     pub fn size(self, folder: &Path) -> u64 {
         let home = self.home(folder);
-        self.parts().iter().filter_map(|p| Some(std::fs::metadata(home.join(p.name)).ok()?.len())).sum()
+        let names = self.parts().iter().flat_map(|p| [p.name.to_owned(), format!("{}.part", p.name)]);
+        names.filter_map(|name| Some(std::fs::metadata(home.join(name)).ok()?.len())).sum()
     }
 
-    /// Fetches its files. Each is only there once it is whole. `progress` gets the bytes that have come and those
+    /// Fetches its files. Each is only there once it is whole, and goes on from where it stopped. `progress` gets the bytes that have come and those
     /// of all.
     pub fn fetch(self, folder: &Path, progress: &mut dyn FnMut(u64, u64)) -> Result<()> {
         let agent = crate::lens::agent(Duration::from_secs(3600));
@@ -130,11 +132,8 @@ impl Describer {
             if !std::fs::metadata(&to).is_ok_and(|m| m.len() == part.size) {
                 std::fs::create_dir_all(to.parent().context("no folder for the model")?)?;
                 let beside = PathBuf::from(format!("{}.part", to.display()));
-                let kept = fetch_part(&agent, part, &beside, &mut |n| progress(done + n, total));
-                if let Err(e) = kept.and_then(|()| Ok(std::fs::rename(&beside, &to)?)) {
-                    let _ = std::fs::remove_file(&beside);
-                    return Err(e);
-                }
+                fetch_part(&agent, part, &beside, &mut |n| progress(done + n, total))?;
+                std::fs::rename(&beside, &to)?;
             }
             done += part.size;
             progress(done, total);
@@ -178,28 +177,70 @@ pub fn describe_with_ai(
     ai.describe(picture, tongue)
 }
 
-fn fetch_part(agent: &ureq::Agent, part: &Part, to: &Path, progress: &mut dyn FnMut(u64)) -> Result<()> {
-    let failed = |e: &dyn std::fmt::Display| anyhow!("the description model could not be fetched: {e}");
-    let mut answer = agent.get(part.address).call().map_err(|e| failed(&e))?;
-    if !answer.status().is_success() {
-        return Err(failed(&answer.status()));
-    }
-    let mut body = answer.body_mut().with_config().limit(part.size + 1).reader();
-    let mut file = std::fs::File::create(to)?;
-    let (mut sum, mut come, mut piece) = (Sha256::new(), 0, vec![0; 1 << 16]);
-    loop {
-        let n = body.read(&mut piece).map_err(|e| failed(&e))?;
-        if n == 0 {
+/// How long to wait for the next piece of a file.
+const STUCK: Duration = Duration::from_secs(60);
+
+/// Reads beside, so that a connection that has gone silent can be given up. The last piece is empty.
+fn pieces(mut body: impl Read + Send + 'static) -> Receiver<std::io::Result<Vec<u8>>> {
+    let (send, pieces) = sync_channel(16);
+    std::thread::spawn(move || loop {
+        let mut piece = vec![0; 1 << 16];
+        let read = body.read(&mut piece).map(|n| {
+            piece.truncate(n);
+            piece
+        });
+        let last = !read.as_ref().is_ok_and(|p| !p.is_empty());
+        if send.send(read).is_err() || last {
             break;
         }
-        file.write_all(&piece[..n])?;
-        sum.update(&piece[..n]);
-        come += n as u64;
-        progress(come);
+    });
+    pieces
+}
+
+fn fetch_part(agent: &ureq::Agent, part: &Part, to: &Path, progress: &mut dyn FnMut(u64)) -> Result<()> {
+    let failed = |e: &dyn std::fmt::Display| anyhow!("the description model could not be fetched: {e}");
+    let mut file = std::fs::File::options().read(true).write(true).create(true).truncate(false).open(to)?;
+    if file.metadata()?.len() > part.size {
+        file.set_len(0)?;
+    }
+    let mut sum = Sha256::new();
+    let mut come = std::io::copy(&mut file, &mut sum)?;
+    while come < part.size {
+        let ask = match come {
+            0 => agent.get(part.address),
+            _ => agent.get(part.address).header("Range", format!("bytes={come}-")),
+        };
+        let answer = ask.call().map_err(|e| failed(&e))?;
+        if !answer.status().is_success() {
+            return Err(failed(&answer.status()));
+        }
+        // It may send the whole file all the same.
+        if come > 0 && answer.status().as_u16() != 206 {
+            file.set_len(0)?;
+            file.rewind()?;
+            (sum, come) = (Sha256::new(), 0);
+        }
+        let pieces = pieces(answer.into_body().into_with_config().limit(part.size - come + 1).reader());
+        loop {
+            let piece = pieces.recv_timeout(STUCK).map_err(|_| failed(&"nothing comes any more"))?;
+            let piece = piece.map_err(|e| failed(&e))?;
+            if piece.is_empty() {
+                break;
+            }
+            file.write_all(&piece)?;
+            sum.update(&piece);
+            come += piece.len() as u64;
+            progress(come);
+        }
+        ensure!(come >= part.size, failed(&"the connection ended too early"));
     }
     file.sync_all()?;
+    drop(file);
     let sum: String = sum.finalize().iter().map(|b| format!("{b:02x}")).collect();
-    ensure!(come == part.size && sum == part.sum, "the description model could not be fetched: a file is not whole");
+    if come != part.size || sum != part.sum {
+        std::fs::remove_file(to)?;
+        return Err(failed(&"a file is not as it should be"));
+    }
     Ok(())
 }
 
@@ -498,6 +539,66 @@ mod tests {
         let words = vocabulary(&serde_json::json!({"Ġcup": 5, "ØµÙģ": 6})).unwrap();
         assert_eq!(words[&5], b" cup");
         assert_eq!(String::from_utf8(words[&6].clone()).unwrap(), "صف");
+    }
+
+    #[test]
+    fn a_file_comes_in_pieces_until_its_end() {
+        let whole = vec![7u8; 200_000];
+        let pieces = pieces(std::io::Cursor::new(whole.clone()));
+        let come: Vec<u8> = pieces.iter().flat_map(|p| p.unwrap()).collect();
+        assert_eq!(come, whole);
+    }
+
+    /// Answers requests one after another, and says which place each asked to go on from.
+    fn server(answers: Vec<(&'static str, Vec<u8>)>) -> (&'static str, std::thread::JoinHandle<Vec<String>>) {
+        use std::io::{BufRead, BufReader};
+        let door = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = format!("http://{}/file", door.local_addr().unwrap());
+        let asked = std::thread::spawn(move || {
+            let answer = |(status, body): (&str, Vec<u8>)| {
+                let mut guest = door.accept().unwrap().0;
+                let lines = BufReader::new(&guest).lines().map(|l| l.unwrap().to_lowercase());
+                let head: Vec<String> = lines.take_while(|l| !l.is_empty()).collect();
+                let size = body.len();
+                write!(guest, "HTTP/1.1 {status}\r\nContent-Length: {size}\r\nConnection: close\r\n\r\n").unwrap();
+                guest.write_all(&body).unwrap();
+                head.into_iter().find(|l| l.starts_with("range:")).unwrap_or_default()
+            };
+            answers.into_iter().map(answer).collect()
+        });
+        (address.leak(), asked)
+    }
+
+    /// Fetches the letters a to j, with `there` left from before. Gives what is kept and what was asked.
+    fn fetched(there: &[u8], answers: Vec<(&'static str, Vec<u8>)>) -> (bool, Option<Vec<u8>>, Vec<String>) {
+        let sum = "72399361da6a7754fec986dca5b7cbaf1c810a28ded4abaf56b2106d06cb78b0";
+        let (address, asked) = server(answers);
+        let folder = tempfile::tempdir().unwrap();
+        let to = folder.path().join("file.part");
+        std::fs::write(&to, there).unwrap();
+        let agent: ureq::Agent = ureq::Agent::config_builder().proxy(None).http_status_as_error(false).build().into();
+        let done = fetch_part(&agent, &Part { name: "file", address, size: 10, sum }, &to, &mut |_| {});
+        (done.is_ok(), std::fs::read(&to).ok(), asked.join().unwrap())
+    }
+
+    #[test]
+    fn a_file_goes_on_from_where_it_stopped() {
+        let whole = || b"abcdefghij".to_vec();
+        let (done, kept, asked) = fetched(b"abcd", vec![("206 Partial Content", b"efghij".to_vec())]);
+        assert_eq!((done, kept, asked), (true, Some(whole()), vec!["range: bytes=4-".to_owned()]));
+        // A server that sends all of it again.
+        let (done, kept, _) = fetched(b"abcd", vec![("200 OK", whole())]);
+        assert_eq!((done, kept), (true, Some(whole())));
+        // It was whole already, so nothing is asked.
+        assert_eq!(fetched(b"abcdefghij", vec![]), (true, Some(whole()), vec![]));
+    }
+
+    #[test]
+    fn what_has_come_is_kept_unless_it_is_wrong() {
+        let (done, kept, _) = fetched(b"abcd", vec![("503 Service Unavailable", vec![])]);
+        assert_eq!((done, kept), (false, Some(b"abcd".to_vec())));
+        let (done, kept, _) = fetched(b"abcX", vec![("206 Partial Content", b"efghij".to_vec())]);
+        assert_eq!((done, kept), (false, None));
     }
 
     #[test]

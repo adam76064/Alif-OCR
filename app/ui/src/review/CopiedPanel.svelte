@@ -11,7 +11,7 @@
   const size = (a: number, b: number) => w("size", Math.round(a), Math.round(b));
   const close = () => (r.panel = null);
   async function use() {
-    await pastePicture(line);
+    await pastePicture(line, copied.mark);
     close();
   }
 </script>

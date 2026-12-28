@@ -3,6 +3,7 @@
 mod ai;
 mod book;
 mod combine;
+mod files;
 mod flatten;
 mod font_match;
 mod fonts;
@@ -39,8 +40,9 @@ pub use alif_core::Tongue;
 pub use book::{
     add_files, add_planned, better_copied, better_picture, clean_files, count_pages, draw_page, draw_pages, find_fold,
     plan_files, read_offline, read_waiting, reading_picture, redraw, redraw_all, turn_pages, unopened, PagePicture,
-    PageRange, Plan, Progress, Scanned, CORRECT_VERSES,
+    PageRange, Plan, Progress, Scanned, CORRECT_VERSES, NO_PICTURE,
 };
+pub use files::{give_files, has_work, needed_files, use_given, Needed};
 pub use font_match::{book_font, choose_font, chosen_font, Fonts};
 pub use hadith_books::fetch_hadiths;
 pub use updates::{newer_version, DOWNLOADS};

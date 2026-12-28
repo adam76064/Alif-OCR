@@ -4,22 +4,26 @@
 use crate::headers::titles_among_headers;
 use crate::verse::verse_starts;
 use crate::{Align, BBox, Better, Line, Page, Role, Shape};
-use anyhow::{bail, Context, Result};
-use rusqlite::{params, Connection, OpenFlags, OptionalExtension};
+use anyhow::{bail, ensure, Context, Result};
+use rusqlite::{params, Connection, OpenFlags, OptionalExtension, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::Path;
 
 mod arrange;
+mod team;
 mod text;
+
+pub use team::{lines_in, now, Blank, Late, NotHeld, Shared, Source};
 
 /// 2 added `line.doubts`, 3 added `page.wanted`, 4 added `line.align`, `line.bold` and undo for them,
 /// 5 added `line.cell`, `edit.old_page` and lines out of use, whose position is -1,
 /// 6 added `page.printed`, 7 added `line.guesses`, 8 added `line.vowelled`, 9 added `line.better` and `picture`,
 /// 10 lets a page wait for ScreenAI, 11 added `line.words`, `line.touched`, `page.done`, `page.settled` and
 /// `page.thumb`, and put `step`, which can also be done again, in the place of `edit`, 12 added `scan`, `page.scan`,
-/// `page.shape`, `page.stale`, `page.sideways` and pages out of use, whose position is below 0.
-const FORMAT: i64 = 12;
+/// `page.shape`, `page.stale`, `page.sideways` and pages out of use, whose position is below 0, 13 added `page.source`
+/// and what a team needs.
+const FORMAT: i64 = 13;
 
 /// Copies of older books go into this folder beside them before they are brought up to date.
 const BACKUP: &str = "Backup";
@@ -42,7 +46,8 @@ CREATE TABLE page (
     scan INTEGER,
     shape TEXT NOT NULL DEFAULT '{}',
     stale INTEGER NOT NULL DEFAULT 0,
-    sideways INTEGER NOT NULL DEFAULT 0
+    sideways INTEGER NOT NULL DEFAULT 0,
+    source TEXT
 );
 CREATE TABLE line (
     id INTEGER PRIMARY KEY,
@@ -145,6 +150,10 @@ pub struct PageInfo {
     pub stale: bool,
     /// The page seems to lie on its side.
     pub sideways: bool,
+    /// In a shared book: the page waits for any computer of the team to read it.
+    pub waiting: bool,
+    /// In a shared book: the picture is missing until the person gives the file.
+    pub blank: bool,
 }
 
 /// Where something was taken back or done again.
@@ -244,12 +253,13 @@ impl Project {
             bail!("{} already exists", path.display());
         }
         let mut db = Connection::open(path).with_context(|| format!("cannot create {}", path.display()))?;
-        prepare(&db)?;
+        prepare(&mut db)?;
         let tx = db.transaction()?;
         tx.execute_batch(SCHEMA)?;
         tx.execute_batch(SCANS)?;
         tx.execute_batch(STEPS)?;
         tx.execute_batch(INDEXES)?;
+        tx.execute_batch(team::TEAM)?;
         tx.pragma_update(None, "user_version", FORMAT)?;
         tx.execute("INSERT INTO meta VALUES ('title', ?1)", [title])?;
         tx.commit()?;
@@ -269,7 +279,7 @@ impl Project {
             f if f > FORMAT => bail!("this project was made by a newer version of Alif-OCR"),
             _ => {}
         }
-        prepare(&db)?;
+        prepare(&mut db)?;
         if format < FORMAT {
             back_up(path)?;
             upgrade(&mut db)?;
@@ -324,6 +334,7 @@ impl Project {
     }
 
     pub fn set_title(&mut self, title: &str) -> Result<()> {
+        ensure!(!team::is_guest(&self.db)?, "only the leader can rename a shared book");
         self.db.execute("UPDATE meta SET value = ?1 WHERE key = 'title'", [title])?;
         Ok(())
     }
@@ -339,25 +350,30 @@ impl Project {
              VALUES ((SELECT MAX(COALESCE(MAX(position), -1), -1) + 1 FROM page), ?1, ?2, ?3, ?4)",
             params![width, height, image, reader.as_str()],
         )?;
-        Ok(self.db.last_insert_rowid())
+        let id = self.db.last_insert_rowid();
+        team::wait_in_team(&self.db, id, reader)?;
+        Ok(id)
     }
 
     /// Adds the pages made from one scan at the end and remembers `value` under `key`, all or nothing. Without a
     /// `scan` the picture of the page is the scan.
+    #[allow(clippy::too_many_arguments)]
     pub fn add_pages(
         &mut self,
         pages: &[NewPage],
         scan: Option<&NewPage>,
+        source: Option<&Source>,
         reader: Reader,
         key: &str,
         value: &str,
     ) -> Result<()> {
         let tx = self.db.transaction()?;
+        ensure!(!team::is_guest(&tx)?, "only the leader can change the pages of a shared book");
         let scan = scan.map(|s| arrange::keep_scan(&tx, s)).transpose()?;
         for p in pages {
             tx.execute(
-                "INSERT INTO page (position, width, height, image, wanted, error, printed, scan, shape, sideways)
-                 VALUES ((SELECT MAX(COALESCE(MAX(position), -1), -1) + 1 FROM page), ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                "INSERT INTO page (position, width, height, image, wanted, error, printed, scan, shape, sideways, source)
+                 VALUES ((SELECT MAX(COALESCE(MAX(position), -1), -1) + 1 FROM page), ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
                 params![
                     p.width,
                     p.height,
@@ -367,9 +383,13 @@ impl Project {
                     (!p.printed.is_empty()).then(|| serde_json::to_string(&p.printed)).transpose()?,
                     scan,
                     p.shape.text(),
-                    p.sideways
+                    p.sideways,
+                    source.map(serde_json::to_string).transpose()?
                 ],
             )?;
+            if p.error.is_none() {
+                team::wait_in_team(&tx, tx.last_insert_rowid(), reader)?;
+            }
         }
         tx.execute("INSERT OR REPLACE INTO meta VALUES (?1, ?2)", [key, value])?;
         tx.commit()?;
@@ -392,6 +412,10 @@ impl Project {
     /// Once every page is read, takes titles that were mistaken for a running header into the
     /// text. Lines whose kind a person chose are left alone.
     pub fn settle_headers(&mut self) -> Result<()> {
+        // In a team, the leader's app does it for all once no computer has a page to read any more.
+        if self.team()?.is_some_and(|me| me != 0 || self.waiting_in_team().is_ok_and(|n| n > 0)) {
+            return Ok(());
+        }
         let pages = self.pages()?.iter().map(|p| self.page(p.id)).collect::<Result<Vec<_>>>()?;
         let tx = self.db.transaction()?;
         for (id, role) in titles_among_headers(&pages) {
@@ -407,6 +431,7 @@ impl Project {
 
     /// Asks for a page to be read, again if it was read before. Its text stays until then.
     pub fn want(&mut self, page_id: i64, reader: Reader) -> Result<()> {
+        team::check_held(&self.db, &[page_id])?;
         self.db.execute("UPDATE page SET wanted = ?2 WHERE id = ?1", params![page_id, reader.as_str()])?;
         Ok(())
     }
@@ -424,9 +449,9 @@ impl Project {
         let mut q = self.db.prepare(
             "SELECT id, position, width, height, engine, error, wanted,
                     (SELECT COALESCE(SUM(json_array_length(doubts)), 0) FROM line
-                     WHERE page_id = page.id AND reviewed = 0 AND doubts <> '[]' AND position >= 0 AND NOT page.done), done, settled,
-                    scan, shape, stale, sideways
-             FROM page WHERE position >= 0 ORDER BY position",
+                     WHERE line.page_id = page.id AND reviewed = 0 AND doubts <> '[]' AND position >= 0 AND NOT page.done), done, settled,
+                    scan, shape, stale, sideways, waiting IS NOT NULL, COALESCE(blank, 0)
+             FROM page LEFT JOIN team_page ON page_id = page.id WHERE position >= 0 ORDER BY position",
         )?;
         let rows = q.query_map([], |r| {
             Ok(PageInfo {
@@ -444,6 +469,8 @@ impl Project {
                 shape: Shape::parse(&r.get::<_, String>(11)?),
                 stale: r.get(12)?,
                 sideways: r.get(13)?,
+                waiting: r.get(14)?,
+                blank: r.get(15)?,
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
@@ -507,10 +534,12 @@ impl Project {
             if changed == 0 {
                 bail!("page {page_id} is not in this project");
             }
+            db.execute("UPDATE team_page SET waiting = NULL WHERE page_id = ?1", [page_id])?;
             Ok(())
         };
         if touched {
-            return self.step(Scope::Page(page_id), store);
+            // It may have taken so long that the page is somebody else's by now. Handing it in tells.
+            return self.step_unchecked(Scope::Page(page_id), store);
         }
         let tx = self.db.transaction()?;
         store(&tx)?;
@@ -519,6 +548,7 @@ impl Project {
 
     pub fn set_page_error(&mut self, page_id: i64, error: &str) -> Result<()> {
         self.db.execute("UPDATE page SET error = ?2, wanted = NULL WHERE id = ?1", params![page_id, error])?;
+        self.db.execute("UPDATE team_page SET waiting = NULL WHERE page_id = ?1", [page_id])?;
         Ok(())
     }
 
@@ -527,39 +557,7 @@ impl Project {
             self.db.query_row("SELECT position, width, height FROM page WHERE id = ?1", [page_id], |r| {
                 Ok((r.get(0)?, r.get(1)?, r.get(2)?))
             })?;
-        let mut q = self.db.prepare(
-            "SELECT line.id, x0, y0, x1, y1, ocr_text, text, confidence, role, starts_paragraph, reviewed, doubts, align, bold,
-                    cell, guesses, vowelled, picture.id, picture.width, picture.height, words
-             FROM line LEFT JOIN picture ON picture.id = line.better WHERE page_id = ?1 AND position >= 0 ORDER BY position",
-        )?;
-        let lines = q
-            .query_map([page_id], |r| {
-                let role: String = r.get(8)?;
-                let doubts: String = r.get(11)?;
-                let guesses: String = r.get(15)?;
-                Ok(Line {
-                    id: r.get(0)?,
-                    bbox: BBox::new(r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?),
-                    ocr_text: r.get(5)?,
-                    text: r.get(6)?,
-                    confidence: r.get(7)?,
-                    doubts: serde_json::from_str(&doubts).unwrap_or_default(),
-                    guesses: serde_json::from_str(&guesses).unwrap_or_default(),
-                    role: Role::parse(&role).unwrap_or(Role::Body),
-                    starts_paragraph: r.get(9)?,
-                    reviewed: r.get(10)?,
-                    vowelled: r.get(16)?,
-                    align: r.get::<_, Option<String>>(12)?.and_then(|a| Align::parse(&a)),
-                    bold: r.get(13)?,
-                    cell: r.get::<_, Option<String>>(14)?.and_then(|c| serde_json::from_str(&c).ok()),
-                    better: match r.get(17)? {
-                        Some(id) => Some(Better { id, width: r.get(18)?, height: r.get(19)? }),
-                        None => None,
-                    },
-                    words: serde_json::from_str(&r.get::<_, String>(20)?).unwrap_or_default(),
-                })
-            })?
-            .collect::<rusqlite::Result<_>>()?;
+        let lines = lines_on(&self.db, page_id)?;
         Ok(Page { index, width, height, lines })
     }
 
@@ -677,8 +675,8 @@ impl Project {
             let better = match new {
                 Some(new) => {
                     db.execute(
-                        "INSERT INTO picture (width, height, image) VALUES (?1, ?2, ?3)",
-                        params![new.width, new.height, new.image],
+                        "INSERT INTO picture (id, width, height, image) VALUES (?1, ?2, ?3, ?4)",
+                        params![team::next_number(db)?, new.width, new.height, new.image],
                     )?;
                     Some(db.last_insert_rowid())
                 }
@@ -737,6 +735,20 @@ impl Project {
 
     /// Does something and writes down what it changed, all or nothing. What was taken back before is forgotten.
     fn step(&mut self, scope: Scope, work: impl FnOnce(&Connection) -> Result<()>) -> Result<()> {
+        self.do_step(scope, work, true)
+    }
+
+    /// The same, also on a page that somebody else in the team may have.
+    fn step_unchecked(&mut self, scope: Scope, work: impl FnOnce(&Connection) -> Result<()>) -> Result<()> {
+        self.do_step(scope, work, false)
+    }
+
+    fn do_step(
+        &mut self,
+        scope: Scope,
+        work: impl FnOnce(&Connection) -> Result<()>,
+        checked: bool,
+    ) -> Result<()> {
         let tx = self.db.transaction()?;
         let before = scope.look(&tx)?;
         work(&tx)?;
@@ -746,6 +758,9 @@ impl Project {
             changes.map(|(id, state)| (*id, old.get(id).cloned(), state.clone())).collect()
         };
         let (lines, pages) = (changed(&before.0, &after.0), changed(&before.1, &after.1));
+        if checked {
+            team::check(&tx, &lines, &pages)?;
+        }
         if let Some(first) = lines.first().map(|l| l.0) {
             tx.execute(
                 "UPDATE line SET touched = MAX(touched, ?2) WHERE id IN (SELECT value ->> 0 FROM json_each(?1))",
@@ -791,6 +806,7 @@ impl Project {
             tx.execute("UPDATE step SET undone = ?2 WHERE id = ?1", params![id, !on])?;
             type Entries = Vec<(i64, Option<String>, String)>;
             let (lines, pages): (Entries, Entries) = (serde_json::from_str(&lines)?, serde_json::from_str(&pages)?);
+            team::check(&tx, &lines, &pages)?;
             // Pages go first: one that gets another shape loses its lines, and those it had then come back after.
             let mut there = 0;
             let mut places = BTreeMap::new();
@@ -922,7 +938,7 @@ fn back_up(path: &Path) -> Result<()> {
 
 /// Brings a book made by an earlier version up to date. Two windows may try this at once.
 fn upgrade(db: &mut Connection) -> Result<()> {
-    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let format: i64 = tx.pragma_query_value(None, "user_version", |r| r.get(0))?;
     if format < 2 {
         tx.execute_batch("ALTER TABLE line ADD COLUMN doubts TEXT NOT NULL DEFAULT '[]'")?;
@@ -986,15 +1002,62 @@ fn upgrade(db: &mut Connection) -> Result<()> {
         tx.execute_batch(SCANS)?;
         tx.execute_batch(INDEXES)?;
     }
+    if format < 13 {
+        tx.execute_batch("ALTER TABLE page ADD COLUMN source TEXT")?;
+        tx.execute_batch(team::TEAM)?;
+    }
     tx.pragma_update(None, "user_version", FORMAT)?;
     Ok(tx.commit()?)
 }
 
+/// The lines on a page, in order.
+fn lines_on(db: &Connection, page_id: i64) -> Result<Vec<Line>> {
+    let mut q = db.prepare(
+        "SELECT line.id, x0, y0, x1, y1, ocr_text, text, confidence, role, starts_paragraph, reviewed, doubts, align, bold,
+                cell, guesses, vowelled, picture.id, picture.width, picture.height, words
+         FROM line LEFT JOIN picture ON picture.id = line.better WHERE page_id = ?1 AND position >= 0 ORDER BY position",
+    )?;
+    let lines = q
+        .query_map([page_id], |r| {
+            let role: String = r.get(8)?;
+            let doubts: String = r.get(11)?;
+            let guesses: String = r.get(15)?;
+            Ok(Line {
+                id: r.get(0)?,
+                bbox: BBox::new(r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?),
+                ocr_text: r.get(5)?,
+                text: r.get(6)?,
+                confidence: r.get(7)?,
+                doubts: serde_json::from_str(&doubts).unwrap_or_default(),
+                guesses: serde_json::from_str(&guesses).unwrap_or_default(),
+                role: Role::parse(&role).unwrap_or(Role::Body),
+                starts_paragraph: r.get(9)?,
+                reviewed: r.get(10)?,
+                vowelled: r.get(16)?,
+                align: r.get::<_, Option<String>>(12)?.and_then(|a| Align::parse(&a)),
+                bold: r.get(13)?,
+                cell: r.get::<_, Option<String>>(14)?.and_then(|c| serde_json::from_str(&c).ok()),
+                better: match r.get(17)? {
+                    Some(id) => Some(Better { id, width: r.get(18)?, height: r.get(19)? }),
+                    None => None,
+                },
+                words: serde_json::from_str(&r.get::<_, String>(20)?).unwrap_or_default(),
+            })
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(lines)
+}
+
 fn insert_line(db: &Connection, page_id: i64, position: usize, l: &Line) -> Result<()> {
+    insert_line_as(db, page_id, position, l, team::next_number(db)?).map(drop)
+}
+
+/// Adds a line with a number of its own, or with `None` the next one that is free, and returns it.
+fn insert_line_as(db: &Connection, page_id: i64, position: usize, l: &Line, id: Option<i64>) -> Result<i64> {
     db.execute(
         "INSERT INTO line (page_id, position, x0, y0, x1, y1, ocr_text, text, confidence, role, starts_paragraph,
-                           reviewed, doubts, align, bold, cell, guesses, vowelled, words)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19)",
+                           reviewed, doubts, align, bold, cell, guesses, vowelled, words, id)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20)",
         params![
             page_id,
             position as i64,
@@ -1015,12 +1078,15 @@ fn insert_line(db: &Connection, page_id: i64, position: usize, l: &Line) -> Resu
             serde_json::to_string(&l.guesses)?,
             l.vowelled,
             serde_json::to_string(&l.words)?,
+            id,
         ],
     )?;
-    Ok(())
+    Ok(db.last_insert_rowid())
 }
 
-fn prepare(db: &Connection) -> Result<()> {
+fn prepare(db: &mut Connection) -> Result<()> {
+    // Several parts of the app write into a shared book. One that has read already could not wait for another.
+    db.set_transaction_behavior(TransactionBehavior::Immediate);
     db.pragma_update(None, "foreign_keys", true)?;
     db.pragma_update(None, "synchronous", "FULL")?;
     db.busy_timeout(std::time::Duration::from_secs(5))?;
@@ -1313,6 +1379,9 @@ mod tests {
     /// Takes from a book what later versions added, down to the given format.
     fn make_older(p: &Project, format: i64) {
         let added = [
+            (13, "DROP TRIGGER team_line_new; DROP TRIGGER team_line_changed; DROP TRIGGER team_line_gone;
+                  DROP TRIGGER team_page_changed; DROP TRIGGER team_page_new; DROP TABLE team_page; DROP TABLE late;
+                  ALTER TABLE page DROP COLUMN source;"),
             (12, "DROP INDEX page_list; DROP INDEX line_doubts; DROP TABLE scan;
                   ALTER TABLE page DROP COLUMN scan; ALTER TABLE page DROP COLUMN shape;
                   ALTER TABLE page DROP COLUMN stale; ALTER TABLE page DROP COLUMN sideways;"),
@@ -1397,7 +1466,7 @@ mod tests {
         assert!(Project::look(&dir.path().join("none.alif")).is_err());
         // A book from the first version has neither doubts nor waiting pages.
         p.db.execute_batch(
-            "DROP INDEX page_list; DROP INDEX line_doubts;
+            "DROP TRIGGER team_line_changed; DROP TRIGGER team_page_changed; DROP INDEX page_list; DROP INDEX line_doubts;
              ALTER TABLE page DROP COLUMN wanted; ALTER TABLE line DROP COLUMN doubts; PRAGMA user_version = 1",
         )
         .unwrap();

@@ -143,6 +143,7 @@ dependencies = [
  "semver",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "similar",
  "tempfile",
  "ureq",
@@ -156,6 +157,15 @@ dependencies = [
  "libloading",
  "prost",
  "tempfile",
+]
+
+[[package]]
+name = "alif-team"
+version = "0.2.0-beta.1"
+dependencies = [
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
 ]
 
 [[package]]

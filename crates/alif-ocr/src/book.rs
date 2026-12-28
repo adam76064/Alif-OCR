@@ -6,7 +6,7 @@ use crate::picture::{on_white, open_picture, page_count};
 use crate::printed::settle;
 use crate::flatten::flatten;
 use alif_clean::Steps;
-use alif_core::project::{PrintedWord, Reader};
+use alif_core::project::{PrintedWord, Reader, Source};
 use alif_core::quran::correct_sure;
 use alif_core::{NewPage, Page, Project, Shape};
 use alif_export::{write_picture, PicturePdf};
@@ -15,6 +15,7 @@ use image::codecs::jpeg::JpegEncoder;
 use image::imageops::FilterType;
 use image::{GrayImage, ImageBuffer, Luma, PixelWithColorType, Rgb, RgbImage};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 
 /// The first and the last page of a part of the files, counted from 1 through all of them.
@@ -36,6 +37,8 @@ pub struct PagePicture {
 
 /// The pages made from one scan. A page that cannot be drawn is an error.
 pub struct Scanned {
+    /// The file it was taken from, counted from 0, and the page in it.
+    pub from: (usize, usize),
     /// The scan itself, when a page is not simply that.
     pub scan: Option<RgbImage>,
     pub pages: Vec<Result<PagePicture>>,
@@ -76,14 +79,14 @@ pub fn draw_pages(
         let count = pdf.as_ref().map_or_else(|| page_count(path), |p| Ok(p.page_count()))?;
         sources.push((path, pdf, count));
     }
-    let pages = sources.iter().flat_map(|s| (0..s.2).map(move |i| (s, i))).enumerate();
+    let pages = sources.iter().enumerate().flat_map(|(f, s)| (0..s.2).map(move |i| (f, s, i))).enumerate();
     let chosen = |n: usize| only.is_empty() || only.iter().any(|&(from, to)| from <= n && n <= to);
     let pages: Vec<_> = pages.filter(|(n, _)| chosen(n + 1)).map(|(_, page)| page).collect();
     ensure!(!pages.is_empty(), "the files do not have these pages");
     let mut done = skip.min(pages.len());
     for group in pages[done..].chunks(at_once()) {
         let mut drawn = Vec::new();
-        for ((path, pdf, _), i) in group {
+        for (_, (path, pdf, _), i) in group {
             drawn.push(match pdf {
                 Some(pdf) => pdf.render(*i, detail).and_then(|image| {
                     let points_per_pixel = pdf.size(*i)?.0 / image.width() as f32;
@@ -101,7 +104,9 @@ pub fn draw_pages(
         }
         let cleaned: Vec<Scanned> = std::thread::scope(|scope| {
             let work: Vec<_> = drawn.into_iter().map(|page| scope.spawn(move || clean_one(page, steps))).collect();
-            work.into_iter().map(|w| w.join().unwrap_or_else(|_| Scanned { scan: None, pages: vec![Err(anyhow!("cleaning failed"))] })).collect()
+            let failed = || (None, vec![Err(anyhow!("cleaning failed"))]);
+            let made = work.into_iter().map(|w| w.join().unwrap_or_else(|_| failed()));
+            made.zip(group).map(|((scan, pages), (file, _, i))| Scanned { from: (*file, *i), scan, pages }).collect()
         });
         for page in cleaned {
             take(page)?;
@@ -119,20 +124,21 @@ fn at_once() -> usize {
     std::thread::available_parallelism().map_or(1, |n| n.get()).min(4)
 }
 
-fn clean_one(page: Result<PagePicture>, steps: Option<&Steps>) -> Scanned {
+/// The scan, when a page is not simply that, and the pages made from it.
+fn clean_one(page: Result<PagePicture>, steps: Option<&Steps>) -> (Option<RgbImage>, Vec<Result<PagePicture>>) {
     let (page, steps) = match (page, steps) {
         // A digital page is straight and clean already, unless two pages of a book stand side by side on it.
         (Ok(page), Some(steps)) if page.printed.is_empty() || page.image.width() > page.image.height() => (page, steps),
-        (page, _) => return Scanned { scan: None, pages: vec![page] },
+        (page, _) => return (None, vec![page]),
     };
     let points_per_pixel = page.points_per_pixel;
     let made = match alif_clean::clean(&page.image, steps, &flatten) {
         Ok(made) => made,
-        Err(e) => return Scanned { scan: None, pages: vec![Err(e)] },
+        Err(e) => return (None, vec![Err(e)]),
     };
     let same = made.iter().all(|(_, shape)| *shape == Shape::default());
     let new = |(image, shape)| Ok(PagePicture { image, points_per_pixel, printed: Vec::new(), shape });
-    Scanned { scan: (!same).then_some(page.image), pages: made.into_iter().map(new).collect() }
+    ((!same).then_some(page.image), made.into_iter().map(new).collect())
 }
 
 /// Cleans PDFs and pictures without reading them. `to` is a PDF, or a folder that gets one picture
@@ -217,6 +223,7 @@ pub fn read_offline(project: &mut Project) -> Result<()> {
 pub fn add_planned(project: &mut Project, runtime: &Path, progress: Progress) -> Result<bool> {
     let Some(mut plan) = unopened(project)? else { return Ok(true) };
     let (files, only, steps, skip) = (plan.files.clone(), plan.only.clone(), plan.steps, plan.done);
+    let marks = files.iter().map(|f| fingerprint(f)).collect::<Result<Vec<_>>>()?;
     let total = std::cell::Cell::new(plan.total);
     let mut tell = |done, all| {
         total.set(all);
@@ -225,10 +232,19 @@ pub fn add_planned(project: &mut Project, runtime: &Path, progress: Progress) ->
     let mut take = |made: Scanned| {
         let scan = made.scan.map(|s| as_page(&s)).transpose()?;
         let pages = made.pages.into_iter().map(new_page).collect::<Result<Vec<_>>>()?;
+        let (file, page) = made.from;
+        let source = Source { file: marks[file].clone(), name: name_of(&files[file]), page };
         plan.done += 1;
         plan.total = total.get();
         // Saved together, so closing the app at any moment neither loses nor repeats a page.
-        project.add_pages(&pages, scan.as_ref(), plan.reader, PLAN, &serde_json::to_string(&plan)?)
+        project.add_pages(
+            &pages,
+            scan.as_ref(),
+            Some(&source),
+            plan.reader,
+            PLAN,
+            &serde_json::to_string(&plan)?,
+        )
     };
     let finished = draw_pages(&files, runtime, Detail::READING, steps.as_ref(), &only, skip, &mut tell, &mut take)?;
     if finished {
@@ -250,6 +266,18 @@ pub fn add_files(
     add_planned(project, runtime, progress)
 }
 
+/// What tells a file from every other one: the SHA-256 of all of it.
+pub fn fingerprint(path: &Path) -> Result<String> {
+    let mut file = std::fs::File::open(path).with_context(|| format!("cannot open {}", path.display()))?;
+    let mut hash = Sha256::new();
+    std::io::copy(&mut file, &mut hash).with_context(|| format!("cannot open {}", path.display()))?;
+    Ok(hash.finalize().iter().map(|b| format!("{b:02x}")).collect())
+}
+
+pub(crate) fn name_of(path: &Path) -> String {
+    path.file_name().unwrap_or_default().to_string_lossy().into_owned()
+}
+
 fn new_page(page: Result<PagePicture>) -> Result<NewPage> {
     match page {
         Ok(page) => {
@@ -264,7 +292,7 @@ fn new_page(page: Result<PagePicture>) -> Result<NewPage> {
 }
 
 /// Packs a page picture for the book, without colour where there is hardly any.
-fn as_page(image: &RgbImage) -> Result<NewPage> {
+pub(crate) fn as_page(image: &RgbImage) -> Result<NewPage> {
     if is_coloured(image) {
         encode(image)
     } else {
@@ -291,6 +319,9 @@ fn encode<P: PixelWithColorType<Subpixel = u8>>(image: &ImageBuffer<P, Vec<u8>>)
     Ok(NewPage { image: jpeg, width, height, error: None, printed: Vec::new(), shape: Shape::default(), sideways: false })
 }
 
+/// What is told where a person has not given the file of a shared book yet.
+pub const NO_PICTURE: &str = "this page has no picture until the file of the book is given";
+
 /// The long side of a picture in a book. A sheet of A4 printed finely has no use for more.
 const FINEST: u32 = 2400;
 
@@ -315,7 +346,7 @@ fn kept_picture(picture: RgbImage) -> Result<NewPage> {
     encode(&image::imageops::resize(&picture, size(w), size(h), FilterType::Triangle))
 }
 
-fn opened(picture: &[u8]) -> Result<image::DynamicImage> {
+pub(crate) fn opened(picture: &[u8]) -> Result<image::DynamicImage> {
     image::load_from_memory(picture).context("a saved page image is damaged")
 }
 
@@ -330,6 +361,7 @@ pub fn turn_pages(project: &mut Project, ids: &[i64], quarters: u8) -> Result<()
 /// this first.
 pub fn redraw(project: &mut Project, id: i64) -> Result<()> {
     // Another shape may be chosen meanwhile.
+    ensure!(!project.image(id)?.is_empty(), NO_PICTURE);
     while project.is_stale(id)? {
         let (scan, shape) = (project.scan(id)?, project.shape(id)?);
         let new = draw_page(&scan, &shape)?;

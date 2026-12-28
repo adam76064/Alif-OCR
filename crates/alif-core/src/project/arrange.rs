@@ -105,13 +105,13 @@ fn facing(db: &Connection, id: i64) -> Result<Vec<i64>> {
 }
 
 /// The pages in use, in order.
-fn order(db: &Connection) -> Result<Vec<i64>> {
+pub(super) fn order(db: &Connection) -> Result<Vec<i64>> {
     let mut q = db.prepare("SELECT id FROM page WHERE position >= 0 ORDER BY position")?;
     let ids = q.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
     Ok(ids)
 }
 
-fn write_order(db: &Connection, pages: &[i64]) -> Result<()> {
+pub(super) fn write_order(db: &Connection, pages: &[i64]) -> Result<()> {
     // Two pages can never share a position, so all step aside first.
     db.execute("UPDATE page SET position = -id", [])?;
     let mut put = db.prepare("UPDATE page SET position = ?2 WHERE id = ?1")?;
@@ -121,18 +121,28 @@ fn write_order(db: &Connection, pages: &[i64]) -> Result<()> {
     Ok(())
 }
 
-fn set_shape(db: &Connection, id: i64, new: &Shape) -> Result<()> {
-    let old = sheet(db, id)?;
-    if old.shape == *new {
-        return Ok(());
-    }
-    if old.scan.is_none() {
+pub(super) fn shape_of(db: &Connection, id: i64) -> Result<Shape> {
+    Ok(sheet(db, id)?.shape)
+}
+
+/// Keeps the picture of a page as its scan, if it has none yet, before another picture is made from it.
+pub(super) fn own_scan(db: &Connection, id: i64) -> Result<()> {
+    if sheet(db, id)?.scan.is_none() {
         db.execute(
             "INSERT INTO scan (width, height, image) SELECT width, height, image FROM page WHERE id = ?1",
             [id],
         )?;
         db.execute("UPDATE page SET scan = ?2 WHERE id = ?1", params![id, db.last_insert_rowid()])?;
     }
+    Ok(())
+}
+
+fn set_shape(db: &Connection, id: i64, new: &Shape) -> Result<()> {
+    let old = sheet(db, id)?;
+    if old.shape == *new {
+        return Ok(());
+    }
+    own_scan(db, id)?;
     put_shape(db, id, new)?;
     if !old.shape.same_place(new) {
         db.execute("UPDATE line SET position = -1 WHERE page_id = ?1", [id])?;
@@ -192,8 +202,8 @@ fn split_one(db: &Connection, id: i64, cut: Option<f32>, new: Shape) -> Result<O
 /// Makes another page of the same scan. It is out of use until it gets its place.
 fn copy(db: &Connection, id: i64) -> Result<i64> {
     db.execute(
-        "INSERT INTO page (position, width, height, image, wanted, scan, shape)
-         SELECT -(SELECT MAX(id) + 1 FROM page), width, height, image, COALESCE(wanted, 'offline'), scan, '{}'
+        "INSERT INTO page (position, width, height, image, wanted, scan, shape, source)
+         SELECT -(SELECT MAX(id) + 1 FROM page), width, height, image, COALESCE(wanted, 'offline'), scan, '{}', source
          FROM page WHERE id = ?1",
         [id],
     )?;

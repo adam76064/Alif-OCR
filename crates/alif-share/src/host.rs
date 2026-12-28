@@ -71,6 +71,9 @@ impl Inner {
         if let Some(cut) = done.cut {
             self.links.retain(|_, l| l.who != Some(cut));
         }
+        if done.over {
+            self.links.clear();
+        }
         Ok(self.links.contains_key(&link))
     }
 
@@ -197,7 +200,15 @@ impl Host {
         }
     }
 
-    pub fn forget(book: &Path) -> Result<()> {
-        Keeper::clear(book)
+    /// Shows people on the same network another code, or none.
+    pub fn show_code(&self, code: Option<&str>) {
+        if let Some(end) = self.ends.last() {
+            pipe::show_code(end, code);
+        }
+    }
+
+    /// Whether a team was started here.
+    pub fn is_founded(&self) -> bool {
+        lock(&self.room).room.is_founded().unwrap_or(false)
     }
 }

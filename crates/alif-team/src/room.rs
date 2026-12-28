@@ -25,6 +25,8 @@ pub trait Store {
     fn put(&mut self, key: &str, value: &str) -> Result<(), String>;
     /// Every value whose key starts like this, ordered by key.
     fn list(&self, start: &str) -> Result<Vec<String>, String>;
+    /// Forgets everything.
+    fn clear(&mut self) -> Result<(), String>;
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -54,6 +56,8 @@ pub struct Done {
     pub who: Option<MemberId>,
     /// The connections of this person are closed after sending.
     pub cut: Option<MemberId>,
+    /// The team is over, so every connection is closed after sending.
+    pub over: bool,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -225,10 +229,14 @@ impl<S: Store> Room<S> {
     fn work(&mut self, ask: Ask, online: &[MemberId], now: Time, may_found: bool, done: &mut Done) -> Work<Reply> {
         let state = self.state()?;
         if let Ask::Found { protocol, name, key, secret, code, about } = ask {
+            same_version(protocol)?;
+            if let Some(state) = state.as_ref().filter(|s| s.members[0].key == hash(&key)) {
+                // The answer to the first time was lost on its way.
+                return welcome(state, &state.members[0].member, online, now, done);
+            }
             if !may_found || state.is_some() {
                 return Err(No::NotAllowed.into());
             }
-            same_version(protocol)?;
             let leader = Member {
                 id: 0,
                 name: name_of(&name),
@@ -377,6 +385,14 @@ impl<S: Store> Room<S> {
                 done.out.push(others(Tell::Members(state.members(&without(online, me.id)))));
                 done.out.push(others(all_heads(&state, now)));
                 done.cut = Some(me.id);
+                Ok(Reply::Fine)
+            }
+            Ask::Close => {
+                leads()?;
+                self.store.clear()?;
+                let still = state.members.iter().map(|k| &k.member).filter(|m| m.id != me.id && m.standing != Standing::Out);
+                done.out.extend(still.map(|m| Out { to: To::Member(m.id), tell: Tell::Removed }));
+                done.over = true;
                 Ok(Reply::Fine)
             }
             Ask::SetAbout { about } => {

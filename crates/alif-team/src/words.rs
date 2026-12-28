@@ -197,6 +197,8 @@ pub enum Ask {
     TakeBack {
         member: MemberId,
     },
+    /// Ends the team. The keeper forgets everything, and everybody keeps their own copy.
+    Close,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

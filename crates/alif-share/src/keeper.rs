@@ -25,13 +25,6 @@ impl Keeper {
     pub fn end(&self, keep: bool) -> Result<()> {
         Ok(self.db.execute_batch(if keep { "COMMIT" } else { "ROLLBACK" })?)
     }
-
-    /// Forgets the team that was here.
-    pub fn clear(book: &Path) -> Result<()> {
-        let keeper = Self::open(book)?;
-        keeper.db.execute_batch("DROP TABLE room")?;
-        Ok(())
-    }
 }
 
 impl Store for Keeper {
@@ -52,5 +45,9 @@ impl Store for Keeper {
             self.db.prepare_cached(query)?.query_map([start], |r| r.get(0))?.collect()
         };
         list().map_err(|e| e.to_string())
+    }
+
+    fn clear(&mut self) -> Result<(), String> {
+        self.db.execute("DELETE FROM room", []).map(drop).map_err(|e| e.to_string())
     }
 }

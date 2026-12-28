@@ -10,12 +10,13 @@ mod queue;
 mod reading;
 mod review;
 mod settings;
+mod teams;
 
 use crate::reading::{Reading, Told, Work};
 use crate::settings::{books_folder, Settings};
 use alif_core::blocks::blocks;
 use alif_core::hadith::{Found, Hadiths};
-use alif_core::project::{Format, PageInfo};
+use alif_core::project::{Format, NotHeld, PageInfo};
 use alif_core::quran::{correct, find_verses};
 use alif_core::table::{cell_of, change_table, shape, Shape, TableChange};
 use alif_core::{BBox, NewPage, Page, Project, Tongue};
@@ -36,6 +37,7 @@ use tauri::{AppHandle, Emitter, Manager, State};
 struct App {
     book: Mutex<Option<Book>>,
     reading: Reading,
+    teams: teams::Teams,
     /// Set to stop the cleaning job going on, if any.
     cleaning: Mutex<Option<Arc<AtomicBool>>>,
     /// The hadith books, once they were needed.
@@ -60,7 +62,7 @@ impl App {
     }
 
     /// Changes a page of the open book and reads the book before all others, as the person waits for it.
-    fn read_now(app: &AppHandle, change: impl FnOnce(&mut Project) -> Result<()>) -> Answer<()> {
+    fn read_now(app: &AppHandle, mut change: impl FnMut(&mut Project) -> Result<()>) -> Answer<()> {
         let state = app.state::<App>();
         let path = state.with(|b| {
             ensure!(!state.reading.is_adding(&b.path), "wait until all pages are opened");
@@ -79,8 +81,28 @@ impl App {
         }
     }
 
-    fn with<T>(&self, work: impl FnOnce(&mut Book) -> Result<T>) -> Answer<T> {
-        self.lock().as_mut().context("no book is open").and_then(work).map_err(text)
+    /// Works on the open book. Pages of a shared book that the work needs are taken first, and then it starts anew.
+    fn with<T>(&self, mut work: impl FnMut(&mut Book) -> Result<T>) -> Answer<T> {
+        let (path, pages) = {
+            let mut open = self.lock();
+            let book = open.as_mut().ok_or("no book is open")?;
+            match work(book).map_err(|e| (e.downcast_ref::<NotHeld>().map(|n| n.0.clone()), e)) {
+                Err((Some(pages), _)) => (book.path.clone(), pages),
+                done => return done.map_err(|(_, e)| text(e)),
+            }
+        };
+        self.teams.take(&path, &pages).map_err(text)?;
+        let done = self.with_plain(|b| {
+            ensure!(b.path == path, "another book was opened");
+            work(b)
+        });
+        self.teams.done_with(&path, &pages);
+        done.map_err(text)
+    }
+
+    /// The same for work that changes no page.
+    fn with_plain<T>(&self, work: impl FnOnce(&mut Book) -> Result<T>) -> Result<T> {
+        self.lock().as_mut().context("no book is open").and_then(work)
     }
 }
 
@@ -159,6 +181,12 @@ fn open_book(app: AppHandle, path: PathBuf) -> Answer<()> {
     let state = app.state::<App>();
     *state.lock() = Some(Book { project, path: path.clone() });
     library::opened(&app, &path).map_err(text)?;
+    let (beside, shared) = (app.clone(), path.clone());
+    std::thread::spawn(move || {
+        if let Err(e) = teams::start(&beside, &shared) {
+            eprintln!("{}: {e:#}", shared.display());
+        }
+    });
     if left && !ask {
         reading::change(&app, |q| {
             if !q.is_now(&path) && !q.paused {
@@ -280,6 +308,7 @@ fn stop_cleaning(app: State<App>) {
 /// Closes the book in the window. The queue goes on without it.
 #[tauri::command]
 fn close_book(app: State<App>) {
+    teams::look_at(app.clone(), None);
     *app.lock() = None;
 }
 
@@ -302,6 +331,7 @@ fn set_settings(app: AppHandle, settings: Settings) -> Answer<()> {
         if books_folder(&app)? != old {
             library::folder_changed(&app, &old)?;
         }
+        teams::settings_changed(&app);
         Ok(())
     };
     save().map_err(text)
@@ -692,6 +722,7 @@ fn main() {
             let files: Vec<PathBuf> = std::env::args_os().skip(1).map(PathBuf::from).filter(|p| p.is_file()).collect();
             let app = app.handle().clone();
             library::go_on(&app);
+            teams::go_on(&app);
             let Settings { steps, verses, tongue, .. } = settings::load(&app);
             let opened = match files.first() {
                 Some(f) if f.extension().is_some_and(|e| e == "alif") => open_book(app, f.clone()),
@@ -820,7 +851,19 @@ fn main() {
             library::restore_book,
             library::show_in_folder,
             library::storage,
-            library::empty_deleted
+            library::empty_deleted,
+            teams::share_book,
+            teams::join_team,
+            teams::team,
+            teams::ask_team,
+            teams::new_invitation,
+            teams::leave_team,
+            teams::look_at,
+            teams::hold_page,
+            teams::give_team_files,
+            teams::page_version,
+            teams::late_lines,
+            teams::settle_late
         ])
         .build(tauri::generate_context!())
         .expect("the window could not be opened")
@@ -828,6 +871,7 @@ fn main() {
             tauri::RunEvent::Exit => {
                 app.state::<App>().set_cleaning(None);
                 reading::finish(app);
+                teams::finish(app);
             }
             #[cfg(target_os = "macos")]
             tauri::RunEvent::Opened { urls } => ask(app, urls.iter().filter_map(|url| url.to_file_path().ok())),

@@ -50,6 +50,12 @@ pub struct Settings {
     pub save_battery: bool,
     /// Look for a new version of the app now and then.
     pub updates: bool,
+    /// What others in a team call this person.
+    pub name: String,
+    /// Read pages for the teams this person is in.
+    pub help_read: bool,
+    /// Another relay for connections through the internet than the public ones.
+    pub relay: String,
     /// The kind of file offered first when a book is saved.
     pub file: String,
     /// How the files of a book are made, unless the person chose otherwise for it.
@@ -82,6 +88,9 @@ impl Default for Settings {
             ai_limit: 0.0,
             save_battery: false,
             updates: false,
+            name: String::new(),
+            help_read: true,
+            relay: String::new(),
             file: "docx".into(),
             export: Options::default(),
         }

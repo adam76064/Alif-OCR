@@ -105,6 +105,8 @@ dependencies = [
  "alif-core",
  "alif-export",
  "alif-ocr",
+ "alif-share",
+ "alif-team",
  "anyhow",
  "arboard",
  "image",

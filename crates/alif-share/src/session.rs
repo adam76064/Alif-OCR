@@ -132,8 +132,9 @@ pub struct Session {
 const PATIENCE: Duration = Duration::from_secs(15);
 /// Pages asked for at once.
 const BATCH: usize = 8;
-/// Pages read here at once before others are asked for.
-const READS: usize = 4;
+/// Pages asked for at once to be read here, and how few are left when more are asked for.
+const READS: usize = 6;
+const FEW: usize = 2;
 
 fn lock<T>(what: &Mutex<T>) -> MutexGuard<'_, T> {
     what.lock().unwrap_or_else(|e| e.into_inner())
@@ -476,7 +477,10 @@ impl Work {
             self.busy.insert(page);
             self.ask(Ask::Save { page, base: shared.version, content }, For::Save { page, done: shared.done });
         }
-        let ready: Vec<PageId> = self.leaving.iter().copied().filter(|p| !unsent.contains(p)).collect();
+        // One whose picture is still to be made is not handed in yet.
+        let stale = |p: &PageId| self.project.is_stale(*p).unwrap_or(false);
+        let ready: Vec<PageId> =
+            self.leaving.iter().copied().filter(|p| !unsent.contains(p) && !stale(p)).collect();
         if !ready.is_empty() {
             self.leaving.retain(|p| !ready.contains(p));
             // Pages taken along stay, whoever looks at them.
@@ -491,11 +495,11 @@ impl Work {
             }
         }
         if unsent.is_empty() && self.busy.is_empty() {
+            self.offer()?;
             self.flush.drain(..).for_each(|done| done.send(()).unwrap_or_default());
             if self.leads() {
                 self.lead()?;
             }
-            self.offer()?;
         }
         if self.last_view != unsent.len() {
             self.last_view = unsent.len();
@@ -523,7 +527,7 @@ impl Work {
     /// Takes pages to be read on this computer, when it has none to read.
     fn offer(&mut self) -> Result<()> {
         let asked = self.asked.values().any(|a| matches!(a, For::Reads));
-        if asked || self.readers.is_empty() || !self.wanted.is_empty() || !lock(&self.view).complete {
+        if asked || self.reading.len() > FEW || self.readers.is_empty() || !self.wanted.is_empty() || !lock(&self.view).complete {
             return Ok(());
         }
         let any = {
@@ -532,7 +536,7 @@ impl Work {
             let fits = |h: &&Head| h.wanted.as_ref().is_some_and(|w| self.readers.contains(w));
             view.heads.values().filter(free).any(|h| fits(&h))
         };
-        if any && self.project.waits()?.is_empty() && self.project.blanks()?.is_empty() {
+        if any && self.project.blanks()?.is_empty() {
             self.ask(Ask::Work { count: READS, readers: self.readers.clone() }, For::Reads);
         }
         Ok(())
@@ -782,5 +786,11 @@ impl View {
     /// Whether this person leads the team.
     pub fn leads(&self) -> bool {
         self.members.iter().any(|m| Some(m.id) == self.you && m.role == Role::Leader)
+    }
+
+    /// The name of somebody else who has a page now.
+    pub fn holder(&self, page: PageId) -> Option<&str> {
+        let hold = self.heads.get(&page)?.hold.filter(|h| Some(h.by) != self.you && h.until + self.ahead > now())?;
+        self.members.iter().find(|m| m.id == hold.by).map(|m| m.name.as_str())
     }
 }

@@ -18,6 +18,10 @@ impl Store for Memory {
     fn list(&self, start: &str) -> Result<Vec<String>, String> {
         Ok(self.0.iter().filter(|(k, _)| k.starts_with(start)).map(|(_, v)| v.clone()).collect())
     }
+    fn clear(&mut self) -> Result<(), String> {
+        self.0.clear();
+        Ok(())
+    }
 }
 
 struct Team {
@@ -344,4 +348,15 @@ fn no_work_is_written_over_however_things_fall() {
         }
     }
     assert!(versions.values().all(|v| *v > 300), "{versions:?}");
+}
+
+#[test]
+fn only_the_leader_ends_the_team() {
+    let mut t = Team::new(2);
+    assert_eq!(t.ask(1, Ask::Close), Err(No::NotAllowed));
+    let asked = Asked { n: 1, ask: Ask::Close };
+    let done = t.room.handle(LEADER, &[0, 1], asked, t.now, false).unwrap();
+    assert!(done.over && t.room.store.0.is_empty());
+    let told: Vec<To> = done.out.iter().filter(|o| o.tell == Tell::Removed).map(|o| o.to).collect();
+    assert_eq!(told, [To::Member(1), To::Member(2)]);
 }

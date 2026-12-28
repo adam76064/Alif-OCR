@@ -69,7 +69,7 @@ pub fn checks(app: State<App>, ids: Vec<i64>) -> Answer<Vec<(i64, Checks)>> {
 #[tauri::command]
 pub fn change_block(app: State<App>, id: i64, block: usize, change: BlockChange) -> Answer<()> {
     app.with(|b| {
-        let lines = change_a_block(&b.project.page(id)?.lines, block, change).context(CANNOT)?;
+        let lines = change_a_block(&b.project.page(id)?.lines, block, change.clone()).context(CANNOT)?;
         b.project.arrange_lines(id, &lines)
     })
 }
@@ -78,7 +78,7 @@ pub fn change_block(app: State<App>, id: i64, block: usize, change: BlockChange)
 #[tauri::command]
 pub fn change_line(app: State<App>, id: i64, line: usize, change: LineChange) -> Answer<()> {
     app.with(|b| {
-        let lines = change_a_line(&b.project.page(id)?.lines, line, change).context(CANNOT)?;
+        let lines = change_a_line(&b.project.page(id)?.lines, line, change.clone()).context(CANNOT)?;
         b.project.arrange_lines(id, &lines)
     })
 }
@@ -170,10 +170,34 @@ pub fn same_doubts(app: State<App>, line: i64, word: u32) -> Answer<Vec<Place>> 
     })
 }
 
-/// Puts one word in the place of many doubtful ones.
+/// Leaves only the places on pages this person can change now. Returns on how many pages others work.
+fn within_reach(app: &App, places: &mut Vec<Chosen>) -> Answer<usize> {
+    let pages: BTreeSet<i64> = places.iter().map(|p| p.page).collect();
+    let (all, given) = (pages.len(), reach(app, pages)?);
+    places.retain(|p| given.contains(&p.page));
+    Ok(all - given.len())
+}
+
+fn reach(app: &App, pages: BTreeSet<i64>) -> Answer<BTreeSet<i64>> {
+    let (path, shared) = app.with(|b| Ok((b.path.clone(), b.project.team()?.is_some())))?;
+    app.teams.reach(&path, shared, pages).map_err(text)
+}
+
+/// Lets others have pages again that were taken for one change.
+fn give_back(app: &App, pages: impl IntoIterator<Item = i64>) {
+    let pages: Vec<i64> = pages.into_iter().collect();
+    if let Ok(path) = app.with(|b| Ok(b.path.clone())) {
+        app.teams.done_with(&path, &pages);
+    }
+}
+
+/// Puts one word in the place of many doubtful ones. Returns how many pages were left out, as others work on them.
 #[tauri::command(async)]
-pub fn fix_words(app: State<App>, places: Vec<Chosen>, to: String) -> Answer<()> {
-    app.with(|b| change_chosen(&mut b.project, &places, |line, words| put_right(line, words, &to)))
+pub fn fix_words(app: State<App>, mut places: Vec<Chosen>, to: String) -> Answer<usize> {
+    let left = within_reach(&app, &mut places)?;
+    let done = app.with(|b| change_chosen(&mut b.project, &places, |line, words| put_right(line, words, &to)));
+    give_back(&app, places.iter().map(|p| p.page));
+    done.map(|()| left)
 }
 
 /// Finds text in the whole book.
@@ -192,13 +216,16 @@ pub fn find(app: State<App>, search: Search) -> Answer<Vec<Place>> {
 }
 
 #[tauri::command(async)]
-pub fn replace(app: State<App>, search: Search, places: Vec<Chosen>, to: String) -> Answer<()> {
-    app.with(|b| {
+pub fn replace(app: State<App>, search: Search, mut places: Vec<Chosen>, to: String) -> Answer<usize> {
+    let left = within_reach(&app, &mut places)?;
+    let done = app.with(|b| {
         change_chosen(&mut b.project, &places, |line, finds| {
             let finds: Vec<usize> = finds.iter().map(|&n| n as usize).collect();
             search.replace(line, &finds, &to);
         })
-    })
+    });
+    give_back(&app, places.iter().map(|p| p.page));
+    done.map(|()| left)
 }
 
 /// The words the person taught the app. They are never in doubt.
@@ -249,14 +276,24 @@ pub fn learn(app: AppHandle, state: State<App>, word: String) -> Answer<()> {
     if state.lock().is_none() {
         return Ok(());
     }
-    state.with(|b| {
-        let mut changed = Vec::new();
+    let changed = state.with(|b| {
+        let mut changed = BTreeMap::new();
         for page in b.project.pages()?.iter().filter(|p| p.doubts > 0) {
             let lines = b.project.page(page.id)?.lines;
-            changed.extend(lines.into_iter().filter_map(|mut l| know(&mut l, |w| bare(w) == known).then_some(l)));
+            let mine = lines.into_iter().filter_map(|mut l| know(&mut l, |w| bare(w) == known).then_some(l));
+            let mine: Vec<Line> = mine.collect();
+            if !mine.is_empty() {
+                changed.insert(page.id, mine);
+            }
         }
-        b.project.correct_lines(&changed.iter().collect::<Vec<_>>())
-    })
+        Ok(changed)
+    })?;
+    // Those who work on the other pages can teach their own app.
+    let pages = reach(&state, changed.keys().copied().collect())?;
+    let lines: Vec<&Line> = pages.iter().flat_map(|p| &changed[p]).collect();
+    let done = state.with(|b| b.project.correct_lines(&lines));
+    give_back(&state, pages);
+    done
 }
 
 #[tauri::command]
@@ -295,7 +332,7 @@ pub fn read_area(
         if let Some(block) = block {
             ensure!(block < blocks(&before).len(), "the page has changed");
         }
-        b.project.arrange_lines(id, &put_read(&before, block, read, area))
+        b.project.arrange_lines(id, &put_read(&before, block, read.clone(), area))
     })?;
     Ok(true)
 }
@@ -313,7 +350,7 @@ pub fn compare(app: AppHandle, state: State<App>, id: i64, reader: Reader) -> An
 #[tauri::command]
 pub fn take(app: State<App>, id: i64, lines: Vec<Other>) -> Answer<()> {
     app.with(|b| {
-        let changed = take_lines(&b.project.page(id)?.lines, lines);
+        let changed = take_lines(&b.project.page(id)?.lines, lines.clone());
         b.project.arrange_lines(id, &changed)
     })
 }

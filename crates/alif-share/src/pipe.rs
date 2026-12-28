@@ -116,6 +116,10 @@ fn sign(code: &str) -> String {
     format!("alif:{}", hash.iter().take(12).map(|b| format!("{b:02x}")).collect::<String>())
 }
 
+pub fn show_code(endpoint: &Endpoint, code: Option<&str>) {
+    endpoint.set_user_data_for_address_lookup(code.and_then(|c| UserData::try_from(sign(c)).ok()));
+}
+
 fn mdns() -> iroh_mdns_address_lookup::MdnsAddressLookupBuilder {
     MdnsAddressLookup::builder()
 }
@@ -148,7 +152,7 @@ pub async fn endpoint(
         endpoint.address_lookup()?.add(around);
         // The code is for the same network only, so it is not told to the services of the internet.
         if let Some(code) = code.filter(|_| !online) {
-            endpoint.set_user_data_for_address_lookup(Some(UserData::try_from(sign(code))?));
+            show_code(&endpoint, Some(code));
         }
     }
     Ok(endpoint)

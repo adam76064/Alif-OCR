@@ -4,9 +4,9 @@ import { baseKeymap } from "prosemirror-commands";
 import { history, redo, redoDepth, undo, undoDepth } from "prosemirror-history";
 import { keymap } from "prosemirror-keymap";
 import { Fragment, Node, Slice } from "prosemirror-model";
-import { EditorState, NodeSelection, Plugin, type Command } from "prosemirror-state";
+import { EditorState, NodeSelection, Plugin, TextSelection, type Command } from "prosemirror-state";
 import { goToNextCell, isInTable, tableEditing, TableMap } from "prosemirror-tables";
-import { EditorView } from "prosemirror-view";
+import { Decoration, DecorationSet, EditorView } from "prosemirror-view";
 import { addBreak, addNote, addPageBreak, backspace, enter, mark, setStyle } from "./commands.ts";
 import { menuKey, openMenu } from "./menus.ts";
 import { describeAt, pastePlain } from "./pictures.ts";
@@ -65,6 +65,18 @@ const widths = new Plugin({
   },
 });
 
+/** Shows what is chosen while a menu has the keys, as the browser does so only for the text that has them. */
+const held: Plugin<boolean> = new Plugin<boolean>({
+  state: { init: () => false, apply: (tr, on) => tr.getMeta("held") ?? on },
+  props: {
+    decorations: (state) => {
+      const { selection } = state;
+      if (!held.getState(state) || !(selection instanceof TextSelection) || selection.empty) return null;
+      return DecorationSet.create(state.doc, [Decoration.inline(selection.from, selection.to, { class: "held" })]);
+    },
+  },
+});
+
 /** What stands at the cursor. */
 function look(state: EditorState): Here {
   const { selection, storedMarks } = state;
@@ -113,12 +125,16 @@ export function mount(place: HTMLElement, flow: { content?: unknown[] }, toPage:
         return true;
       },
       handleKeyDown: menuKey,
-      handleDOMEvents: { contextmenu: openMenu },
+      handleDOMEvents: {
+        contextmenu: openMenu,
+        // The browser would put the cursor beside the nearest letter, which can be in another cell.
+        mousedown: (_, event) => event.button === 2 && (event.preventDefault(), true),
+      },
       transformPasted: (slice) => new Slice(withoutPages(slice.content), slice.openStart, slice.openEnd),
     },
   });
   const view = new EditorView(place, {
-    state: EditorState.create({ doc, plugins: [click, keymap(keys), keymap(baseKeymap), history(), numbers(() => b.look?.paper.notes_by_page ?? true), widths, tableEditing()] }),
+    state: EditorState.create({ doc, plugins: [click, keymap(keys), keymap(baseKeymap), history(), numbers(() => b.look?.paper.notes_by_page ?? true), widths, held, tableEditing()] }),
     attributes: { role: "textbox", "aria-multiline": "true", spellcheck: "false" },
     dispatchTransaction(tr) {
       const state = view.state.apply(tr);

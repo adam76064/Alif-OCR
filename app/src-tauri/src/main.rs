@@ -570,7 +570,7 @@ fn look_at_copied(app: State<App>) -> Option<Copied> {
 /// Says what a picture shows, for people who cannot see it.
 #[tauri::command]
 fn describe(app: State<App>, id: i64, description: Option<Description>) -> Answer<()> {
-    app.with(|b| b.project.describe(id, description))
+    app.with(|b| b.project.describe(id, description.clone()))
 }
 
 /// Shows the page's own picture again.

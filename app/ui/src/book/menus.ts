@@ -134,6 +134,7 @@ function open(view: EditorView, pos: number | null, x: number, y: number, byKey:
     : b.here!.table ? [w("table"), tableItems()]
     : [w("styleBody"), textItems()];
   b.menu = { label, items, x, y, byKey };
+  view.dispatch(view.state.tr.setMeta("held", true));
 }
 
 let answered = 0; // when a key opened a menu, as the system may tell of the same key press again
@@ -144,15 +145,22 @@ export function openMenu(view: EditorView, event: MouseEvent): boolean {
   if (target.closest(".under")) return false;
   event.preventDefault();
   if (event.timeStamp - answered < 600) return true;
+  view.focus();
   const thing = target.closest("figure.b, sup.note");
   const pos = thing && nodeAt(view, thing);
   const { state } = view;
   if (pos !== null && state.doc.nodeAt(pos)?.type === schema.nodes.picture) view.dispatch(state.tr.setSelection(NodeSelection.create(state.doc, pos)));
   else if (pos === null) {
-    const at = view.posAtCoords({ left: event.clientX, top: event.clientY })?.pos;
+    // Beside the text of a cell, the place found may be in the next cell.
+    const cell = target.closest("td");
+    const from = cell && nodeAt(view, cell);
+    const near = view.posAtCoords({ left: event.clientX, top: event.clientY })?.pos;
+    const out = from !== null && (near === undefined || near <= from || near >= from + state.doc.nodeAt(from)!.nodeSize);
+    // Below the last line of a cell, the line above is meant and not the next cell.
+    const at = out ? from + 1 : near;
     // What is chosen stays so when the click is inside it.
     const inside = target.closest(".selectedCell") || (at !== undefined && state.selection.ranges.some(({ $from, $to }) => $from.pos < $to.pos && $from.pos <= at && at <= $to.pos));
-    if (at !== undefined && !inside) view.dispatch(state.tr.setSelection(TextSelection.near(state.doc.resolve(at))));
+    if (at !== undefined && !inside) view.dispatch(state.tr.setSelection(TextSelection.near(state.doc.resolve(at), out ? 1 : -1)));
   }
   open(view, pos, event.clientX, event.clientY, false);
   return true;

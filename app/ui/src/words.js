@@ -866,6 +866,7 @@ const PAIRS = {
   decorationMore: ["Screen readers skip it", "تتخطاها قارئات الشاشة"],
   saysNone: ["No description", "بلا وصف"],
   saysDone: ["Described", "لها وصف"],
+  splitCell: ["Split the cell", "تقسيم الخلية"],
   removeTable: ["Remove the table", "حذف الجدول"],
   pictureWidth: ["Width of the picture", "عرض الصورة"],
   kindOfText: ["Kind of text", "نوع النص"],

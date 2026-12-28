@@ -181,7 +181,7 @@
         <footer>
           {#if saved.length}
             <p role="status"><Check /><bdi>{saved.length === 1 ? w("savedTo", saved[0]) : w("savedAll", saved.length)}</bdi>
-              <button onclick={() => showInFolder(saved[0])}><FolderOpen /><span>{w("showInFolder")}</span></button></p>
+              <button onclick={() => showInFolder(saved[0])}><FolderOpen /><span>{w("showFile")}</span></button></p>
           {/if}
           <button class="main" disabled={busy || !kinds.length || wrong} onclick={save}><FileDown /><span>{busy ? w("savingNow") : kinds.length > 1 ? w("saveFiles", kinds.length) : w("saveFile")}</span></button>
         </footer>

@@ -3,7 +3,7 @@
   import Check from "@lucide/svelte/icons/check";
   import ChevronLeft from "@lucide/svelte/icons/chevron-left";
   import ChevronRight from "@lucide/svelte/icons/chevron-right";
-  import { tick } from "svelte";
+  import { onDestroy, tick } from "svelte";
   import { app } from "../app.svelte.ts";
   import { b, editor, type Item } from "./state.svelte.ts";
 
@@ -25,6 +25,11 @@
     if (b.menu === menu) b.menu = null;
     if (back) editor.view?.focus();
   }
+
+  onDestroy(() => {
+    const { view } = editor;
+    if (view && !b.menu) view.dispatch(view.state.tr.setMeta("held", false));
+  });
 
   /** Puts a menu where it fits: beside the item it belongs to, or at the place that was clicked. */
   function put(panel: HTMLElement, from: HTMLElement | null) {

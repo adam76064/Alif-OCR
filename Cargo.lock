@@ -187,6 +187,7 @@ dependencies = [
  "csv",
  "fontdb",
  "image",
+ "libloading",
  "ort",
  "parquet",
  "pdfium-render",

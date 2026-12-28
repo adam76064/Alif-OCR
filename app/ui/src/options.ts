@@ -36,6 +36,9 @@ export const FONTS = ["Amiri", "Noto Naskh Arabic", "Scheherazade New", "Traditi
 export const THEMES: [string, string][] = [["system", "coloursSystem"], ["light", "coloursLight"], ["dark", "coloursDark"], ["sepia", "coloursSepia"], ["contrast-light", "coloursContrastLight"], ["contrast-dark", "coloursContrastDark"]];
 export const ACCENTS: [string, string][] = [["lapis", "accentLapis"], ["emerald", "accentEmerald"], ["burgundy", "accentBurgundy"], ["teal", "accentTeal"], ["plum", "accentPlum"]];
 
+/** Who suggests what a picture shows. */
+export const DESCRIBERS: [string, string][] = [["mirage", "describerMirage"], ["arabic", "describerArabic"], ["ai", "describerAi"]];
+
 /** The languages a book can be in. */
 export const TONGUES: [string, string][] = [["arabic", "tongueArabic"], ["persian", "tonguePersian"], ["french", "tongueFrench"]];
 
@@ -73,6 +76,7 @@ export const GROUPS: Group[] = [
     { key: "go_on", name: "setGoOn" },
     { key: "verses", name: "setVerses", note: "setVersesMore" },
     { key: "hadiths", name: "setHadiths", note: "setHadithsMore" },
+    { key: "describer", name: "setDescriber", note: "setDescriberMore", choices: DESCRIBERS },
   ] },
   { id: "online", name: "online", icon: Globe, note: "onlineNote", options: [
     { key: "lens", name: "lens", note: "lensMore" },

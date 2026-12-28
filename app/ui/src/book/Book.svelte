@@ -8,10 +8,11 @@
   import { onMount, tick } from "svelte";
   import { app, guard, toast, w } from "../app.svelte.ts";
   import { ask } from "../consent.js";
+  import ContextMenu from "../ContextMenu.svelte";
+  import type { Menu } from "../menu.ts";
   import Waiting from "../review/Waiting.svelte";
   import { r, show } from "../review/state.svelte.ts";
-  import ContextMenu from "./ContextMenu.svelte";
-  import { countAgain, mount } from "./editor.ts";
+    import { countAgain, mount } from "./editor.ts";
   import { CM, PAPERS, rules } from "./look.ts";
   import NoteCard from "./NoteCard.svelte";
   import { digits } from "./numbers.ts";
@@ -64,6 +65,16 @@
     (view.nodeDOM(pos) as HTMLElement | null)?.scrollIntoView({ block: "start" });
     contents = false;
     view.focus();
+  }
+
+  function closeMenu(menu: Menu, back: boolean) {
+    if (b.menu === menu) b.menu = null;
+    if (back) editor.view?.focus();
+  }
+  /** The text shows what is chosen in it by itself again. */
+  function letGo() {
+    const { view } = editor;
+    if (view && !b.menu) view.dispatch(view.state.tr.setMeta("held", false));
   }
 
   findPictures(addressOf);
@@ -126,7 +137,7 @@
   </div>
 </main>
 
-{#if b.menu}{#key b.menu}<ContextMenu />{/key}{/if}
+{#if b.menu}{#key b.menu}<ContextMenu menu={b.menu} closed={closeMenu} gone={letGo} />{/key}{/if}
 
 <dialog id="again" aria-labelledby="again-title">
   <form method="dialog">

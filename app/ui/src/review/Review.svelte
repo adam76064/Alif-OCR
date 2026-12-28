@@ -6,6 +6,7 @@
   import CircleCheck from "@lucide/svelte/icons/circle-check";
   import Columns2 from "@lucide/svelte/icons/columns-2";
   import Ellipsis from "@lucide/svelte/icons/ellipsis";
+  import LayoutList from "@lucide/svelte/icons/layout-list";
   import PanelRight from "@lucide/svelte/icons/panel-right";
   import Replace from "@lucide/svelte/icons/replace";
   import Rows3 from "@lucide/svelte/icons/rows-3";
@@ -14,6 +15,7 @@
   import { app, readers, w, watch, type Reader } from "../app.svelte.ts";
   import { follow, tellAgain } from "./book.ts";
   import { doubtsLeft, lookOver, nextDoubt } from "./checks.ts";
+  import Blocks from "./Blocks.svelte";
   import Compare from "./Compare.svelte";
   import { addTashkeel, readAgain, readable, setDone, lookAtCopied } from "./edit.ts";
   import Everywhere from "./Everywhere.svelte";
@@ -21,6 +23,8 @@
   import CopiedPanel from "./CopiedPanel.svelte";
   import PoemPanel from "./PoemPanel.svelte";
   import { onKey } from "./keys.ts";
+  import ContextMenu from "../ContextMenu.svelte";
+  import { closeMenu, openMenu } from "./menus.ts";
   import Lines from "./Lines.svelte";
   import Menu from "./Menu.svelte";
   import Panel from "./Panel.svelte";
@@ -36,7 +40,7 @@
   import Text from "./Text.svelte";
   import Waiting from "./Waiting.svelte";
 
-  const VIEWS = $derived([["side", Columns2, w("viewSide")], ["lines", Rows3, w("viewLines")], ["words", CaseSensitive, w("viewWords")]] as const);
+  const VIEWS = $derived([["side", Columns2, w("viewSide")], ["blocks", LayoutList, w("viewBlocks")], ["lines", Rows3, w("viewLines")], ["words", CaseSensitive, w("viewWords")]] as const);
   const here = $derived(at());
   const pages = $derived(r.book?.pages ?? []);
   const checked = $derived(pages.filter(isChecked).length);
@@ -97,7 +101,8 @@
 <main id="review" class={["screen", { away: app.screen !== "review" }]} inert={app.screen !== "review"}>
   <Waiting />
   {#if r.book && r.page}
-    <div id="desk">
+    <!-- svelte-ignore a11y_no_static_element_interactions (Shift F10 opens the menu too) -->
+    <div id="desk" oncontextmenu={openMenu}>
       <Strip />
       <div id="work" class={{ open: r.open }}>
         <div class="bar tools">
@@ -113,7 +118,7 @@
           <button class="icon sider" aria-label={w("showPanel")} title={w("showPanel")} aria-pressed={r.open} onclick={() => (r.open = !r.open)}><PanelRight /></button>
         </div>
         <div id="middle">
-          {#if r.view === "side"}<Picture /><Text />{:else if r.view === "lines"}<Lines />{:else}<Single />{/if}
+          {#if r.view === "side"}<Picture /><Text />{:else if r.view === "blocks"}<Blocks />{:else if r.view === "lines"}<Lines />{:else}<Single />{/if}
           <Panel />
         </div>
         <footer id="foot">
@@ -131,6 +136,8 @@
     </div>
   {/if}
 </main>
+
+{#if r.menu}{#key r.menu}<ContextMenu menu={r.menu} closed={closeMenu} />{/key}{/if}
 
 {#if r.panel?.kind === "everywhere"}<Everywhere />
 {:else if r.panel?.kind === "replace"}<ReplacePanel />

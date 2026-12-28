@@ -88,7 +88,26 @@ export const changeTable = inTurn(async (how: string) => {
   if (near.length) await goTo(near.at(-1)!.id);
 });
 
+/** Whether a change to its table can be made in the chosen cell. */
+export function canChangeTable(how: string): boolean {
+  const cell = lineNow()?.cell;
+  if (!cell) return false;
+  const shape = r.page!.tables[cell.table];
+  if (how === "merge_next") return cell.col + cell.cols < shape.widths.length;
+  if (how === "merge_below") return cell.row + cell.rows < shape.rows;
+  return how !== "split" || cell.rows * cell.cols > 1;
+}
+
 // ---- blocks and lines
+
+const isText = (block: number) => block >= 0 && block < r.page!.blocks.length && linesOf(block).every((l) => !l.cell && !isPicture(l));
+export const canJoinBlock = (block: number) => isText(block) && isText(block + 1);
+/** Whether the chosen line can begin a block of its own. */
+export function canSplitBlock(block: number): boolean {
+  const lines = linesOf(block);
+  return isText(block) && lines.findIndex((l) => l.id === r.line) > 0 && lineNow()?.role !== "verse";
+}
+export const splitBlock = () => changeBlock({ split: r.page!.lines.findIndex((l) => l.id === r.line) });
 
 /** Changes the block of the chosen line. */
 export const changeBlock = inTurn(async (how: string | object, block = blockOf()) => {
@@ -106,6 +125,15 @@ export const changeLine = inTurn(async (how: string | object) => {
   const next = r.page!.lines[how === "add" ? place + 1 : Math.min(place, r.page!.lines.length - 1)];
   if (next) await goTo(next.id);
 });
+
+/** Whether a line after the chosen one can be joined to it. */
+export function canJoinLine(): boolean {
+  const block = blockOf();
+  if (block === null) return false;
+  const lines = linesOf(block);
+  const place = lines.findIndex((l) => l.id === r.line);
+  return place < lines.length - 1 && !(lines[place].cell && lines[place + 1].cell?.col !== lines[place].cell!.col);
+}
 
 // ---- reading again
 
@@ -229,7 +257,7 @@ export const useKnownVerses = inTurn((lines: number[]) => change("use_known_vers
 export const settle = inTurn((name: string) => change("settle_finding", { id: r.page!.id, name }, [r.page!.id]));
 
 /** Notes that the page is right and goes to the next one that is not checked, or takes that back. */
-export const setDone = inTurn(async (done: boolean) => {
+export async function finishPage(done: boolean) {
   await saveTyping();
   const { id } = r.page!;
   // Whether no other person has to check this page after this one.
@@ -248,7 +276,8 @@ export const setDone = inTurn(async (done: boolean) => {
   const next = [...pages.slice(here + 1), ...pages.slice(0, here)].find((p) => (!p.done || wantsSecond(p.id)) && !isTaken(p.id));
   if (next) await show(next.id);
   else toast(w(pages.every((p) => (p.id === id ? last : isChecked(p))) ? "allChecked" : "allYours"));
-});
+}
+export const setDone = inTurn(finishPage);
 
 /** Splits the chosen line before the word the cursor is in. */
 export const canSplitLine = () => {

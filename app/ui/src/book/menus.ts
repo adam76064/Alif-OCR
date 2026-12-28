@@ -35,12 +35,13 @@ import { addColumnAfter, addColumnBefore, addRowAfter, addRowBefore, deleteColum
 import type { EditorView } from "prosemirror-view";
 import type { Component } from "svelte";
 import { w } from "../app.svelte.ts";
+import { asksForMenu, toldAgain, type Item } from "../menu.ts";
 import { searchPicture } from "../review/edit.ts";
 import { addNote, mark, plainWords, removeAt, setAlign, setList, setStyle, setTable, setWidth } from "./commands.ts";
 import { can, nodeAt, run } from "./editor.ts";
 import { describeAt, paste, pastePlain, pictureAsPrinted, pictureFromFile, toClipboard, toItsPage } from "./pictures.ts";
 import { schema, STYLES } from "./schema.ts";
-import { b, editor, type Item } from "./state.svelte.ts";
+import { b, editor } from "./state.svelte.ts";
 
 /** An item that does something to the text, and is off where that cannot be done. */
 const does = (name: string, command: Command, icon?: Component, more: Partial<Item> = {}): Item => ({ name, icon, off: !can(command), run: () => run(command), ...more });
@@ -137,14 +138,12 @@ function open(view: EditorView, pos: number | null, x: number, y: number, byKey:
   view.dispatch(view.state.tr.setMeta("held", true));
 }
 
-let answered = 0; // when a key opened a menu, as the system may tell of the same key press again
-
 export function openMenu(view: EditorView, event: MouseEvent): boolean {
   const target = event.target as HTMLElement;
   // The notes under a paragraph are no text of the editor.
   if (target.closest(".under")) return false;
   event.preventDefault();
-  if (event.timeStamp - answered < 600) return true;
+  if (toldAgain(event)) return true;
   view.focus();
   const thing = target.closest("figure.b, sup.note");
   const pos = thing && nodeAt(view, thing);
@@ -167,9 +166,8 @@ export function openMenu(view: EditorView, event: MouseEvent): boolean {
 }
 
 export function menuKey(view: EditorView, event: KeyboardEvent): boolean {
-  if (event.key !== "ContextMenu" && !(event.key === "F10" && event.shiftKey)) return false;
+  if (!asksForMenu(event)) return false;
   event.preventDefault();
-  answered = event.timeStamp;
   const { selection } = view.state;
   const { from, $head } = selection;
   // Just after the mark of a footnote counts as on it.

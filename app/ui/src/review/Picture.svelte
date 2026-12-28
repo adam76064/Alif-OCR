@@ -7,6 +7,7 @@
   import { guard, w } from "../app.svelte.ts";
   import Switch from "../Switch.svelte";
   import { areaOf, changeBlock, readable, takeBox, turnPage } from "./edit.ts";
+  import { nameOf } from "./kinds.ts";
   import Menu from "./Menu.svelte";
   import { around, isPicture, type Box } from "./spots.ts";
   import { blockOf, goTo, linesOf, r, spots } from "./state.svelte.ts";
@@ -91,7 +92,6 @@
   }
 
   const boxOf = (block: number) => (block === now ? (pulled ?? (r.area?.block === block ? r.area.box : null)) : null) ?? around(linesOf(block));
-  const name = (role: string) => w({ body: "kindBody", figure: "picture", verse: "kindVerse", page_number: "header", caption: "kindCaption" }[role] ?? role) ?? w("kindBody");
 </script>
 
 <section id="picture" aria-label={w("image")}>
@@ -114,10 +114,10 @@
       <div class="marks" aria-hidden="true">
         {#each page.lines as line (line.id)}
           <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions (the text does the same) -->
-          <div class={["at", { now: line.id === r.line }]} style={place(line.bbox)} onclick={() => goTo(line.id)}>
+          <div class={["at", { now: line.id === r.line }]} style={place(line.bbox)} data-spot={line.id} onclick={() => goTo(line.id)}>
             {#each spots(line) as s, k}
               {const wide = $derived(Math.max(1, line.bbox.x1 - line.bbox.x0))}
-              <i class={["word", { doubt: s.doubt, now: line.id === r.line && k === r.word }]}
+              <i data-spot="{line.id},{k}" class={["word", { doubt: s.doubt, now: line.id === r.line && k === r.word }]}
                 style:left="{(100 * (s.across[0] - line.bbox.x0)) / wide}%" style:width="{(100 * (s.across[1] - s.across[0])) / wide}%"
                 onclick={(e) => { e.stopPropagation(); goTo(line.id, k); }}></i>
             {/each}
@@ -126,7 +126,7 @@
         {#if r.blocks}
           {#each page.blocks as block, i}
             <div class={["frame", { chosen: i === now }]} style={place(boxOf(i))}>
-              <button tabindex="-1" onclick={() => goTo(page.lines[block.start].id)} title={name(page.lines[block.start].role)}>{i + 1}</button>
+              <button tabindex="-1" onclick={() => goTo(page.lines[block.start].id)} data-spot={page.lines[block.start].id} title={nameOf(page.lines[block.start].role)}>{i + 1}</button>
               {#if i === now}
                 {#each [0, 1, 2, 3] as corner}<u onpointerdown={(e) => pull(e, corner)}></u>{/each}
               {/if}

@@ -34,7 +34,7 @@
       <div class={["both", lines[0].role]} dir={/\p{Script=Arabic}/u.test(lines[0].text) ? "rtl" : "ltr"}>
         {#each lines as line, k (line.id)}
           <Crop box={roomy(line.bbox)} width={(100 * wide(line.bbox)) / widest} pick={(word) => goTo(line.id, word)}
-            marks={spots(line).map((s, n) => ({ across: s.across, now: line.id === r.line && n === r.word }))} />
+            marks={spots(line).map((s, n) => ({ spot: `${line.id},${n}`, across: s.across, now: line.id === r.line && n === r.word }))} />
           <LineRow {line} n={start + k + 1} />
         {/each}
         <Finds {lines} />

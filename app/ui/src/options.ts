@@ -70,7 +70,7 @@ export const GROUPS: Group[] = [
     { step: "trim", name: "setTrim", note: "setSteps" },
   ] },
   { id: "help", name: "textHelp", icon: WandSparkles, options: [
-    { key: "view", name: "setView", choices: [["side", "viewSide"], ["lines", "viewLines"], ["words", "viewWords"]] },
+    { key: "view", name: "setView", choices: [["side", "viewSide"], ["blocks", "viewBlocks"], ["lines", "viewLines"], ["words", "viewWords"]] },
     { key: "strict", name: "setStrict", note: "setStrictMore", choices: [["few", "strictFew"], ["usual", "strictUsual"], ["many", "strictMany"]] },
     { key: "suggest", name: "setSuggest" },
     { key: "go_on", name: "setGoOn" },
@@ -118,6 +118,8 @@ export const KEYS: [string, string][] = [
   ["Enter", "keyEnter"],
   ["Alt ↑ ↓", "keyLines"],
   ["1 – 3 / Enter", "keySingle"],
+  ["Ctrl Enter", "keyBlock"],
+  ["Alt PgUp / PgDn", "keyBlocks"],
   ["Ctrl D", "keyDone"],
   ["Ctrl PgUp / PgDn", "keyPages"],
   ["← → Shift Del", "keySheets"],

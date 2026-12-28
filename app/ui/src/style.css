@@ -529,10 +529,30 @@ mark { color: inherit; border-radius: .2rem; }
 .crop { position: relative; background: #fff no-repeat; direction: ltr; }
 .crop i { position: absolute; inset-block: 0; border-radius: 2px; cursor: pointer; }
 .crop i:hover { background: color-mix(in srgb, var(--mark) 9%, #0000); }
+.crop .doubt { background: #f5b83d59; }
 .crop .now { background: color-mix(in srgb, var(--mark) 15%, #0000); outline: 2px solid var(--mark); }
 .both { max-width: 62rem; margin: 0 auto 1.2rem; }
 .both > .line { margin: .1rem 0 .7rem; }
 #under .crop { border-radius: .2rem; }
+
+#blocks { flex: 1; min-width: 0; display: flex; flex-direction: column; background: var(--raised); }
+#blocks > .bar { padding: .5rem 1rem; gap: .3rem 1rem; flex-wrap: nowrap; background: var(--panel); border-bottom: 1px solid var(--line); }
+#blocks ol { flex: 1; min-width: 0; display: flex; gap: .25rem; overflow-x: auto; margin: 0; padding: 2px; list-style: none; }
+#blocks li button { min-width: 2.2rem; min-height: 2rem; padding: 0 .5rem; gap: .2rem; font-size: .88rem; }
+#blocks li .right { color: var(--good); }
+#blocks li .doubtful { box-shadow: inset 0 -3px var(--check); }
+#blocks li [aria-current] { background: var(--tint); border-color: var(--main); }
+#blocks li .lucide-icon { width: .85rem; height: .85rem; }
+#blocks .bar > .soft { white-space: nowrap; }
+#blocks > .go { justify-content: center; border: 0; border-top: 1px solid var(--line); }
+#blocks .one { flex: 1; min-height: 0; overflow: auto; padding: 1.2rem; }
+.pair { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1rem; max-width: 75rem; margin: 0 auto; }
+.pair.beside { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 1.4rem; max-width: none; align-items: start; }
+.pair .scan { width: 100%; justify-self: center; }
+.pair .scan:empty { display: none; }
+.pair:has(.scan:empty) { grid-template-columns: minmax(0, 1fr); }
+.pair .crop { box-shadow: 0 0 0 1px var(--line); }
+.pair > .block { min-width: 0; padding: 0; border: 0; margin: 0; }
 
 #single:focus { outline: 0; }
 #single { flex: 1; min-width: 0; overflow: auto; padding: 1.6rem; display: grid; grid-template-columns: minmax(0, 60rem); gap: 1.2rem; align-content: safe center; justify-content: center; justify-items: center; background: var(--raised); }
@@ -653,6 +673,9 @@ button.good { color: var(--good); border-color: currentColor; }
   #picture { flex: 0 0 42%; min-height: 0; border: 0; border-bottom: 1px solid var(--line); }
   #picture .desk { padding: .5rem; }
   #text, #under { padding: .5rem; min-height: 0; }
+  #blocks { min-height: 0; }
+  #blocks > .bar, #blocks .one { padding: .5rem; }
+  #blocks .go span { display: none; }
   #single { padding: 1rem .8rem; align-content: start; }
   .choices button { min-width: 7rem; padding: .4rem .9rem; }
   #check { width: min(19rem, 90%); }

@@ -3,12 +3,19 @@
   import Check from "@lucide/svelte/icons/check";
   import ChevronLeft from "@lucide/svelte/icons/chevron-left";
   import ChevronRight from "@lucide/svelte/icons/chevron-right";
-  import { onDestroy, tick } from "svelte";
-  import { app } from "../app.svelte.ts";
-  import { b, editor, type Item } from "./state.svelte.ts";
+  import { onDestroy, tick, untrack } from "svelte";
+  import { app } from "./app.svelte.ts";
+  import type { Item, Menu } from "./menu.ts";
+
+  let { menu: given, closed, gone }: {
+    menu: Menu;
+    /** Takes the menu away, and goes back to what it was opened on if `back`. */
+    closed: (menu: Menu, back: boolean) => void;
+    gone?: () => void;
+  } = $props();
 
   // It is drawn anew for every right click.
-  const menu = b.menu!;
+  const menu = untrack(() => given);
 
   const GAP = 8; // px between a menu and the edge of the window
   const rtl = app.settings.language === "ar";
@@ -21,15 +28,8 @@
   const panels: HTMLElement[] = $state([]);
   const buttons = (level: number) => [...panels[level].querySelectorAll<HTMLElement>("button")];
 
-  function close(back = true) {
-    if (b.menu === menu) b.menu = null;
-    if (back) editor.view?.focus();
-  }
-
-  onDestroy(() => {
-    const { view } = editor;
-    if (view && !b.menu) view.dispatch(view.state.tr.setMeta("held", false));
-  });
+  const close = (back = true) => closed(menu, back);
+  onDestroy(() => gone?.());
 
   /** Puts a menu where it fits: beside the item it belongs to, or at the place that was clicked. */
   function put(panel: HTMLElement, from: HTMLElement | null) {

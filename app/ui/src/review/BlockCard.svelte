@@ -12,13 +12,12 @@
   import Trash2 from "@lucide/svelte/icons/trash-2";
   import type { Component } from "svelte";
   import { readers, w, type Reader } from "../app.svelte.ts";
-  import { addTashkeel, areaOf, canSplitLine, changeBlock, changeKind, changeLine, changeTable, chosen, format, readArea, readable } from "./edit.ts";
+  import { addTashkeel, areaOf, canChangeTable, canJoinBlock, canJoinLine, canSplitBlock, canSplitLine, changeBlock, changeKind, changeLine, changeTable, chosen, format, readArea, readable, splitBlock } from "./edit.ts";
+  import { kindOf, KINDS, TABLE } from "./kinds.ts";
   import Menu from "./Menu.svelte";
   import { inTable, isPicture } from "./spots.ts";
   import { blockOf, lineNow, linesOf, r } from "./state.svelte.ts";
 
-  const KINDS = [["body", "kindBody"], ["heading", "heading"], ["verse", "kindVerse"], ["footnote", "footnote"], ["table", "table"], ["caption", "kindCaption"], ["header", "kindHeader"]];
-  const TABLE = [["add_row", "addRow"], ["add_column", "addColumn"], ["remove_row", "removeRow"], ["remove_column", "removeColumn"], ["merge_next", "mergeNext"], ["merge_below", "mergeBelow"], ["split", "splitCells"]];
 
   const page = $derived(r.page!);
   const block = $derived(blockOf());
@@ -26,18 +25,7 @@
   const lines = $derived(block === null ? [] : linesOf(block));
   const place = $derived(lines.findIndex((l) => l.id === r.line));
   const first = $derived(page.lines.find((l) => l.id === chosen()[0]));
-  // Kinds the list does not have are shown as text.
-  const kind = $derived(line?.role === "page_number" ? "header" : KINDS.some(([k]) => k === line?.role) ? line!.role : "body");
-  const isText = (b: number) => b >= 0 && b < page.blocks.length && linesOf(b).every((l) => !l.cell && !isPicture(l));
-
-  /** Whether a change to the table can be made in this cell. */
-  function able(change: string) {
-    const { table, row, col, rows, cols } = line!.cell!;
-    const shape = page.tables[table];
-    if (change === "merge_next") return col + cols < shape.widths.length;
-    if (change === "merge_below") return row + rows < shape.rows;
-    return change !== "split" || rows * cols > 1;
-  }
+  const kind = $derived(line ? kindOf(line.role) : "body");
 </script>
 
 {#snippet tool(name: string, icon: Component, run: () => void, off = false)}
@@ -68,13 +56,13 @@
     <div class="mini" role="toolbar" aria-label={w("blockTools")}>
       {@render tool("moveUp", ArrowUp, () => changeBlock({ move: block - 1 }), block === 0)}
       {@render tool("moveDown", ArrowDown, () => changeBlock({ move: block + 2 }), block >= page.blocks.length - 1)}
-      {@render tool("joinBlock", Combine, () => changeBlock("join"), !isText(block) || !isText(block + 1))}
-      {@render tool("splitBlock", Split, () => changeBlock({ split: page.lines.indexOf(line) }), place < 1 || !isText(block) || line.role === "verse")}
+      {@render tool("joinBlock", Combine, () => changeBlock("join"), !canJoinBlock(block))}
+      {@render tool("splitBlock", Split, splitBlock, !canSplitBlock(block))}
       {@render tool("deleteBlock", Trash2, () => changeBlock("delete"))}
     </div>
     {#if inTable(line)}
       <div class="mini words" role="toolbar" aria-label={w("table")}>
-        {#each TABLE as [change, name]}<button disabled={!able(change)} onmousedown={(e) => e.preventDefault()} onclick={() => changeTable(change)}>{w(name)}</button>{/each}
+        {#each TABLE as [change, name]}<button disabled={!canChangeTable(change)} onmousedown={(e) => e.preventDefault()} onclick={() => changeTable(change)}>{w(name)}</button>{/each}
       </div>
     {/if}
     {#if !isPicture(line)}
@@ -83,7 +71,7 @@
       <h3>{w("lineOf", place + 1, lines.length)}</h3>
       <div class="mini" role="toolbar" aria-label={w("lineTools")}>
         {@render tool("addLine", Plus, () => changeLine("add"))}
-        {@render tool("joinLine", Combine, () => changeLine("join"), place >= lines.length - 1 || Boolean(line.cell && lines[place + 1].cell?.col !== line.cell.col))}
+        {@render tool("joinLine", Combine, () => changeLine("join"), !canJoinLine())}
         {@render tool("splitLine", Split, () => changeLine({ split: r.word }), !canSplitLine())}
         {@render tool("deleteLine", Trash2, () => changeLine("delete"))}
       </div>

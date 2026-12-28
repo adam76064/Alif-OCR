@@ -4,6 +4,7 @@ import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { tick } from "svelte";
 import { MediaQuery } from "svelte/reactivity";
 import { app, guard, type Reader } from "../app.svelte.ts";
+import type { Menu } from "../menu.ts";
 import type { Shape } from "../pages/shape.ts";
 import { spotsOf, type Box, type Line, type Spot } from "./spots.ts";
 
@@ -53,7 +54,7 @@ export type Hadith = { lines: number[]; sources: { book: string; number: number 
 /** A picture that was copied elsewhere. `mark` tells it from others. */
 export type Copied = { mark: string; width: number; height: number };
 export type KnownVerse = { lines: number[]; poet: string; title: string; halves: [string, boolean][][]; same: boolean };
-export type View = "side" | "lines" | "words";
+export type View = "side" | "blocks" | "lines" | "words";
 export type Panel = { kind: "everywhere" | "replace" } | { kind: "compare"; reader: Reader } | { kind: "hadith"; hadith: Hadith } | { kind: "poem"; verses: [number, KnownVerse][] } | { kind: "copied"; line: number; copied: Copied };
 
 class Review {
@@ -83,6 +84,10 @@ class Review {
   panel = $state.raw<Panel | null>(null);
   /** Something is being done that the person waits for. */
   busy = $state(false);
+  /** The menu that a right click opened. */
+  menu = $state.raw<Menu | null>(null);
+  /** The pictures the person found right block by block, by their lines. A page notes this only as a whole. */
+  seen = $state.raw<number[]>([]);
   /** How many words were in doubt when the work word by word began. */
   start = $state(0);
 }

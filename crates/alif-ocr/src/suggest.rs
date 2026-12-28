@@ -15,7 +15,7 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::ffi::{c_char, c_int, c_ulonglong, CStr};
-use std::io::{Read, Write};
+use std::io::{Read, Seek, Write};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{sync_channel, Receiver};
 use std::sync::{Arc, Mutex};
@@ -199,7 +199,7 @@ fn pieces(mut body: impl Read + Send + 'static) -> Receiver<std::io::Result<Vec<
 
 fn fetch_part(agent: &ureq::Agent, part: &Part, to: &Path, progress: &mut dyn FnMut(u64)) -> Result<()> {
     let failed = |e: &dyn std::fmt::Display| anyhow!("the description model could not be fetched: {e}");
-    let mut file = std::fs::File::options().read(true).append(true).create(true).open(to)?;
+    let mut file = std::fs::File::options().read(true).write(true).create(true).truncate(false).open(to)?;
     if file.metadata()?.len() > part.size {
         file.set_len(0)?;
     }
@@ -217,6 +217,7 @@ fn fetch_part(agent: &ureq::Agent, part: &Part, to: &Path, progress: &mut dyn Fn
         // It may send the whole file all the same.
         if come > 0 && answer.status().as_u16() != 206 {
             file.set_len(0)?;
+            file.rewind()?;
             (sum, come) = (Sha256::new(), 0);
         }
         let pieces = pieces(answer.into_body().into_with_config().limit(part.size - come + 1).reader());

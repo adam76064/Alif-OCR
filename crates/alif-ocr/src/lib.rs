@@ -26,6 +26,7 @@ mod readers;
 mod runtime;
 mod screen_ai;
 mod search;
+mod signs;
 mod small;
 mod tables;
 mod tashkeel;

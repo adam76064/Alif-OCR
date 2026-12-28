@@ -157,8 +157,10 @@ fn people_work_on_different_pages_of_one_book() {
     until("the change to be everywhere", || [leader, &omar].iter().all(|c| c.texts(one)[0] == "من سارة"));
     assert!(leader.events.lock().unwrap().contains(&Event::Pages(vec![one])));
     // Marking it lets it go, so somebody else can look at it.
+    leader.events.lock().unwrap().clear();
     sara.book().set_done(one, true).unwrap();
     until("the mark to be seen", || leader.book().pages().unwrap()[0].done);
+    until("the window to hear of it", || leader.events.lock().unwrap().contains(&Event::Pages(vec![one])));
     until("the page to be free", || omar.session.view().heads[&one].hold.is_none());
     omar.take(one);
     omar.write(one, "من عمر").unwrap();

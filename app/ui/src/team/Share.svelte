@@ -50,7 +50,7 @@
 
 <form onsubmit={(e) => { e.preventDefault(); share(); }}>
   <p>{w("shareMore")}</p>
-  <div class="profiles ways" role="radiogroup" aria-label={w("shareWho")}>
+  <div class="profiles sharing" role="radiogroup" aria-label={w("shareWho")}>
     {#each WAYS as [id, Icon]}
       <button type="button" role="radio" aria-checked={at === id} onclick={() => (at = id)}><Icon /><strong>{w(`share_${id}`)}</strong><span class="soft">{w(`shareMore_${id}`)}</span></button>
     {/each}

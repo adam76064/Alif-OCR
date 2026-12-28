@@ -116,6 +116,8 @@ const takeIn = watch(async () => {
   changed.clear();
   if (!r.book) return;
   await sync();
+  // Its name can come from the team too.
+  if (r.book && app.open) app.open.title = r.book.title;
   if (r.page && pages.includes(r.page.id)) await reload();
   if (pages.length) lookAgain(pages);
 });

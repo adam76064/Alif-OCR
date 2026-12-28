@@ -256,17 +256,20 @@ impl Project {
         Ok(())
     }
 
-    /// Keeps what is known about who has a page. `mine` is until when it is this person's, or 0.
-    pub fn set_head(&mut self, page: i64, head: &str, mine: i64, done: bool) -> Result<()> {
+    /// Keeps what is known about who has a page. `mine` is until when it is this person's, or 0. Tells whether
+    /// the page is found right now and was not before, or the other way round.
+    pub fn set_head(&mut self, page: i64, head: &str, mine: i64, done: bool) -> Result<bool> {
+        let mut changed = false;
         let tx = self.db.transaction()?;
         tx.execute("UPDATE team_page SET head = ?2, mine = ?3 WHERE page_id = ?1", params![page, head, mine])?;
         let dirty = "SELECT dirty FROM team_page WHERE page_id = ?1";
         // While something is on its way, the mark of this person may be newer.
         if tx.query_row(dirty, [page], |r| r.get::<_, i64>(0)).optional()? == Some(0) {
-            tx.execute("UPDATE page SET done = ?2 WHERE id = ?1", params![page, done])?;
+            changed = tx.execute("UPDATE page SET done = ?2 WHERE id = ?1 AND done <> ?2", params![page, done])? > 0;
             tx.execute("UPDATE team_page SET dirty = 0 WHERE page_id = ?1", [page])?;
         }
-        Ok(tx.commit()?)
+        tx.commit()?;
+        Ok(changed)
     }
 
     /// What was kept with [`Project::set_head`], and the version of the text this copy has, for every page.

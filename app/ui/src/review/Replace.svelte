@@ -66,7 +66,7 @@
         <button onclick={() => replace([place])}>{w("replaceOne")}</button>
       </li>
     {/each}
-    {#if found.length > SHOWN}<li class="soft">{w("more", found.length - SHOWN)}</li>{/if}
+    {#if found.length > SHOWN}<li class="soft">{w("andMore", found.length - SHOWN)}</li>{/if}
   </ul>
   <footer>
     <button class="main" disabled={!found.length} onclick={() => replace(found)}>{to ? w("replaceAll", found.length) : w("removeAll", found.length)}</button>

@@ -630,7 +630,18 @@ impl<S: Store> Room<S> {
 
     fn past(&self, page: PageId, entry: u64) -> Work<Content> {
         let past = self.store.get(&past_key(page, entry))?.ok_or(No::NotThere)?;
-        Ok(parse::<Past>(&past)?.content.ok_or(No::NotThere)?)
+        if let Some(content) = parse::<Past>(&past)?.content {
+            return Ok(content);
+        }
+        // Finding a page right changes nothing on it, so it says what it said before.
+        for past in self.store.list(&format!("past/{page}/"))?.iter().rev() {
+            if let Past { entry: Entry { entry: earlier, .. }, content: Some(content) } = parse(past)? {
+                if earlier < entry {
+                    return Ok(content);
+                }
+            }
+        }
+        Err(No::NotThere.into())
     }
 
     /// Writes a change into the history. What one person changes while holding a page is one entry.

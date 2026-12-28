@@ -262,6 +262,8 @@ fn the_history_tells_who_did_what_and_the_leader_can_go_back() {
     assert_eq!(t.history(1), [(0, First), (1, Changed), (1, Reviewed), (1, Changed)]);
     let Ok(Reply::History(all)) = t.ask(2, Ask::History { page: 1 }) else { panic!() };
     assert_eq!(t.ask(2, Ask::Version { page: 1, entry: all[1].entry }), Ok(Reply::Content(text("ab"))));
+    // Where a page was only found right, it says what it said before.
+    assert_eq!(t.ask(2, Ask::Version { page: 1, entry: all[2].entry }), Ok(Reply::Content(text("ab"))));
     let done = t.full(LEADER, Ask::Restore { page: 1, entry: all[1].entry });
     // The leader's own app hears of it too.
     assert!(done.out.iter().any(|o| o.to == To::Asker && matches!(o.tell, Tell::Page { .. })));

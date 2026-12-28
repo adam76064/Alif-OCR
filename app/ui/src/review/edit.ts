@@ -125,7 +125,7 @@ export const readArea = longer(async (reader: Reader, box: Box, block: number | 
   say(w("readingPart"));
   try {
     const found = await invoke<boolean>("read_area", { id, corners: [box.x0, box.y0, box.x1, box.y1], block, reader });
-    if (!found) return toast(w("nothingRead"));
+    if (!found) return toast(w("noTextThere"));
   } finally {
     say(null);
   }

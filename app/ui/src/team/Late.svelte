@@ -7,7 +7,7 @@
   import { lookAgain } from "../review/checks.ts";
   import type { Line } from "../review/spots.ts";
   import { r, reload, type Page } from "../review/state.svelte.ts";
-  import { refreshTeam, t } from "./team.svelte.ts";
+  import { closed, refreshTeam, t } from "./team.svelte.ts";
 
   let { id }: { id: number } = $props();
   // svelte-ignore state_referenced_locally (the panel is made anew for another one)
@@ -26,6 +26,8 @@
     await reload();
     lookAgain([page]);
   });
+  /** Why it cannot be taken now, such as somebody working on the page. */
+  const busy = $derived(closed(page));
   const differs = (line: Line, others: Line[]) => !others.some((o) => o.text === line.text);
 </script>
 
@@ -38,7 +40,8 @@
       {/each}
     </div>
     <footer>
-      <button class="main" onclick={() => settle(true)}>{w("lateTake")}</button>
+      {#if busy}<span class="soft">{busy}</span>{/if}
+      <button class="main" disabled={Boolean(busy)} onclick={() => settle(true)}>{w("lateTake")}</button>
       <button onclick={() => settle(false)}>{w("lateDrop")}</button>
     </footer>
   {/if}

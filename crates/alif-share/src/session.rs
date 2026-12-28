@@ -664,12 +664,18 @@ impl Work {
             heads.iter().for_each(|h| drop(view.heads.insert(h.page, h.clone())));
             (view.you, view.ahead)
         };
+        let mut marked = Vec::new();
         for head in heads {
             let mine = head.hold.filter(|h| Some(h.by) == you).map_or(0, |h| h.until + ahead);
             if mine == 0 && self.reading.remove(&head.page) {
                 self.project.unwant(head.page)?;
             }
-            self.project.set_head(head.page, &serde_json::to_string(&head)?, mine, !head.reviews.is_empty())?;
+            if self.project.set_head(head.page, &serde_json::to_string(&head)?, mine, !head.reviews.is_empty())? {
+                marked.push(head.page);
+            }
+        }
+        if !marked.is_empty() {
+            (self.tell)(Event::Pages(marked));
         }
         (self.tell)(Event::View);
         Ok(())

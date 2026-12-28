@@ -54,7 +54,12 @@ fn the_same_file_gives_the_same_pictures() {
     let mine = dir.path().join("كتابي.pdf");
     std::fs::copy(&file, &mine).unwrap();
     assert!(give_files(&mut b, std::slice::from_ref(&mine)).unwrap().is_empty());
-    assert!(has_work(&b).unwrap());
+    // It is not asked for again while its pages are drawn, only when it is gone before that.
+    assert!(has_work(&b).unwrap() && needed_files(&b).unwrap().is_empty());
+    let away = dir.path().join("away.pdf");
+    std::fs::rename(&mine, &away).unwrap();
+    assert_eq!(needed_files(&b).unwrap(), needed);
+    std::fs::rename(&away, &mine).unwrap();
     assert!(use_given(&mut b, &runtime, &mut go).unwrap());
     assert!(needed_files(&b).unwrap().is_empty() && !has_work(&b).unwrap());
     for &id in &ids {

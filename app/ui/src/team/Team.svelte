@@ -63,6 +63,7 @@
           <span class="soft">{w("teamInvitation")}</span>
           <div class="key"><input readonly dir="ltr" aria-label={w("teamInvitation")} value={t.team.invitation} onfocus={(e) => e.currentTarget.select()}><button onclick={() => copy(t.team!.invitation!)}><Copy />{w("copyIt")}</button></div>
         </div>
+        {#if t.team.how === "near" && people().length < 2}<p class="soft">{w("shareNearHow")}</p>{/if}
         <button class="link" onclick={() => (sure = { text: w("newInvitationSure"), yes: w("newInvitation"), run: newInvitation })}>{w("newInvitation")}</button>
       </section>
     {/if}

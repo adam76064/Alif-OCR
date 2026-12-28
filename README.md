@@ -150,7 +150,7 @@ Several people can correct one book at the same time. Open it, press "Share" and
 | My Cloudflare account | On a small service in your own free Cloudflare account, so others can work while your computer is off |
 
 With the first two, others can work together while your computer is on and the app is open. Windows can ask once whether
-Alif-OCR may use the network: allow it. For Cloudflare the app opens the page where you make a token, and sets the
+Alif-OCR may use the network: allow it, or nobody can join. For Cloudflare the app opens the page where you make a token, and sets the
 service up with it. The token is used once and not kept.
 
 The others press "Join a team" in the library, and you let each of them in. Only the text of the pages is shared, with the pictures

@@ -443,6 +443,7 @@ pub fn join_team(
         let folder = books_folder(&app)?;
         std::fs::create_dir_all(&folder).with_context(|| format!("cannot make the folder {}", folder.display()))?;
         let path = free_name(&folder, &file_name(&invitation.title));
+        let near = matches!(invitation.place, Place::Computer { online: false, .. });
         Project::create(&path, &invitation.title)?;
         let kept = Kept {
             path: path.clone(),
@@ -464,6 +465,10 @@ pub fn join_team(
                 change_all(&app, |all| all.remove(&room))?;
             }
             let _ = std::fs::remove_file(&path);
+            // The code was heard on the network, but the way in is closed.
+            if near && matches!(e.downcast_ref(), Some(Fail::Offline)) {
+                return Err(anyhow!("the leader's computer does not answer. Its firewall may block Alif-OCR"));
+            }
             return Err(e);
         }
         Ok(path)

@@ -55,6 +55,7 @@
       <button type="button" role="radio" aria-checked={at === id} onclick={() => (at = id)}><Icon /><strong>{w(`share_${id}`)}</strong><span class="soft">{w(`shareMore_${id}`)}</span></button>
     {/each}
   </div>
+  {#if at === "near"}<p class="soft">{w("shareNearHow")}</p>{/if}
   {#if at === "online"}<p class="soft">{w("shareOnlineHow")}</p>{/if}
   {#if at === "cloud"}
     <p class="soft">{w("cloudHow")}</p>

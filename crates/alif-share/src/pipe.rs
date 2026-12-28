@@ -184,7 +184,7 @@ pub async fn find(code: &str) -> Result<EndpointAddr> {
     };
     let found = tokio::time::timeout(Duration::from_secs(12), look).await.ok().flatten();
     endpoint.close().await;
-    found.context("nobody on this network shows this code")
+    found.context("nobody on this network shows this code. The firewall of the leader's computer may block Alif-OCR")
 }
 
 pub async fn connect(at: &EndpointAddr, online: bool, relay: Option<&str>) -> Result<Pipe> {

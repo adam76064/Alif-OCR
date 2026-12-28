@@ -21,9 +21,14 @@ pub struct Needed {
 
 /// The files a person has to give before every page has its picture.
 pub fn needed_files(project: &Project) -> Result<Vec<Needed>> {
+    let given = given(project)?;
     let mut files: BTreeMap<String, Needed> = BTreeMap::new();
     for blank in project.blanks()? {
         let source = blank.source;
+        // Its pages are being drawn.
+        if given.iter().any(|(path, mark)| *mark == source.file && path.is_file()) {
+            continue;
+        }
         files.entry(source.file).or_insert(Needed { name: source.name, pages: 0 }).pages += 1;
     }
     Ok(files.into_values().collect())
@@ -71,8 +76,13 @@ pub fn has_work(project: &Project) -> Result<bool> {
 /// book is. Returns `false` if it was stopped.
 pub fn use_given(project: &mut Project, runtime: &Path, progress: Progress) -> Result<bool> {
     for (path, mark) in given(project)? {
-        // Files that were moved are asked for again.
-        if !path.is_file() || fingerprint(&path)? != mark {
+        // Files that were moved or changed are asked for again.
+        if !path.is_file() {
+            continue;
+        }
+        if fingerprint(&path)? != mark {
+            let rest: Vec<_> = given(project)?.into_iter().filter(|(_, m)| *m != mark).collect();
+            project.set_note(GIVEN, Some(&serde_json::to_string(&rest)?))?;
             continue;
         }
         if !fill(project, &path, &mark, runtime, progress)? || !recognize(project, &path, &mark, runtime, progress)? {

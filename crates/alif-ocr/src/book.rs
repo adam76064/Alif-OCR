@@ -463,16 +463,18 @@ fn better_turn(
     let shape = project.shape(id)?;
     // A service is not asked twice, and only the leader of a team changes pages.
     let own = matches!(reader, Reader::Offline | Reader::ScreenAi) && project.team()?.is_none();
-    if sure > UNSURE || !own || (shape.turn, shape.part_turn) != (0, 0) {
+    // Pages on their side often give nothing, or a few stray signs the reader can be sure of.
+    let few = letters < 40;
+    if (sure > UNSURE && !few) || !own || (shape.turn, shape.part_turn) != (0, 0) {
         return Ok(0);
     }
     let sideways = project.pages()?.iter().any(|p| p.id == id && p.sideways);
-    let turns: &[u8] = match (sideways, letters) {
+    let turns: &[u8] = match (sideways, few) {
         (true, _) => &[1, 3],
-        (false, 0) => &[],
-        (false, _) => &[2],
+        (false, true) => &[1, 3, 2],
+        (false, false) => &[2],
     };
-    let mut best = (sure + 0.15, 0);
+    let mut best = (if few { UNSURE } else { sure + 0.15 }, 0);
     for &turn in turns {
         let turned = match turn {
             1 => image::imageops::rotate90(image),
@@ -482,7 +484,7 @@ fn better_turn(
         let (width, height) = turned.dimensions();
         let middle = image::imageops::crop_imm(&turned, 0, height / 4, width, height / 2).to_image();
         let (sure, letters) = sureness(&read(reader, &middle)?.1);
-        if letters >= 40 && sure > UNSURE && sure > best.0 {
+        if letters >= 40 && sure > best.0.max(UNSURE) {
             best = (sure, turn);
         }
     }
@@ -646,7 +648,10 @@ mod tests {
                 other.set_shapes(&[(id, half)]).unwrap();
             }
             seen.push((image.height(), image.get_pixel(5, 5).0[0]));
-            fake(reader, image)
+            // Enough text that the page is not tried the other way up.
+            let (name, mut page) = fake(reader, image)?;
+            page.lines.push(Line::new(BBox { x0: 0., y0: 0., x1: 90., y1: 20. }, "ك".repeat(50)));
+            Ok((name, page))
         };
         assert!(read_waiting(&mut project, &mut read, &mut |_, _| true).unwrap());
         // The reader sees the paper as it is, and the book has it white.
@@ -684,6 +689,32 @@ mod tests {
         assert!(ids.iter().all(|&id| project.page(id).unwrap().lines[0].confidence > 0.9));
         // The first page as it was, its middle turned, and the turned page; the second page once.
         assert_eq!(reads, 4);
+    }
+
+    #[test]
+    fn a_page_on_its_side_is_turned_when_hardly_a_sign_is_found() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut project = Project::create(&dir.path().join("a.alif"), "x").unwrap();
+        // The first page lies on its side, the second has only a short title and lies right.
+        for (width, height) in [(200, 100), (100, 300)] {
+            let page = encode(&GrayImage::from_pixel(width, height, Luma([255]))).unwrap();
+            project.add_page(&page.image, page.width, page.height, Reader::Offline).unwrap();
+        }
+        let mut read = |_: Reader, image: &GrayImage| {
+            let (width, height) = image.dimensions();
+            let text = match (width, height) {
+                (100, 100 | 200) => "ك".repeat(50),
+                (100, 300) => "باب".into(),
+                _ => "۞".into(),
+            };
+            let mut line = Line::new(BBox { x0: 0., y0: 0., x1: 90., y1: 20. }, text);
+            line.confidence = 0.98;
+            Ok(("fake".into(), Page { index: 0, width, height, lines: vec![line] }))
+        };
+        assert!(read_waiting(&mut project, &mut read, &mut |_, _| true).unwrap());
+        let ids: Vec<i64> = project.pages().unwrap().iter().map(|p| p.id).collect();
+        assert_eq!(ids.iter().map(|&id| project.shape(id).unwrap().turn).collect::<Vec<_>>(), [1, 0]);
+        assert_eq!(project.page(ids[0]).unwrap().lines[0].text.chars().count(), 50);
     }
 
     #[test]

@@ -191,6 +191,7 @@ fn work_goes_on_without_a_connection_and_comes_together_again() {
     until("both to notice", || sara.is(Standing::Offline) && omar.is(Standing::Offline));
     assert_eq!(sara.session.hold(&[pages[2]], false), Err(Fail::Offline));
     sara.write(pages[0], "بلا اتصال").unwrap();
+    until("the window to say that work waits", || sara.session.view().unsent == 1);
     sara.session.stop();
     // The leader starts the app again, with the same key at another port.
     team.leader.session.stop();
@@ -229,6 +230,9 @@ fn a_lost_leader_is_found_again() {
     until("her to notice", || sara.is(Standing::Offline));
     sara.write(page, "بلا اتصال").unwrap();
     team.leader.session.stop();
+    // Long enough for her to be in the middle of a try that nobody answers.
+    std::thread::sleep(std::time::Duration::from_secs(14));
+    let back = std::time::Instant::now();
     team.host = Arc::new(runtime().block_on(Host::start(&team.leader.path, &team.kind)).unwrap());
     until("the change to arrive", || {
         team.leader.texts(page)[0] == "بلا اتصال" || {
@@ -239,6 +243,8 @@ fn a_lost_leader_is_found_again() {
             false
         }
     });
+    let took = back.elapsed().as_secs();
+    assert!(took < 12, "it took {took} seconds");
 }
 
 #[test]

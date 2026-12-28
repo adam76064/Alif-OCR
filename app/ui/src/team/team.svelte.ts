@@ -91,6 +91,12 @@ export const wantsSecond = (page: number) => {
   return Boolean(now && now.you !== null && found.length && found.length < now.about.reviews && !found.includes(now.you));
 };
 
+/** Whether everybody who has to check a page found it right. */
+export const isChecked = (page: { id: number; done: boolean }) => {
+  const found = reviewsOf(page.id).length;
+  return page.done && !(found && found < (view()?.about.reviews ?? 1));
+};
+
 // ---- following it
 
 let asked = 0;

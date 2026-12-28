@@ -300,6 +300,7 @@ impl Work {
         loop {
             let connect = open(&way, matches!(self.first, First::Found { .. }));
             tokio::pin!(connect);
+            let mut tick = tokio::time::interval(Duration::from_secs(1));
             // The person can go on asking meanwhile, and is told at once that there is no connection.
             let pipe = loop {
                 tokio::select! {
@@ -308,6 +309,7 @@ impl Work {
                         Some(order) => self.without_connection(order),
                         None => return,
                     },
+                    _ = tick.tick() => self.count(),
                 }
             };
             match pipe {
@@ -334,12 +336,15 @@ impl Work {
                 return;
             }
             let until = tokio::time::Instant::now() + Duration::from_secs(pause);
-            pause = (pause * 2).min(30);
+            pause = (pause * 2).min(10);
             loop {
-                match tokio::time::timeout_at(until, orders.recv()).await {
-                    Ok(Some(order)) => self.without_connection(order),
-                    Ok(None) => return,
-                    Err(_) => break,
+                tokio::select! {
+                    order = orders.recv() => match order {
+                        Some(order) => self.without_connection(order),
+                        None => return,
+                    },
+                    _ = tick.tick() => self.count(),
+                    _ = tokio::time::sleep_until(until) => break,
                 }
             }
         }
@@ -506,11 +511,22 @@ impl Work {
                 self.lead()?;
             }
         }
-        if self.last_view != unsent.len() {
-            self.last_view = unsent.len();
-            self.show(|v| v.unsent = unsent.len());
-        }
+        self.waits(unsent.len());
         Ok(())
+    }
+
+    /// Tells how much waits to be sent while there is no connection.
+    fn count(&mut self) {
+        if let Ok(unsent) = self.project.unsent() {
+            self.waits(unsent.len());
+        }
+    }
+
+    fn waits(&mut self, unsent: usize) {
+        if self.last_view != unsent {
+            self.last_view = unsent;
+            self.show(|v| v.unsent = unsent);
+        }
     }
 
     /// What the leader's app does for the whole book.

@@ -8,7 +8,7 @@ import { PICTURES } from "../files.ts";
 import { p } from "../pages/state.svelte.ts";
 import { around, inTable, isPicture, type Box, type Line } from "./spots.ts";
 import { at, blockOf, changes, goTo, info, inTurn, lineNow, linesOf, longer, r, reload, saveTyping, say, show, spots, sync, type BookInfo, type Copied } from "./state.svelte.ts";
-import { ask as askTeam, closed, isTaken, refreshTeam, wantsSecond } from "../team/team.svelte.ts";
+import { ask as askTeam, closed, isChecked, isTaken, refreshTeam, reviewsOf, view, wantsSecond } from "../team/team.svelte.ts";
 import { lookAgain } from "./checks.ts";
 
 const panel = (id: string) => document.getElementById(id);
@@ -225,6 +225,8 @@ export const settle = inTurn((name: string) => change("settle_finding", { id: r.
 export const setDone = inTurn(async (done: boolean) => {
   await saveTyping();
   const { id } = r.page!;
+  // Whether no other person has to check this page after this one.
+  const last = reviewsOf(id).length + 1 >= (view()?.about.reviews ?? 1);
   if (done && wantsSecond(id)) {
     // It was found right by somebody already, so only the name is added.
     await askTeam({ mark: { page: id, done } });
@@ -238,7 +240,7 @@ export const setDone = inTurn(async (done: boolean) => {
   const here = at();
   const next = [...pages.slice(here + 1), ...pages.slice(0, here)].find((p) => (!p.done || wantsSecond(p.id)) && !isTaken(p.id));
   if (next) await show(next.id);
-  else toast(w(pages.every((p) => p.done || p.id === id) ? "allChecked" : "allYours"));
+  else toast(w(pages.every((p) => (p.id === id ? last : isChecked(p))) ? "allChecked" : "allYours"));
 });
 
 /** Splits the chosen line before the word the cursor is in. */

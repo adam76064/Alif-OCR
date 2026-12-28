@@ -32,14 +32,14 @@
   import { spots } from "./state.svelte.ts";
   import Strip from "./Strip.svelte";
   import { invoke } from "@tauri-apps/api/core";
-  import { closed, nameOfMember, reviewsOf, t, view, wantsSecond } from "../team/team.svelte.ts";
+  import { closed, isChecked, nameOfMember, reviewsOf, t, view, wantsSecond } from "../team/team.svelte.ts";
   import Text from "./Text.svelte";
   import Waiting from "./Waiting.svelte";
 
   const VIEWS = $derived([["side", Columns2, w("viewSide")], ["lines", Rows3, w("viewLines")], ["words", CaseSensitive, w("viewWords")]] as const);
   const here = $derived(at());
   const pages = $derived(r.book?.pages ?? []);
-  const checked = $derived(pages.filter((p) => p.done).length);
+  const checked = $derived(pages.filter(isChecked).length);
   const left = $derived(doubtsLeft());
   // Words are what this page looks different in, so their turning is told like a key in both directions.
   const rtl = $derived(app.settings.language === "ar");

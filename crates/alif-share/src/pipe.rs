@@ -12,6 +12,7 @@ use iroh_mdns_address_lookup::{DiscoveryEvent, MdnsAddressLookup};
 use sha2::{Digest, Sha256};
 use std::time::Duration;
 use tokio::sync::mpsc;
+use tokio::task::JoinSet;
 use tokio_tungstenite::tungstenite::{self, client::IntoClientRequest, Message};
 
 /// The language of this app on a direct connection.
@@ -190,9 +191,27 @@ pub async fn find(code: &str) -> Result<EndpointAddr> {
 pub async fn connect(at: &EndpointAddr, online: bool, relay: Option<&str>) -> Result<Pipe> {
     let endpoint = endpoint(None, online, relay, None).await?;
     let connect = async {
-        let connection = endpoint.connect(at.clone(), ALPN).await?;
-        let (send, receive) = connection.open_bi().await?;
-        anyhow::Ok((connection, send, receive))
+        // A try that began before the leader was there goes on calling the old address, less and less often. So a
+        // fresh one starts beside it every few seconds, and the first that gets through counts.
+        let mut tries = JoinSet::new();
+        let mut fresh = tokio::time::interval(Duration::from_secs(4));
+        loop {
+            tokio::select! {
+                _ = fresh.tick() => {
+                    let (endpoint, at) = (endpoint.clone(), at.clone());
+                    tries.spawn(async move {
+                        let connection = endpoint.connect(at, ALPN).await?;
+                        let (send, receive) = connection.open_bi().await?;
+                        anyhow::Ok((connection, send, receive))
+                    });
+                }
+                Some(done) = tries.join_next() => match done? {
+                    Err(e) if tries.is_empty() => return Err(e),
+                    Err(_) => {}
+                    good => return good,
+                },
+            }
+        }
     };
     match tokio::time::timeout(Duration::from_secs(30), connect).await.context("no answer") {
         Ok(Ok((connection, send, receive))) => Ok(direct(connection, send, receive, Some(endpoint))),

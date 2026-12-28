@@ -251,6 +251,16 @@ fn read(
     for p in list.iter().filter(|p| p.error.is_some()) {
         eprintln!("Page {} was not read: {}", p.position + 1, p.error.as_deref().unwrap_or_default());
     }
+    for p in list.iter().filter(|p| p.error.is_none()) {
+        let number = p.position + 1;
+        if (p.shape.turn, p.shape.part_turn) != (0, 0) {
+            eprintln!("Page {number} did not lie the right way up and was turned.");
+        }
+        if project.page(p.id)?.lines.iter().all(|l| l.text.trim().is_empty()) {
+            let why = if p.sideways { " It seems to lie on its side." } else { "" };
+            eprintln!("No text was found on page {number}.{why}");
+        }
+    }
     println!("Saved {}", output.display());
     Ok(())
 }

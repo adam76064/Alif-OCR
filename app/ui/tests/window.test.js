@@ -38,3 +38,9 @@ test("every word the window asks for is there", () => {
   const missing = files.flatMap((name) => [...readFileSync(new URL(name.replaceAll("\\", "/"), src), "utf8").matchAll(/\bw\("(\w+)"/g)].map((m) => m[1]).filter((word) => !(word in WORDS.en)));
   assert.deepEqual(missing, []);
 });
+
+test("no class has its place set in two parts of the style sheet, as one screen would spoil another", () => {
+  const css = readFileSync(new URL("../src/style.css", import.meta.url), "utf8").replace(/@media[^{]*\{(?:[^{}]*\{[^{}]*\})*[^{}]*\}/g, "");
+  const seen = [...css.matchAll(/^(\.[\w-]+) \{([^}]*)\}/gm)].filter((m) => /(^|[\s;])(display|max-width|margin|position):/.test(m[2])).map((m) => m[1]);
+  assert.deepEqual(seen.filter((name, i) => seen.indexOf(name) !== i), []);
+});

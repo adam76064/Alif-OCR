@@ -534,6 +534,19 @@ fn copied_picture() -> Result<NewPage> {
     alif_ocr::better_copied(copied.width as u32, copied.height as u32, copied.bytes.into_owned())
 }
 
+/// Text that was copied, here or in another program. The window may not look by itself.
+#[derive(Serialize)]
+struct CopiedText {
+    html: Option<String>,
+    text: Option<String>,
+}
+
+#[tauri::command(async)]
+fn copied_text() -> CopiedText {
+    let Ok(mut clipboard) = arboard::Clipboard::new() else { return CopiedText { html: None, text: None } };
+    CopiedText { html: clipboard.get().html().ok(), text: clipboard.get_text().ok() }
+}
+
 /// What is known of a copied picture before it is used.
 #[derive(Serialize)]
 struct Copied {
@@ -806,6 +819,7 @@ fn main() {
             search_picture,
             better_picture,
             look_at_copied,
+            copied_text,
             picture_as_printed,
             describe,
             hadiths,

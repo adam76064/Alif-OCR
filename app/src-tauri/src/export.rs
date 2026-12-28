@@ -43,8 +43,9 @@ pub fn book_text(app: AppHandle, state: State<App>) -> Answer<BookText> {
 }
 
 /// Keeps the text as the person changed it. Without one, the text of the pages counts again.
+/// Tells whether something changed on the pages too.
 #[tauri::command(async)]
-pub fn save_text(app: State<App>, flow: Option<Flow>) -> Answer<()> {
+pub fn save_text(app: State<App>, flow: Option<Flow>) -> Answer<bool> {
     app.with(|b| b.project.set_flow(flow.as_ref()))
 }
 

@@ -5,6 +5,8 @@
   import { attach } from "./consent.js";
 
   onMount(attach);
+  import Describe from "./Describe.svelte";
+  import { asked } from "./describe.svelte.ts";
 </script>
 
 <dialog id="lens" aria-labelledby="lens-title" aria-describedby="lens-text">
@@ -104,3 +106,4 @@
     </div>
   </form>
 </dialog>
+{#if asked.now}{#key asked.now}<Describe />{/key}{/if}

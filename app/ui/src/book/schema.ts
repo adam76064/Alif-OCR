@@ -50,11 +50,17 @@ const nodes: Record<string, NodeSpec> = {
     content: "table_row+",
     tableRole: "table",
     isolating: true,
-    attrs: { rtl: { default: true }, widths: { default: [] }, starts: { default: null } },
-    parseDOM: [{ tag: "table" }],
+    attrs: { rtl: { default: true }, widths: { default: [] }, header: { default: false }, starts: { default: null } },
+    parseDOM: [{
+      tag: "table",
+      getAttrs: (dom) => {
+        const first = [...((dom as HTMLTableElement).rows[0]?.cells ?? [])];
+        return { rtl: dom.dir !== "ltr", header: dom.dataset.header !== undefined || (first.length > 0 && first.every((c) => c.tagName === "TH")) };
+      },
+    }],
     toDOM: (node) => {
       const cols = node.attrs.widths.map((w: number) => ["col", { style: `width: ${(w * 100).toFixed(1)}%` }]);
-      return ["table", { class: "b", dir: node.attrs.rtl ? "rtl" : "ltr", ...begins(node) }, ["colgroup", ...cols], ["tbody", 0]] as DOMOutputSpec;
+      return ["table", { class: "b", dir: node.attrs.rtl ? "rtl" : "ltr", ...(node.attrs.header && { "data-header": "" }), ...begins(node) }, ["colgroup", ...cols], ["tbody", 0]] as DOMOutputSpec;
     },
   },
   table_row: { content: "table_cell*", tableRole: "row", parseDOM: [{ tag: "tr" }], toDOM: () => ["tr", 0] },
@@ -69,8 +75,8 @@ const nodes: Record<string, NodeSpec> = {
   picture: {
     group: "block",
     draggable: true,
-    attrs: { page: {}, place: {}, better: { default: null }, width: {}, shape: {}, starts: { default: null } },
-    toDOM: (node) => ["figure", { class: "b", ...begins(node) }, ["img", { src: pictureAt(node), alt: "", style: `width: ${node.attrs.width * 100}%; aspect-ratio: ${1 / node.attrs.shape}` }]],
+    attrs: { page: {}, place: {}, better: { default: null }, line: { default: null }, description: { default: null }, width: {}, shape: {}, starts: { default: null } },
+    toDOM: (node) => ["figure", { class: "b", ...begins(node) }, ["button", { class: "says", "data-says": saysOf(node.attrs.description), type: "button", tabindex: "-1", contenteditable: "false" }], ["img", { src: pictureAt(node), alt: node.attrs.description?.text ?? "", style: `width: ${node.attrs.width * 100}%; aspect-ratio: ${1 / node.attrs.shape}` }]],
   },
   page_break: { group: "block", parseDOM: [{ tag: "hr" }], toDOM: () => ["hr", { class: "b" }] },
   text: { group: "inline" },
@@ -103,6 +109,10 @@ const marks: Record<string, MarkSpec> = {
   size: { attrs: { size: {} }, parseDOM: [{ tag: "span[data-size]", getAttrs: (dom) => ({ size: Number(dom.dataset.size) }) }], toDOM: ({ attrs: { size } }) => ["span", { "data-size": String(size), style: `font-size: calc(${size}pt * var(--s, 1))` }, 0] },
   font: { attrs: { font: {} }, parseDOM: [{ tag: "span[data-font]", getAttrs: (dom) => ({ font: dom.dataset.font }) }], toDOM: ({ attrs: { font } }) => ["span", { "data-font": font, style: `font-family: ${JSON.stringify(font)}` }, 0] },
 };
+
+/** What a picture shows, for people who cannot see it. Decoration needs no words. */
+export type Description = { text: string; decoration: boolean };
+export const saysOf = (d: Description | null) => (!d ? "none" : d.decoration ? "decoration" : "done");
 
 /** Where the picture of a node is. The screen that shows the book gives it. */
 let pictureAt: (node: Node) => string = () => "";

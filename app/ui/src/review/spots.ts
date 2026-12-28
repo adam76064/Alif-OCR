@@ -18,6 +18,8 @@ export type Line = {
   vowelled: boolean;
   cell: { table: number; row: number; col: number; rows: number; cols: number } | null;
   better: { id: number; width: number; height: number } | null;
+  /** What a picture shows, for people who cannot see it. */
+  description: { text: string; decoration: boolean } | null;
   /** Where each word of `ocr_text` begins and ends across the page. Empty when nobody knows. */
   words: [number, number][];
 };

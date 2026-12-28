@@ -30,21 +30,25 @@ impl Project {
     }
 
     /// Keeps the text as the person changed it; without one, it is made from the pages again.
-    /// What it says about pictures is kept with their pages.
-    pub fn set_flow(&mut self, flow: Option<&Flow>) -> Result<()> {
-        let Some(flow) = flow else { return self.set_note(FLOW, None) };
+    /// What it says about pictures is kept with their pages. Tells whether that changed anything there.
+    pub fn set_flow(&mut self, flow: Option<&Flow>) -> Result<bool> {
+        let Some(flow) = flow else {
+            self.set_note(FLOW, None)?;
+            return Ok(false);
+        };
         let mut flow = flow.clone();
         for block in &mut flow.content {
             if let Block::Picture { attrs } = block {
                 attrs.description = attrs.description.take().and_then(Description::checked);
             }
         }
-        self.keep_descriptions(&flow)?;
-        self.set_note(FLOW, Some(&serde_json::to_string(&flow)?))
+        let kept = self.keep_descriptions(&flow)?;
+        self.set_note(FLOW, Some(&serde_json::to_string(&flow)?))?;
+        Ok(kept)
     }
 
-    fn keep_descriptions(&mut self, flow: &Flow) -> Result<()> {
-        let Some(base) = self.note(FLOW_BASE)? else { return Ok(()) };
+    fn keep_descriptions(&mut self, flow: &Flow) -> Result<bool> {
+        let Some(base) = self.note(FLOW_BASE)? else { return Ok(false) };
         let mut base: Flow = serde_json::from_str(&base)?;
         let mut kept = false;
         for new in pictures(flow) {
@@ -66,7 +70,7 @@ impl Project {
         if kept {
             self.set_note(FLOW_BASE, Some(&serde_json::to_string(&base)?))?;
         }
-        Ok(())
+        Ok(kept)
     }
 
     /// Whether a person changed the text on the book screen.

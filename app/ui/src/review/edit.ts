@@ -2,12 +2,13 @@
 
 import { invoke } from "@tauri-apps/api/core";
 import * as dialog from "@tauri-apps/plugin-dialog";
-import { app, toast, w, type Reader } from "../app.svelte.ts";
+import { app, guard, toast, w, type Reader } from "../app.svelte.ts";
 import { agreeTo, ask } from "../consent.js";
+import { ask as describe } from "../describe.svelte.ts";
 import { PICTURES } from "../files.ts";
 import { p } from "../pages/state.svelte.ts";
 import { around, inTable, isPicture, type Box, type Line } from "./spots.ts";
-import { at, blockOf, changes, goTo, info, inTurn, lineNow, linesOf, longer, r, reload, saveTyping, say, show, spots, sync, type BookInfo, type Copied } from "./state.svelte.ts";
+import { at, blockOf, changes, goTo, info, inTurn, lineNow, linesOf, longer, ownPicture, partOf, r, reload, saveTyping, say, show, spots, sync, type BookInfo, type Copied } from "./state.svelte.ts";
 import { ask as askTeam, closed, isChecked, isTaken, refreshTeam, reviewsOf, view, wantsSecond } from "../team/team.svelte.ts";
 import { lookAgain } from "./checks.ts";
 
@@ -212,6 +213,12 @@ export const pictureFromFile = inTurn(async (id: number) => {
   const file = await dialog.open({ filters: [{ name: w("picture"), extensions: PICTURES }] });
   if (file) await change("better_picture", { id, file });
 });
+export const describePicture = guard(async ({ id, bbox, better, description }: Line) => {
+  const page = r.page!.id;
+  const said = await describe({ picture: better ? ownPicture(better.id) : partOf(page, bbox), now: description });
+  if (said && r.page?.id === page) await setDescription(id, said.description);
+});
+const setDescription = inTurn((id: number, description: Line["description"]) => change("describe", { id, description }));
 export const pictureAsPrinted = inTurn((id: number) => change("picture_as_printed", { id }));
 
 // ---- what was found

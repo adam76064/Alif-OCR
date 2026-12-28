@@ -3,10 +3,10 @@
 import { chainCommands, createParagraphNear, deleteSelection, exitCode, joinBackward, liftEmptyBlock, newlineInCode, selectNodeBackward, splitBlockAs, toggleMark } from "prosemirror-commands";
 import { Fragment, type Node } from "prosemirror-model";
 import { NodeSelection, Selection, TextSelection, type Command, type EditorState } from "prosemirror-state";
-import { isInTable } from "prosemirror-tables";
-import { schema, TITLES } from "./schema.ts";
+import { findTable, isInTable } from "prosemirror-tables";
+import { schema, TITLES, type Description } from "./schema.ts";
 
-const { paragraph, verse, half, table, table_row, table_cell, page_break, note } = schema.nodes;
+const { paragraph, verse, half, table, table_row, table_cell, page_break, note, picture } = schema.nodes;
 
 /** The paragraphs and verses that are chosen, with their places. */
 function chosen(state: EditorState): { node: Node; pos: number }[] {
@@ -143,6 +143,42 @@ export const addBreak: Command = chainCommands(exitCode, (state, dispatch) => {
 export const setWidth = (pos: number, width: number): Command => (state, dispatch) => {
   const tr = state.tr.setNodeAttribute(pos, "width", width);
   dispatch?.(tr.setSelection(NodeSelection.create(tr.doc, pos)));
+  return true;
+};
+
+/** Changes the table the cursor is in: its direction, or whether its first row is a header. */
+export const setTable = (name: "rtl" | "header", value: boolean): Command => (state, dispatch) => {
+  const found = findTable(state.selection.$from);
+  if (!found) return false;
+  dispatch?.(state.tr.setNodeAttribute(found.pos, name, value));
+  return true;
+};
+
+/** Every picture in the text that was made from this line of a page, as one can be there twice. */
+export function sameLine(doc: Node, line: number): number[] {
+  const out: number[] = [];
+  doc.forEach((node, pos) => void (node.type === picture && node.attrs.line === line && out.push(pos)));
+  return out;
+}
+
+/** Says what the picture at a place shows. */
+export const describe = (pos: number, description: Description | null): Command => (state, dispatch) => {
+  const { line } = state.doc.nodeAt(pos)!.attrs;
+  const all = line === null ? [pos] : sameLine(state.doc, line);
+  dispatch?.(all.reduce((tr, at) => tr.setNodeAttribute(at, "description", description), state.tr));
+  return true;
+};
+
+/** Takes away the thing that begins at a place: a picture or the mark of a footnote. */
+export const removeAt = (pos: number): Command => (state, dispatch) => {
+  const node = state.doc.nodeAt(pos);
+  if (!node) return false;
+  if (!dispatch) return true;
+  const { tr } = state;
+  // The book needs something to write in.
+  if (state.doc.childCount === 1 && node === state.doc.firstChild) tr.replaceWith(pos, pos + node.nodeSize, paragraph.create());
+  else tr.delete(pos, pos + node.nodeSize);
+  dispatch(tr.setSelection(Selection.near(tr.doc.resolve(Math.min(pos, tr.doc.content.size)))));
   return true;
 };
 

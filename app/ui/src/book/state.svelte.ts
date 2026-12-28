@@ -3,8 +3,9 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { Node } from "prosemirror-model";
 import type { EditorView } from "prosemirror-view";
+import type { Component } from "svelte";
 import { app, guard } from "../app.svelte.ts";
-import type { PageInfo } from "../review/state.svelte.ts";
+import { reload, type PageInfo } from "../review/state.svelte.ts";
 import type { Look } from "./look.ts";
 import { TITLES } from "./schema.ts";
 
@@ -25,6 +26,21 @@ export type Here = {
   redo: boolean;
 };
 
+/** One thing in a menu. `on` tells of those that can be on, and `one` that only one of them can. */
+export type Item = {
+  name: string;
+  icon?: Component;
+  keys?: string;
+  off?: boolean;
+  on?: boolean;
+  one?: boolean;
+  bad?: boolean;
+  items?: (Item | null)[];
+  run?: () => void;
+};
+/** A menu at a place in the window. Without an item there is a line. */
+export type Menu = { label: string; items: (Item | null)[]; x: number; y: number; byKey: boolean };
+
 // The font of a file when none is like the book.
 export const USUAL_FONT = "Times New Roman";
 const PAUSE = 1200; // ms without typing before the text is saved
@@ -38,6 +54,10 @@ class BookState {
   own = $state(false);
   /** The styles panel, where it has no place of its own. */
   open = $state(false);
+  /** The menu that a right click opened. */
+  menu = $state.raw<Menu | null>(null);
+  /** The pictures without a description are asked about when the screen is shown. */
+  describing = false;
 }
 
 export const b = new BookState();
@@ -60,7 +80,7 @@ export const loadFonts = guard(async () => {
 });
 
 export function forgetText() {
-  Object.assign(b, { text: null, look: null, fonts: null, heads: [], here: null, own: false, open: false });
+  Object.assign(b, { text: null, look: null, fonts: null, heads: [], here: null, own: false, open: false, menu: null });
 }
 
 /** The font of the text that has none of its own. */
@@ -91,8 +111,10 @@ export async function saveText() {
     clearTimeout(waiting.timer);
     const { doc } = waiting;
     waiting = null;
-    await invoke("save_text", { flow: doc.toJSON() });
+    // What pictures show is kept with their pages, which the review screen has to know.
+    const pages = await invoke<boolean>("save_text", { flow: doc.toJSON() });
     b.own = true;
+    if (pages) await reload();
   }
   if (look) {
     clearTimeout(look);

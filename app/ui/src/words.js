@@ -879,6 +879,7 @@ const PAIRS = {
   runningTitle: ["Title at the top of every page", "العنوان أعلى كل صفحة"],
   pageNumbers: ["Page numbers", "أرقام الصفحات"],
   notesByPage: ["Number footnotes anew on every page", "ترقيم الحواشي من جديد في كل صفحة"],
+  keyMenu: ["Book: the menu of what is at the cursor", "الكتاب: قائمة ما عند المؤشر"],
   keyStyles: ["Book: plain text or heading 1 to 3", "الكتاب: نص عادي أو عنوان 1 إلى 3"],
 
   // the export screen

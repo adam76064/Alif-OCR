@@ -119,4 +119,6 @@ export const KEYS: [string, string][] = [
   ["Ctrl Alt 0 – 3", "keyStyles"],
   ["Ctrl Alt F", "addNote"],
   ["Ctrl Enter", "addPageBreak"],
+  ["Shift F10", "keyMenu"],
+  ["Ctrl Shift V", "pastePlain"],
 ];

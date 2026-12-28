@@ -140,7 +140,11 @@ pub fn is_sideways(page: &RgbImage) -> bool {
     for b in blobs.iter().filter(|b| (b.width().max(b.height()) as f32) < 8.0 * letter) {
         // Nor does what stands at the edges.
         let inside = |at: usize, whole: usize| at * 16 > whole && at * 16 < 15 * whole;
-        if !inside(b.x0, ink.width) || !inside(b.x1, ink.width) || !inside(b.y0, ink.height) || !inside(b.y1, ink.height) {
+        if !inside(b.x0, ink.width)
+            || !inside(b.x1, ink.width)
+            || !inside(b.y0, ink.height)
+            || !inside(b.y1, ink.height)
+        {
             continue;
         }
         for i in b.pixels.iter().map(|i| *i as usize) {

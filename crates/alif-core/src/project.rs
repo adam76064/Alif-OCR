@@ -421,7 +421,8 @@ impl Project {
         for (id, role) in titles_among_headers(&pages) {
             tx.execute(
                 "UPDATE line SET role = ?2, starts_paragraph = 1 WHERE id = ?1
-                 AND touched < ?3",
+                 AND touched < ?3 AND page_id NOT IN
+                     (SELECT page_id FROM team_page WHERE COALESCE(head ->> '$.hold.by', 0) <> 0)",
                 params![id, role.as_str(), KIND_CHOSEN],
             )?;
         }
@@ -743,12 +744,7 @@ impl Project {
         self.do_step(scope, work, false)
     }
 
-    fn do_step(
-        &mut self,
-        scope: Scope,
-        work: impl FnOnce(&Connection) -> Result<()>,
-        checked: bool,
-    ) -> Result<()> {
+    fn do_step(&mut self, scope: Scope, work: impl FnOnce(&Connection) -> Result<()>, checked: bool) -> Result<()> {
         let tx = self.db.transaction()?;
         let before = scope.look(&tx)?;
         work(&tx)?;
@@ -1379,24 +1375,36 @@ mod tests {
     /// Takes from a book what later versions added, down to the given format.
     fn make_older(p: &Project, format: i64) {
         let added = [
-            (13, "DROP TRIGGER team_line_new; DROP TRIGGER team_line_changed; DROP TRIGGER team_line_gone;
+            (
+                13,
+                "DROP TRIGGER team_line_new; DROP TRIGGER team_line_changed; DROP TRIGGER team_line_gone;
                   DROP TRIGGER team_page_changed; DROP TRIGGER team_page_new; DROP TABLE team_page; DROP TABLE late;
-                  ALTER TABLE page DROP COLUMN source;"),
-            (12, "DROP INDEX page_list; DROP INDEX line_doubts; DROP TABLE scan;
+                  ALTER TABLE page DROP COLUMN source;",
+            ),
+            (
+                12,
+                "DROP INDEX page_list; DROP INDEX line_doubts; DROP TABLE scan;
                   ALTER TABLE page DROP COLUMN scan; ALTER TABLE page DROP COLUMN shape;
-                  ALTER TABLE page DROP COLUMN stale; ALTER TABLE page DROP COLUMN sideways;"),
-            (11, "ALTER TABLE line DROP COLUMN words; ALTER TABLE line DROP COLUMN touched;
+                  ALTER TABLE page DROP COLUMN stale; ALTER TABLE page DROP COLUMN sideways;",
+            ),
+            (
+                11,
+                "ALTER TABLE line DROP COLUMN words; ALTER TABLE line DROP COLUMN touched;
                   ALTER TABLE page DROP COLUMN done; ALTER TABLE page DROP COLUMN settled;
                   ALTER TABLE page DROP COLUMN thumb; DROP TABLE step;
                   CREATE TABLE edit (id INTEGER PRIMARY KEY, line_id INTEGER, old_text TEXT, old_reviewed INTEGER,
-                                     old_format TEXT, batch INTEGER, old_page TEXT);"),
+                                     old_format TEXT, batch INTEGER, old_page TEXT);",
+            ),
             (9, "ALTER TABLE line DROP COLUMN better; DROP TABLE picture;"),
             (8, "ALTER TABLE line DROP COLUMN vowelled;"),
             (7, "ALTER TABLE line DROP COLUMN guesses;"),
             (6, "ALTER TABLE page DROP COLUMN printed;"),
             (5, "ALTER TABLE line DROP COLUMN cell; ALTER TABLE edit DROP COLUMN old_page;"),
-            (4, "ALTER TABLE line DROP COLUMN align; ALTER TABLE line DROP COLUMN bold;
-                 ALTER TABLE edit DROP COLUMN old_format; ALTER TABLE edit DROP COLUMN batch;"),
+            (
+                4,
+                "ALTER TABLE line DROP COLUMN align; ALTER TABLE line DROP COLUMN bold;
+                 ALTER TABLE edit DROP COLUMN old_format; ALTER TABLE edit DROP COLUMN batch;",
+            ),
             (3, "ALTER TABLE page DROP COLUMN wanted;"),
             (2, "ALTER TABLE line DROP COLUMN doubts;"),
         ];

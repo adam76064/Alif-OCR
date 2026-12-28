@@ -170,12 +170,15 @@ impl Poems {
         let (index, entries, verses) = (number(0), number(1), number(2));
         let whole = entries.checked_mul(ENTRY as u64).and_then(|n| n.checked_add(index)?.checked_add(END as u64));
         ensure!(&end[24..] == MARK && whole == Some(size), BROKEN);
-        let mut poems =
-            Self { file: Mutex::new(file), index, entries: entries as usize, some_keys: Vec::new(), verses: verses as usize };
-        poems.some_keys = (0..poems.entries)
-            .step_by(STEP)
-            .map(|at| Ok(poems.entries_at(at, 1)?[0].0))
-            .collect::<Result<_>>()?;
+        let mut poems = Self {
+            file: Mutex::new(file),
+            index,
+            entries: entries as usize,
+            some_keys: Vec::new(),
+            verses: verses as usize,
+        };
+        poems.some_keys =
+            (0..poems.entries).step_by(STEP).map(|at| Ok(poems.entries_at(at, 1)?[0].0)).collect::<Result<_>>()?;
         Ok(poems)
     }
 
@@ -255,8 +258,11 @@ impl Poems {
                 .split_whitespace()
                 .map(|w| if vowelled { w.to_owned() } else { w.chars().filter(|c| !is_mark(*c)).collect() })
                 .collect();
-            let hashes = |words: &mut dyn Iterator<Item = &str>| words.map(|w| crate::hadith::hash(w).unwrap_or(0)).collect::<Vec<_>>();
-            let same = in_both(&hashes(&mut there.iter().map(String::as_str)), &hashes(&mut halves[i].split_whitespace()));
+            let hashes = |words: &mut dyn Iterator<Item = &str>| {
+                words.map(|w| crate::hadith::hash(w).unwrap_or(0)).collect::<Vec<_>>()
+            };
+            let same =
+                in_both(&hashes(&mut there.iter().map(String::as_str)), &hashes(&mut halves[i].split_whitespace()));
             there.into_iter().zip(same).collect::<Vec<_>>()
         };
         Ok(Some(FoundVerse {
@@ -343,7 +349,8 @@ mod tests {
             "وَتَعظُمُ في عَينِ الصَغيرِ صِغارُها *** وَتَصغُرُ في عَينِ العَظيمِ العَظائِمُ",
         ];
         let others = (0..3000).map(|i| {
-            let word: String = i.to_string().chars().map(|c| char::from_u32('ب' as u32 + c as u32 - 48).unwrap()).collect();
+            let word: String =
+                i.to_string().chars().map(|c| char::from_u32('ب' as u32 + c as u32 - 48).unwrap()).collect();
             Ok(Poem::new("شاعر", "", [format!("{word} بيت من الشعر {word}\tوهذا شطره الثاني {word}").as_str()]))
         });
         let poems = others.chain([Ok(Poem::new("المتنبي", "على قدر أهل العزم", mutanabbi))]);
@@ -363,7 +370,10 @@ mod tests {
             line(true, "هذا بيت ليس في المجموعة أبدا ... ولم يقله شاعر من الشعراء"),
         ];
         let found = find_known_verses(&poems, &lines).unwrap();
-        assert_eq!(found.iter().map(|f| (f.lines.clone(), f.same)).collect::<Vec<_>>(), [(vec![0, 1], false), (vec![2], true)]);
+        assert_eq!(
+            found.iter().map(|f| (f.lines.clone(), f.same)).collect::<Vec<_>>(),
+            [(vec![0, 1], false), (vec![2], true)]
+        );
         assert_eq!((found[0].poet.as_str(), found[0].title.as_str()), ("المتنبي", "على قدر أهل العزم"));
         assert_eq!(found[0].halves[0].iter().filter(|w| !w.1).map(|w| w.0.as_str()).collect::<Vec<_>>(), ["العزائم"]);
         use_verse(&found[0], &mut lines);

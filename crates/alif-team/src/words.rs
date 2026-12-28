@@ -105,39 +105,98 @@ pub struct Asked {
 #[serde(rename_all = "snake_case")]
 pub enum Ask {
     /// Starts a new team. Works once, and only where the keeper lets the asker.
-    Found { protocol: u32, name: String, key: String, secret: String, code: Option<String>, about: About },
+    Found {
+        protocol: u32,
+        name: String,
+        key: String,
+        secret: String,
+        code: Option<String>,
+        about: About,
+    },
     /// Asks to join, with the long secret of an invitation or the short code. `key` is what the asker proves with
     /// from now on that it is the same person.
-    Join { protocol: u32, name: String, key: String, secret: String },
+    Join {
+        protocol: u32,
+        name: String,
+        key: String,
+        secret: String,
+    },
     /// The first words of a member on every new connection.
-    Hello { protocol: u32, key: String },
+    Hello {
+        protocol: u32,
+        key: String,
+    },
     /// Takes pages, so that nobody else changes them. With `away` for work without a connection.
-    Hold { pages: Vec<PageId>, away: bool },
-    Release { pages: Vec<PageId> },
+    Hold {
+        pages: Vec<PageId>,
+        away: bool,
+    },
+    Release {
+        pages: Vec<PageId>,
+    },
     /// Hands in a page as it is now. `base` is the version it was made from, 0 for a new page.
-    Save { page: PageId, base: u64, content: Content },
+    Save {
+        page: PageId,
+        base: u64,
+        content: Content,
+    },
     /// Says that a page is right, or not any more.
-    Mark { page: PageId, done: bool },
-    Get { pages: Vec<PageId> },
+    Mark {
+        page: PageId,
+        done: bool,
+    },
+    Get {
+        pages: Vec<PageId>,
+    },
     /// A picture that was put in the place of one on a page, in base64.
-    PutPicture { id: i64, data: String },
-    GetPicture { id: i64 },
+    PutPicture {
+        id: i64,
+        data: String,
+    },
+    GetPicture {
+        id: i64,
+    },
     /// Offers to read waiting pages with one of these readers.
-    Work { count: usize, readers: Vec<String> },
-    History { page: PageId },
+    Work {
+        count: usize,
+        readers: Vec<String>,
+    },
+    History {
+        page: PageId,
+    },
     /// How a page was after an entry of the history.
-    Version { page: PageId, entry: u64 },
+    Version {
+        page: PageId,
+        entry: u64,
+    },
     Leave,
     // Only the leader may ask these.
-    SetAbout { about: About },
-    Accept { member: MemberId },
-    Remove { member: MemberId },
-    Assign { member: MemberId, pages: Vec<PageId> },
+    SetAbout {
+        about: About,
+    },
+    Accept {
+        member: MemberId,
+    },
+    Remove {
+        member: MemberId,
+    },
+    Assign {
+        member: MemberId,
+        pages: Vec<PageId>,
+    },
     /// Makes the old invitation and code worthless.
-    Invite { secret: String, code: Option<String> },
-    Restore { page: PageId, entry: u64 },
+    Invite {
+        secret: String,
+        code: Option<String>,
+    },
+    Restore {
+        page: PageId,
+        entry: u64,
+    },
     /// Takes back what a person did on every page that nobody else changed after them.
-    TakeBack { member: MemberId },
+    TakeBack {
+        member: MemberId,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -153,7 +212,10 @@ pub enum Reply {
     History(Vec<Entry>),
     Content(Content),
     /// How many pages went back, and which stayed because somebody else changed or holds them.
-    TakenBack { back: usize, left: Vec<PageId> },
+    TakenBack {
+        back: usize,
+        left: Vec<PageId>,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -202,16 +264,34 @@ pub enum What {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Tell {
-    Answer { n: u64, answer: Result<Reply, No> },
+    Answer {
+        n: u64,
+        answer: Result<Reply, No>,
+    },
     /// The leader has to accept the asker first.
-    Wait { title: String },
+    Wait {
+        title: String,
+    },
     /// Everything but the pages themselves, after joining and on every new connection.
-    All { you: MemberId, now: Time, about: About, members: Vec<Member>, heads: Vec<Head> },
+    All {
+        you: MemberId,
+        now: Time,
+        about: About,
+        members: Vec<Member>,
+        heads: Vec<Head>,
+    },
     About(About),
     Members(Vec<Member>),
-    Heads { now: Time, heads: Vec<Head> },
+    Heads {
+        now: Time,
+        heads: Vec<Head>,
+    },
     /// Somebody changed a page.
-    Page { now: Time, head: Head, content: Content },
+    Page {
+        now: Time,
+        head: Head,
+        content: Content,
+    },
     /// The leader took this person out.
     Removed,
 }

@@ -113,7 +113,9 @@ fn nobody_gets_in_without_the_leader() {
     }
     assert_eq!(answer(&t.full(None, Ask::Get { pages: vec![1] })), Err(No::NotMember));
     let done = t.full(LEADER, Ask::Accept { member: 1 });
-    assert!(matches!(&done.out[0], Out { to: To::Member(1), tell: Tell::All { you: 1, heads, .. } } if heads.len() == 3));
+    assert!(
+        matches!(&done.out[0], Out { to: To::Member(1), tell: Tell::All { you: 1, heads, .. } } if heads.len() == 3)
+    );
     assert!(matches!(t.ask(1, Ask::Get { pages: vec![1] }), Ok(Reply::Pages(p)) if p.len() == 1));
     // A second team cannot be started in the same place.
     let found = Ask::Found {

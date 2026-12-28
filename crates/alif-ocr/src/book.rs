@@ -1,10 +1,10 @@
 //! Puts files into a project and reads its pages, one at a time, saving each as it is done.
 
+use crate::flatten::flatten;
 use crate::lens::Unavailable;
 use crate::pdf::{Detail, PdfFile};
 use crate::picture::{on_white, open_picture, page_count};
 use crate::printed::settle;
-use crate::flatten::flatten;
 use alif_clean::Steps;
 use alif_core::project::{PrintedWord, Reader, Source};
 use alif_core::quran::correct_sure;
@@ -237,14 +237,7 @@ pub fn add_planned(project: &mut Project, runtime: &Path, progress: Progress) ->
         plan.done += 1;
         plan.total = total.get();
         // Saved together, so closing the app at any moment neither loses nor repeats a page.
-        project.add_pages(
-            &pages,
-            scan.as_ref(),
-            Some(&source),
-            plan.reader,
-            PLAN,
-            &serde_json::to_string(&plan)?,
-        )
+        project.add_pages(&pages, scan.as_ref(), Some(&source), plan.reader, PLAN, &serde_json::to_string(&plan)?)
     };
     let finished = draw_pages(&files, runtime, Detail::READING, steps.as_ref(), &only, skip, &mut tell, &mut take)?;
     if finished {
@@ -316,7 +309,15 @@ fn encode<P: PixelWithColorType<Subpixel = u8>>(image: &ImageBuffer<P, Vec<u8>>)
     let mut jpeg = Vec::new();
     JpegEncoder::new_with_quality(&mut jpeg, 90).encode_image(image)?;
     let (width, height) = image.dimensions();
-    Ok(NewPage { image: jpeg, width, height, error: None, printed: Vec::new(), shape: Shape::default(), sideways: false })
+    Ok(NewPage {
+        image: jpeg,
+        width,
+        height,
+        error: None,
+        printed: Vec::new(),
+        shape: Shape::default(),
+        sideways: false,
+    })
 }
 
 /// What is told where a person has not given the file of a shared book yet.
@@ -405,7 +406,8 @@ pub fn redraw_all(project: &mut Project, progress: Progress) -> Result<bool> {
             }
         }
         let made: Vec<Result<NewPage>> = std::thread::scope(|scope| {
-            let work: Vec<_> = work.iter().map(|(_, scan, shape)| scope.spawn(move || draw_page(scan, shape))).collect();
+            let work: Vec<_> =
+                work.iter().map(|(_, scan, shape)| scope.spawn(move || draw_page(scan, shape))).collect();
             work.into_iter().map(|w| w.join().unwrap_or_else(|_| Err(anyhow!("cleaning failed")))).collect()
         });
         for ((id, _, shape), new) in work.iter().zip(made) {

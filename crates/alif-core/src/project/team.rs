@@ -210,10 +210,7 @@ impl Project {
                  COALESCE((SELECT CAST(value AS INTEGER) FROM meta WHERE key = ?3 AND CAST(value AS INTEGER) BETWEEN ?4 AND ?5), 0)))",
             params![TEAM_NOTE, me.to_string(), LAST, first, first + u32::MAX as i64],
         )?;
-        tx.execute(
-            "INSERT OR REPLACE INTO team_page (page_id, dirty, waiting) SELECT id, 1, wanted FROM page",
-            [],
-        )?;
+        tx.execute("INSERT OR REPLACE INTO team_page (page_id, dirty, waiting) SELECT id, 1, wanted FROM page", [])?;
         // From here on the keeper hands out the pages to be read.
         tx.execute("UPDATE page SET wanted = NULL", [])?;
         Ok(tx.commit()?)
@@ -252,7 +249,7 @@ impl Project {
     /// Notes that the keeper has a page now as it was when it was handed in.
     pub fn handed_in(&mut self, page: i64, version: u64) -> Result<()> {
         self.db.execute(
-            "UPDATE team_page SET version = MAX(version, ?2), dirty = CASE dirty WHEN 2 THEN 0 ELSE dirty END
+            "UPDATE team_page SET version = ?2, dirty = CASE dirty WHEN 2 THEN 0 ELSE dirty END
              WHERE page_id = ?1",
             params![page, version as i64],
         )?;
@@ -302,12 +299,21 @@ impl Project {
 
     /// Takes in a page as the keeper has it. What was changed here and not handed in is kept aside, if it says
     /// anything else. Undo does not reach back before this.
-    pub fn take_in(&mut self, page: i64, version: u64, place: &Value, text: &Value, waiting: Option<&str>) -> Result<()> {
+    pub fn take_in(
+        &mut self,
+        page: i64,
+        version: u64,
+        place: &Value,
+        text: &Value,
+        waiting: Option<&str>,
+    ) -> Result<()> {
         let tx = self.db.transaction()?;
         let there: bool = tx.query_row("SELECT EXISTS (SELECT 1 FROM page WHERE id = ?1)", [page], |r| r.get(0))?;
         if there {
-            let dirty: i64 =
-                tx.query_row("SELECT dirty FROM team_page WHERE page_id = ?1", [page], |r| r.get(0)).optional()?.unwrap_or(0);
+            let dirty: i64 = tx
+                .query_row("SELECT dirty FROM team_page WHERE page_id = ?1", [page], |r| r.get(0))
+                .optional()?
+                .unwrap_or(0);
             if dirty > 0 {
                 let mine = shared(&tx, page)?;
                 if mine.text != *text {
@@ -315,10 +321,7 @@ impl Project {
                 }
             }
         } else {
-            tx.execute(
-                "INSERT INTO page (id, position, width, height, image) VALUES (?1, -?1, 1, 1, X'')",
-                [page],
-            )?;
+            tx.execute("INSERT INTO page (id, position, width, height, image) VALUES (?1, -?1, 1, 1, X'')", [page])?;
             tx.execute("UPDATE team_page SET blank = 1 WHERE page_id = ?1", [page])?;
         }
         put_place(&tx, page, place)?;
@@ -363,7 +366,8 @@ impl Project {
 
     /// How many pages wait for any computer of the team.
     pub fn waiting_in_team(&self) -> Result<u32> {
-        let query = "SELECT COUNT(*) FROM team_page JOIN page ON page.id = page_id WHERE waiting IS NOT NULL AND position >= 0";
+        let query =
+            "SELECT COUNT(*) FROM team_page JOIN page ON page.id = page_id WHERE waiting IS NOT NULL AND position >= 0";
         Ok(self.db.query_row(query, [], |r| r.get(0))?)
     }
 
@@ -512,7 +516,8 @@ fn put_place(db: &Connection, page: i64, place: &Value) -> Result<()> {
     let blank: bool = db.query_row("SELECT blank FROM team_page WHERE page_id = ?1", [page], |r| r.get(0))?;
     if blank {
         // The leader cut a scan in two whose picture is here already.
-        let query = "SELECT id FROM page JOIN team_page ON page_id = id WHERE source = ?1 AND NOT blank AND id <> ?2 LIMIT 1";
+        let query =
+            "SELECT id FROM page JOIN team_page ON page_id = id WHERE source = ?1 AND NOT blank AND id <> ?2 LIMIT 1";
         let twin: Option<i64> = db.query_row(query, params![source, page], |r| r.get(0)).optional()?;
         if let Some(twin) = twin {
             arrange::own_scan(db, twin)?;
@@ -739,7 +744,8 @@ mod tests {
     #[test]
     fn the_shape_the_leader_gives_a_page_reaches_the_others() {
         let (_dir, mut a, mut b, ids) = team();
-        b.fill(None, &[(ids[0], picture(b"scan", Shape::default())), (ids[1], picture(b"two", Shape::default()))]).unwrap();
+        b.fill(None, &[(ids[0], picture(b"scan", Shape::default())), (ids[1], picture(b"two", Shape::default()))])
+            .unwrap();
         ids.iter().for_each(|&p| have(&mut a, p));
         a.split(&ids[..1], Some(0.5), Shape::default()).unwrap();
         // Nothing is handed in before the pictures are made.
@@ -754,11 +760,10 @@ mod tests {
         let order: Vec<i64> = a.pages().unwrap().iter().map(|p| p.id).collect();
         b.take_order("كتاب", &order).unwrap();
         let info = b.pages().unwrap();
-        assert_eq!(info.iter().map(|p| (p.width, p.stale, p.blank)).collect::<Vec<_>>(), [
-            (5, true, false),
-            (5, true, false),
-            (10, false, false)
-        ]);
+        assert_eq!(
+            info.iter().map(|p| (p.width, p.stale, p.blank)).collect::<Vec<_>>(),
+            [(5, true, false), (5, true, false), (10, false, false)]
+        );
         // Both are cut from the scan that was here already.
         assert!(halves.iter().all(|&id| b.scan(id).unwrap() == b"scan"));
         assert_eq!(b.shape(halves[1]).unwrap(), a.shape(halves[1]).unwrap());

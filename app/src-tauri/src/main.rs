@@ -22,8 +22,7 @@ use alif_core::{BBox, NewPage, Page, Project, Tongue};
 use alif_export::Kind;
 use alif_ocr::{
     chosen_font, clean_files, count_pages, fetch_hadiths, find_folder, has_screen_ai, make_picture, make_table,
-    plan_files, read_offline, unopened, Fonts, PageRange, Reader, Runtime, Steps, Vowels,
-    CORRECT_VERSES,
+    plan_files, read_offline, unopened, Fonts, PageRange, Reader, Runtime, Steps, Vowels, CORRECT_VERSES,
 };
 use anyhow::{anyhow, bail, ensure, Context, Result};
 use serde::{Deserialize, Serialize};
@@ -518,7 +517,8 @@ struct Copied {
 #[tauri::command(async)]
 fn look_at_copied(app: State<App>) -> Option<Copied> {
     let new = copied_picture().ok()?;
-    let mark = new.image.iter().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ u64::from(*b)).wrapping_mul(0x100_0000_01b3));
+    let mark =
+        new.image.iter().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ u64::from(*b)).wrapping_mul(0x100_0000_01b3));
     let copied = Copied { mark: format!("{mark:x}"), width: new.width, height: new.height };
     *app.copied.lock().unwrap_or_else(|e| e.into_inner()) = new.image;
     Some(copied)

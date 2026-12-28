@@ -18,7 +18,8 @@ fn main() -> anyhow::Result<()> {
     let poems = [Poems::open(to)?];
     if let Some(text) = args.get(3) {
         let text = std::fs::read_to_string(text)?;
-        let line = |l: &str| Line { role: Role::Verse, starts_paragraph: true, ..Line::new(BBox::new(0., 0., 1., 1.), l) };
+        let line =
+            |l: &str| Line { role: Role::Verse, starts_paragraph: true, ..Line::new(BBox::new(0., 0., 1., 1.), l) };
         let lines: Vec<Line> = text.lines().map(line).collect();
         let start = Instant::now();
         let found = find_known_verses(&poems, &lines)?;

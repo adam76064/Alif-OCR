@@ -37,14 +37,27 @@ struct Inner {
 #[derive(Clone, Serialize)]
 #[serde(tag = "step", rename_all = "snake_case")]
 pub enum Work {
-    Opening { done: usize, total: usize },
-    Cleaning { done: usize, total: usize },
+    Opening {
+        done: usize,
+        total: usize,
+    },
+    Cleaning {
+        done: usize,
+        total: usize,
+    },
     Preparing,
     /// It goes on when the computer is plugged in.
     OnBattery,
-    Reading { done: usize, total: usize },
-    Finished { saved: Option<PathBuf> },
-    Failed { message: String },
+    Reading {
+        done: usize,
+        total: usize,
+    },
+    Finished {
+        saved: Option<PathBuf>,
+    },
+    Failed {
+        message: String,
+    },
 }
 
 /// Work and the book it is about. Cleaning files is about none.

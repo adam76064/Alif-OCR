@@ -107,7 +107,12 @@ pub fn open_ashaar(app: AppHandle) -> Answer<()> {
 
 /// The verses of a page that are in a collection, each with its first line.
 #[tauri::command(async)]
-pub fn known_verses(app: AppHandle, state: State<App>, poetry: State<Poetry>, id: i64) -> Answer<Vec<(i64, FoundVerse)>> {
+pub fn known_verses(
+    app: AppHandle,
+    state: State<App>,
+    poetry: State<Poetry>,
+    id: i64,
+) -> Answer<Vec<(i64, FoundVerse)>> {
     let collections = poetry.all(&app).map_err(text)?;
     if collections.is_empty() {
         return Ok(Vec::new());
@@ -119,7 +124,13 @@ pub fn known_verses(app: AppHandle, state: State<App>, poetry: State<Poetry>, id
 
 /// Writes verses of a page as the collection has them. `lines` are their first lines.
 #[tauri::command(async)]
-pub fn use_known_verses(app: AppHandle, state: State<App>, poetry: State<Poetry>, id: i64, lines: Vec<i64>) -> Answer<()> {
+pub fn use_known_verses(
+    app: AppHandle,
+    state: State<App>,
+    poetry: State<Poetry>,
+    id: i64,
+    lines: Vec<i64>,
+) -> Answer<()> {
     let collections = poetry.all(&app).map_err(text)?;
     state.with(|b| {
         let mut page = b.project.page(id)?;

@@ -205,6 +205,13 @@ impl<S: Store> Room<S> {
         Ok(done)
     }
 
+    /// Everybody whom the others are told about, so not those who only asked to join.
+    pub fn members_in(&self) -> Result<Vec<MemberId>, String> {
+        let state = self.state()?;
+        let all = state.iter().flat_map(|s| &s.members).map(|k| &k.member);
+        Ok(all.filter(|m| m.standing == Standing::In).map(|m| m.id).collect())
+    }
+
     /// Tells the others who is there, after somebody came or went.
     pub fn who_is_there(&self, online: &[MemberId]) -> Result<Vec<Out>, String> {
         let Some(state) = self.state()? else { return Ok(Vec::new()) };
@@ -518,15 +525,7 @@ impl<S: Store> Room<S> {
             if !leads || base != 0 {
                 return Err(No::NotThere.into());
             }
-            let head = Head {
-                page,
-                version: 0,
-                by: me.id,
-                at: now,
-                hold: None,
-                reviews: Vec::new(),
-                wanted: None,
-            };
+            let head = Head { page, version: 0, by: me.id, at: now, hold: None, reviews: Vec::new(), wanted: None };
             state.heads.insert(page, head);
             self.change(&mut state, page, content, me, now, What::First, done)?;
             self.keep(&state)?;
@@ -652,7 +651,11 @@ fn same_version(protocol: u32) -> Work<()> {
 fn name_of(name: &str) -> String {
     let clean: String = name.chars().filter(|c| !c.is_control()).take(60).collect();
     let clean = clean.trim();
-    if clean.is_empty() { "?".into() } else { clean.into() }
+    if clean.is_empty() {
+        "?".into()
+    } else {
+        clean.into()
+    }
 }
 
 fn heads(state: &State, pages: &[PageId], now: Time) -> Tell {

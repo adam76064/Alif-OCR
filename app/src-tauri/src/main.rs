@@ -19,7 +19,7 @@ use alif_core::hadith::{Found, Hadiths};
 use alif_core::project::{Format, NotHeld, PageInfo};
 use alif_core::quran::{correct, find_verses};
 use alif_core::table::{cell_of, change_table, shape, Shape, TableChange};
-use alif_core::{BBox, NewPage, Page, Project, Tongue};
+use alif_core::{BBox, Description, NewPage, Page, Project, Tongue};
 use alif_export::Kind;
 use alif_ocr::{
     chosen_font, clean_files, count_pages, fetch_hadiths, find_folder, has_screen_ai, make_picture, make_table,
@@ -554,6 +554,12 @@ fn look_at_copied(app: State<App>) -> Option<Copied> {
     Some(copied)
 }
 
+/// Says what a picture shows, for people who cannot see it.
+#[tauri::command]
+fn describe(app: State<App>, id: i64, description: Option<Description>) -> Answer<()> {
+    app.with(|b| b.project.describe(id, description))
+}
+
 /// Shows the page's own picture again.
 #[tauri::command]
 fn picture_as_printed(app: State<App>, id: i64) -> Answer<()> {
@@ -801,6 +807,7 @@ fn main() {
             better_picture,
             look_at_copied,
             picture_as_printed,
+            describe,
             hadiths,
             correct_verses,
             verses_as_read,

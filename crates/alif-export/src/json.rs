@@ -1,6 +1,6 @@
 use crate::book::{Details, Options};
 use alif_core::table::cell_of;
-use alif_core::{Cell, Page, Role};
+use alif_core::{Cell, Description, Page, Role};
 use anyhow::Result;
 use serde::Serialize;
 
@@ -39,6 +39,9 @@ struct BookLine<'a> {
     /// The place in a table, counted from 0 in reading order.
     #[serde(skip_serializing_if = "Option::is_none")]
     cell: Option<Cell>,
+    /// What a picture shows, when a person has said so.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    description: Option<&'a Description>,
 }
 
 #[derive(Serialize)]
@@ -87,6 +90,7 @@ pub fn json(title: &str, details: &Details, pages: &[(u32, Page)], options: &Opt
                     confidence,
                     reviewed: l.reviewed,
                     cell: cell_of(l),
+                    description: l.description.as_ref().filter(|_| l.is_picture()),
                 }
             })
             .collect(),

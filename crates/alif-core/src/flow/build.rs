@@ -118,7 +118,7 @@ fn table(page: &Page, text: &PageText, from: usize, table: u16, own: bool) -> Bl
         let content = pieces(text, i, 0..p.text.len(), own);
         row.last_mut().expect("just added").content.push(Block::Paragraph { attrs, content });
     }
-    Block::Table { attrs: TableLook { rtl: look.rtl, widths: look.widths, starts: None }, content: rows }
+    Block::Table { attrs: TableLook { rtl: look.rtl, widths: look.widths, header: false, starts: None }, content: rows }
 }
 
 /// A part of a paragraph, with its notes at their places.

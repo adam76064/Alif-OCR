@@ -3,7 +3,7 @@
 
 use crate::headers::titles_among_headers;
 use crate::verse::verse_starts;
-use crate::{Align, BBox, Better, Line, Page, Role, Shape};
+use crate::{Align, BBox, Better, Description, Line, Page, Role, Shape};
 use anyhow::{bail, ensure, Context, Result};
 use rusqlite::{params, Connection, OpenFlags, OptionalExtension, TransactionBehavior};
 use serde::{Deserialize, Serialize};
@@ -22,8 +22,8 @@ pub use team::{lines_in, now, Blank, Late, NotHeld, Shared, Source};
 /// 10 lets a page wait for ScreenAI, 11 added `line.words`, `line.touched`, `page.done`, `page.settled` and
 /// `page.thumb`, and put `step`, which can also be done again, in the place of `edit`, 12 added `scan`, `page.scan`,
 /// `page.shape`, `page.stale`, `page.sideways` and pages out of use, whose position is below 0, 13 added `page.source`
-/// and what a team needs.
-const FORMAT: i64 = 13;
+/// and what a team needs, 14 added `line.description`.
+const FORMAT: i64 = 14;
 
 /// Copies of older books go into this folder beside them before they are brought up to date.
 const BACKUP: &str = "Backup";
@@ -68,7 +68,8 @@ CREATE TABLE line (
     vowelled INTEGER NOT NULL DEFAULT 0,
     better INTEGER,
     words TEXT NOT NULL DEFAULT '[]',
-    touched INTEGER NOT NULL DEFAULT 0
+    touched INTEGER NOT NULL DEFAULT 0,
+    description TEXT
 );
 CREATE INDEX line_page ON line(page_id, position);
 CREATE TABLE picture (
@@ -110,11 +111,12 @@ CREATE INDEX line_doubts ON line(page_id, position, doubts) WHERE reviewed = 0 A
 
 /// Everything about a line that can change, and how it is put back.
 const LINE_STATE: &str = "json_array(position, role, starts_paragraph, align, bold, text, reviewed, doubts,
-    confidence, vowelled, better, cell, x0, y0, x1, y1)";
+    confidence, vowelled, better, cell, x0, y0, x1, y1, description)";
 const PUT_LINE: &str = "UPDATE line SET position = ?2 ->> 0, role = ?2 ->> 1, starts_paragraph = ?2 ->> 2,
     align = ?2 ->> 3, bold = ?2 ->> 4, text = ?2 ->> 5, reviewed = ?2 ->> 6, doubts = ?2 ->> 7,
     confidence = ?2 ->> 8, vowelled = ?2 ->> 9, better = ?2 ->> 10, cell = ?2 ->> 11,
-    x0 = ?2 ->> 12, y0 = ?2 ->> 13, x1 = ?2 ->> 14, y1 = ?2 ->> 15 WHERE id = ?1";
+    x0 = ?2 ->> 12, y0 = ?2 ->> 13, x1 = ?2 ->> 14, y1 = ?2 ->> 15,
+    description = ?2 ->> 16 WHERE id = ?1";
 /// The same for a page. [`arrange::put_page`] puts it back.
 const PAGE_STATE: &str = "json_array(done, settled, position, shape, engine, error)";
 
@@ -688,6 +690,15 @@ impl Project {
         })
     }
 
+    /// Says what a picture shows, for people who cannot see it. An empty description takes it away.
+    pub fn describe(&mut self, line_id: i64, description: Option<Description>) -> Result<()> {
+        let text = description.and_then(Description::checked).map(|d| serde_json::to_string(&d)).transpose()?;
+        self.step(Scope::Lines(&[line_id]), |db| {
+            db.execute("UPDATE line SET description = ?2 WHERE id = ?1", params![line_id, text])?;
+            Ok(())
+        })
+    }
+
     /// A picture that was put in the place of one on a page.
     pub fn picture(&self, id: i64) -> Result<Vec<u8>> {
         Ok(self.db.query_row("SELECT image FROM picture WHERE id = ?1", [id], |r| r.get(0))?)
@@ -1002,6 +1013,9 @@ fn upgrade(db: &mut Connection) -> Result<()> {
         tx.execute_batch("ALTER TABLE page ADD COLUMN source TEXT")?;
         tx.execute_batch(team::TEAM)?;
     }
+    if format < 14 {
+        tx.execute_batch("ALTER TABLE line ADD COLUMN description TEXT")?;
+    }
     tx.pragma_update(None, "user_version", FORMAT)?;
     Ok(tx.commit()?)
 }
@@ -1010,7 +1024,8 @@ fn upgrade(db: &mut Connection) -> Result<()> {
 fn lines_on(db: &Connection, page_id: i64) -> Result<Vec<Line>> {
     let mut q = db.prepare(
         "SELECT line.id, x0, y0, x1, y1, ocr_text, text, confidence, role, starts_paragraph, reviewed, doubts, align, bold,
-                cell, guesses, vowelled, picture.id, picture.width, picture.height, words
+                cell, guesses, vowelled, picture.id, picture.width, picture.height, words,
+                description
          FROM line LEFT JOIN picture ON picture.id = line.better WHERE page_id = ?1 AND position >= 0 ORDER BY position",
     )?;
     let lines = q
@@ -1038,6 +1053,7 @@ fn lines_on(db: &Connection, page_id: i64) -> Result<Vec<Line>> {
                     None => None,
                 },
                 words: serde_json::from_str(&r.get::<_, String>(20)?).unwrap_or_default(),
+                description: r.get::<_, Option<String>>(21)?.and_then(|d| serde_json::from_str(&d).ok()),
             })
         })?
         .collect::<rusqlite::Result<_>>()?;
@@ -1052,8 +1068,8 @@ fn insert_line(db: &Connection, page_id: i64, position: usize, l: &Line) -> Resu
 fn insert_line_as(db: &Connection, page_id: i64, position: usize, l: &Line, id: Option<i64>) -> Result<i64> {
     db.execute(
         "INSERT INTO line (page_id, position, x0, y0, x1, y1, ocr_text, text, confidence, role, starts_paragraph,
-                           reviewed, doubts, align, bold, cell, guesses, vowelled, words, id)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20)",
+                           reviewed, doubts, align, bold, cell, guesses, vowelled, words, id, description)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21)",
         params![
             page_id,
             position as i64,
@@ -1075,6 +1091,7 @@ fn insert_line_as(db: &Connection, page_id: i64, position: usize, l: &Line, id: 
             l.vowelled,
             serde_json::to_string(&l.words)?,
             id,
+            l.description.as_ref().map(serde_json::to_string).transpose()?,
         ],
     )?;
     Ok(db.last_insert_rowid())
@@ -1375,6 +1392,7 @@ mod tests {
     /// Takes from a book what later versions added, down to the given format.
     fn make_older(p: &Project, format: i64) {
         let added = [
+            (14, "ALTER TABLE line DROP COLUMN description;"),
             (
                 13,
                 "DROP TRIGGER team_line_new; DROP TRIGGER team_line_changed; DROP TRIGGER team_line_gone;

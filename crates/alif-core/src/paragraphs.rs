@@ -1,7 +1,7 @@
 //! Joins the lines of a page into paragraphs.
 
 use crate::table::cell_of;
-use crate::{Align, BBox, Better, Cell, Page, Role};
+use crate::{Align, BBox, Better, Cell, Description, Page, Role};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Paragraph {
@@ -18,11 +18,14 @@ pub struct Paragraph {
     pub picture: Option<Picture>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Picture {
+    /// Its line in the project file.
+    pub line: i64,
     /// Its place on the page.
     pub place: BBox,
     pub better: Option<Better>,
+    pub description: Option<Description>,
 }
 
 impl Picture {
@@ -50,7 +53,12 @@ pub fn paragraphs(page: &Page) -> Vec<Paragraph> {
                 bold: false,
                 first_line: line.id,
                 cell: None,
-                picture: Some(Picture { place: line.bbox, better: line.better }),
+                picture: Some(Picture {
+                    line: line.id,
+                    place: line.bbox,
+                    better: line.better,
+                    description: line.description.clone(),
+                }),
             });
             open = false;
             continue;

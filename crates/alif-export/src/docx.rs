@@ -242,13 +242,19 @@ impl Writer {
         self.pictures.push(look.clone());
         let n = self.pictures.len();
         let extra = self.break_here();
+        // What screen readers say in its place, and nothing at all for decoration.
+        let about = match &look.description {
+            Some(d) if d.decoration => r#"><a:extLst xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:ext uri="{C183D7F6-B498-43B3-948B-1728B52AA6E4}"><adec:decorative xmlns:adec="http://schemas.microsoft.com/office/drawing/2017/decorative" val="1"/></a:ext></a:extLst></wp:docPr>"#.into(),
+            Some(d) => format!(r#" descr="{}"/>"#, quoted(&d.text)),
+            None => "/>".into(),
+        };
         let shape = look.shape.max(0.001);
         // Its part of the paper, but never more than the room between the margins.
         let width = (look.width * self.paper).min(self.room.0).min(0.95 * self.room.1 / shape);
         let (w, h) = ((width * EMUS) as u32, (width * shape * EMUS) as u32);
         let _ = write!(
             self.body,
-            r#"<w:p><w:pPr>{extra}<w:jc w:val="center"/></w:pPr><w:r><w:drawing><wp:inline xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" distT="0" distB="0" distL="0" distR="0"><wp:extent cx="{w}" cy="{h}"/><wp:docPr id="{n}" name="Picture {n}"/><a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:nvPicPr><pic:cNvPr id="{n}" name="picture{n}.jpg"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="picture{n}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="{w}" cy="{h}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>"#
+            r#"<w:p><w:pPr>{extra}<w:jc w:val="center"/></w:pPr><w:r><w:drawing><wp:inline xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" distT="0" distB="0" distL="0" distR="0"><wp:extent cx="{w}" cy="{h}"/><wp:docPr id="{n}" name="Picture {n}"{about}<a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:nvPicPr><pic:cNvPr id="{n}" name="picture{n}.jpg"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="picture{n}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="{w}" cy="{h}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>"#
         );
     }
 
@@ -264,13 +270,20 @@ impl Writer {
             false => 1.0 / cols as f32,
         };
         let widths: Vec<u32> = (0..cols).map(|i| (part(i) * room) as u32).collect();
-        let _ = write!(self.body, "<w:tbl><w:tblPr>{}{}", if look.rtl { "<w:bidiVisual/>" } else { "" }, parts::TABLE);
+        let _ = write!(
+            self.body,
+            "<w:tbl><w:tblPr>{}{}",
+            if look.rtl { "<w:bidiVisual/>" } else { "" },
+            parts::table(look.header)
+        );
         for w in &widths {
             let _ = write!(self.body, r#"<w:gridCol w:w="{w}"/>"#);
         }
         self.body.push_str("</w:tblGrid>");
         for (r, row) in cells.iter().enumerate() {
-            self.body.push_str("<w:tr>");
+            // Word repeats it on every page, and screen readers say it with the cells below.
+            let header = look.header && r < header_rows(rows);
+            self.body.push_str(if header { "<w:tr><w:trPr><w:tblHeader/></w:trPr>" } else { "<w:tr>" });
             let mut col = 0;
             while col < cols {
                 // A cell that goes on from a row above is written again, empty, in every row.
@@ -292,7 +305,12 @@ impl Writer {
                 }
                 for block in inside {
                     if let Block::Paragraph { attrs, content } = block {
-                        self.paragraph(&Kind { list: None, ..attrs.clone() }, content, Some("TableText"), false);
+                        self.paragraph(
+                            &Kind { list: None, ..attrs.clone() },
+                            content,
+                            Some(if header { "TableHead" } else { "TableText" }),
+                            false,
+                        );
                     }
                 }
                 self.body.push_str("</w:tc>");
@@ -454,7 +472,7 @@ fn color(css: &str) -> String {
     }
 }
 
-fn quoted(text: &str) -> String {
+pub(crate) fn quoted(text: &str) -> String {
     escape(text).replace('"', "&quot;")
 }
 
@@ -515,6 +533,12 @@ fn runs(text: &str, rtl: bool) -> Vec<(bool, String)> {
 /// Every letter that is not from a right-to-left script.
 fn is_latin(c: char) -> bool {
     !matches!(c, '\u{590}'..='\u{8FF}' | '\u{FB1D}'..='\u{FDFF}' | '\u{FE70}'..='\u{FEFF}')
+}
+
+/// How many rows the header of a table is high, which can have cells over several rows.
+fn header_rows(rows: &[Row]) -> usize {
+    let first = rows.first().map_or(&[][..], |r| &r.content);
+    first.iter().map(|c| c.attrs.rowspan.max(1) as usize).max().unwrap_or(1)
 }
 
 pub(crate) fn escape(text: &str) -> String {
@@ -611,6 +635,26 @@ pub(crate) mod tests {
         assert!(x.contains(r#"<w:vMerge w:val="restart"/></w:tcPr>"#) && x.contains("<w:vMerge/></w:tcPr>"));
         assert!(x.contains(r#"<w:gridCol w:w="4819"/><w:gridCol w:w="4819"/>"#));
         assert!(!x.contains("</w:tbl><w:sectPr>"));
+    }
+
+    #[test]
+    fn blind_readers_are_told_of_pictures_and_header_rows() {
+        let mut p = table_page();
+        for (text, decoration) in [("امرأة \"تغسل\" & طفل", false), ("", true)] {
+            let description = Some(alif_core::Description { text: text.into(), decoration });
+            let place = BBox::new(0., 20., 50., 40.);
+            p.lines.push(Line { role: Role::Figure, description, ..Line::new(place, "") });
+        }
+        let mut book = book(&[p]);
+        let Block::Table { attrs, .. } = &mut book.flow.content[1] else { panic!() };
+        attrs.header = true;
+        let x = super::document(&book).body;
+        assert!(x.contains(r#"name="Picture 1" descr="امرأة &quot;تغسل&quot; &amp; طفل"/>"#), "{x}");
+        assert!(x.contains(
+            r#"<adec:decorative xmlns:adec="http://schemas.microsoft.com/office/drawing/2017/decorative" val="1"/>"#
+        ));
+        assert_eq!((x.matches("<w:tblHeader/>").count(), x.matches(r#"w:val="TableHead""#).count()), (1, 1));
+        assert!(x.contains(r#"<w:tblLook w:val="0020" w:firstRow="1""#));
     }
 
     #[test]

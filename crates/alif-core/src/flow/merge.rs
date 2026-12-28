@@ -273,8 +273,27 @@ fn blend_one(base: &Piece, new: &Piece, mine: &Piece) -> Piece {
             }
             Piece::Whole(Block::Table { attrs: attrs.clone(), content })
         }
+        // The person chooses its width and its place here. Everything else comes from its page.
+        (
+            Piece::Whole(Block::Picture { attrs: b }),
+            Piece::Whole(Block::Picture { attrs: n }),
+            Piece::Whole(Block::Picture { attrs: m }),
+        ) if same_picture(b, m) => {
+            let attrs = PictureLook {
+                width: if b.width == m.width { n.width } else { m.width },
+                description: if b.description == m.description { n.description.clone() } else { m.description.clone() },
+                starts: if b.starts == m.starts { n.starts } else { m.starts },
+                ..n.clone()
+            };
+            Piece::Whole(Block::Picture { attrs })
+        }
         _ => mine.clone(),
     }
+}
+
+/// Whether two are the same picture of the scan. Books from before format 14 do not know its line.
+fn same_picture(a: &PictureLook, b: &PictureLook) -> bool {
+    a.page == b.page && a.place == b.place
 }
 
 fn same_cells(a: &[Row], b: &[Row]) -> bool {

@@ -208,7 +208,8 @@ export const searchPicture = longer(async (id: number) => {
     say(null);
   }
 });
-export const pastePicture = inTurn((id: number) => change("better_picture", { id, file: null }));
+/** Uses the copied picture that is shown, by its mark, or the one that was copied last. */
+export const pastePicture = inTurn((id: number, shown?: string) => change("better_picture", { id, file: null, shown }));
 export const pictureFromFile = inTurn(async (id: number) => {
   const file = await dialog.open({ filters: [{ name: w("picture"), extensions: PICTURES }] });
   if (file) await change("better_picture", { id, file });

@@ -43,8 +43,8 @@ struct App {
     cleaning: Mutex<Option<Arc<AtomicBool>>>,
     /// The hadith books, once they were needed.
     hadiths: Mutex<Option<Arc<Hadiths<File>>>>,
-    /// The picture that was copied last, to be looked at before it is used.
-    copied: Mutex<Vec<u8>>,
+    /// The copied picture that the window shows before it is used, and its mark.
+    copied: Mutex<Option<(String, NewPage)>>,
     /// The web page that sends a picture to Google, until its window takes it.
     search: Mutex<Vec<u8>>,
     /// Files opened with the app while it was running already. The window takes them.
@@ -526,9 +526,17 @@ fn open_site(app: &AppHandle, address: tauri::WebviewUrl, title: &str) -> Result
     Ok(())
 }
 
-/// Puts a picture in the place of one on a page: from a file, or the one that was copied last.
+/// Puts a picture in the place of one on a page: from a file, the copied one that the window shows, by its mark, or
+/// the one that was copied last.
 #[tauri::command(async)]
-fn better_picture(app: State<App>, id: i64, file: Option<PathBuf>) -> Answer<()> {
+fn better_picture(app: State<App>, id: i64, file: Option<PathBuf>, shown: Option<String>) -> Answer<()> {
+    if let Some(shown) = shown {
+        let copied = app.copied.lock().unwrap_or_else(|e| e.into_inner());
+        let Some((_, new)) = copied.as_ref().filter(|(mark, _)| *mark == shown) else {
+            return Err(text(anyhow!("there is no copied picture")));
+        };
+        return app.with(|b| b.project.set_picture(id, Some(new)));
+    }
     let new = match file {
         Some(file) => alif_ocr::better_picture(&file),
         None => copied_picture(),
@@ -572,7 +580,7 @@ fn look_at_copied(app: State<App>) -> Option<Copied> {
     let mark =
         new.image.iter().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ u64::from(*b)).wrapping_mul(0x100_0000_01b3));
     let copied = Copied { mark: format!("{mark:x}"), width: new.width, height: new.height };
-    *app.copied.lock().unwrap_or_else(|e| e.into_inner()) = new.image;
+    *app.copied.lock().unwrap_or_else(|e| e.into_inner()) = Some((copied.mark.clone(), new));
     Some(copied)
 }
 
@@ -693,7 +701,10 @@ fn picture_bytes(app: &App, path: &str) -> Answer<Vec<u8>> {
         "part" => review::part(app, what),
         "thumb" => review::thumb(app, id),
         "picture" => app.with(|b| b.project.picture(id)),
-        "copied" => Ok(app.copied.lock().unwrap_or_else(|e| e.into_inner()).clone()),
+        "copied" => {
+            let copied = app.copied.lock().unwrap_or_else(|e| e.into_inner());
+            Ok(copied.as_ref().map(|(_, new)| new.image.clone()).unwrap_or_default())
+        }
         "scan" => app.with(|b| b.project.scan(id)),
         _ => pages::draw(app, id).and_then(|()| app.with(|b| b.project.image(id))),
     }

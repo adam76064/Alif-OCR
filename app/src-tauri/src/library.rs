@@ -112,13 +112,20 @@ fn entry(app: &AppHandle, path: PathBuf, elsewhere: bool) -> Entry {
     let look = || {
         let project = Project::look(&path)?;
         let plan = unopened(&project)?;
-        Ok((project.summary()?, plan.map_or(0, |p| p.total.saturating_sub(p.done).max(1)), waits_for(&project)?, teams::is_shared(&project)))
+        Ok((
+            project.summary()?,
+            plan.map_or(0, |p| p.total.saturating_sub(p.done).max(1)),
+            waits_for(&project)?,
+            teams::is_shared(&project),
+        ))
     };
     let changed = std::fs::metadata(&path).and_then(|m| m.modified()).ok();
     let changed = changed.and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map_or(0, |t| t.as_secs());
     let trouble = app.state::<App>().reading.trouble(&path);
     match look() {
-        Ok((book, unopened, online, shared)) => Entry { path, changed, book: Some(book), unopened, online, trouble, elsewhere, shared },
+        Ok((book, unopened, online, shared)) => {
+            Entry { path, changed, book: Some(book), unopened, online, trouble, elsewhere, shared }
+        }
         Err(e) => {
             let trouble = Some(text(e));
             Entry { path, changed, book: None, unopened: 0, online: Vec::new(), trouble, elsewhere, shared: false }

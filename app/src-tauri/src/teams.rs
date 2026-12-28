@@ -5,6 +5,7 @@ use crate::{free_name, reading, text, Answer, App};
 use alif_core::project::{lines_in, Late};
 use alif_core::{Line, Project};
 use alif_ocr::{give_files, has_screen_ai, has_work, needed_files, unopened, Needed};
+use alif_share::cloud::{self, Service};
 use alif_share::{code, code_of, find, key, runtime, secret, Event, Fail, First, Host, HostKind};
 use alif_share::{Invitation, Place, Session, Standing, View, Way};
 use alif_team::{About, Ask, No, PageId, Reply};
@@ -28,10 +29,19 @@ const LAST: Duration = Duration::from_secs(4);
 #[serde(rename_all = "snake_case")]
 enum How {
     /// This computer keeps the shared copy.
-    Here { key: [u8; 32], online: bool, relay: Option<String> },
+    Here {
+        key: [u8; 32],
+        online: bool,
+        relay: Option<String>,
+    },
     /// The leader's service on Cloudflare keeps it.
-    Cloud { url: String, owner: String },
-    Guest { place: Place },
+    Cloud {
+        url: String,
+        owner: String,
+    },
+    Guest {
+        place: Place,
+    },
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -284,7 +294,46 @@ pub fn finish(app: &AppHandle) {
     }
 }
 
+/// The person's own service at Cloudflare.
+fn service_of(app: &AppHandle) -> Result<Option<Service>> {
+    Ok(read_or_default(&service_file(app)?))
+}
+
+fn service_file(app: &AppHandle) -> Result<PathBuf> {
+    Ok(app.path().app_config_dir()?.join("cloud.json"))
+}
+
 // ---- what the window asks
+
+#[tauri::command]
+pub fn cloud_service(app: AppHandle) -> Answer<Option<String>> {
+    Ok(service_of(&app).map_err(text)?.map(|s| s.url))
+}
+
+/// Shows where a token for this can be made, in the person's browser.
+#[tauri::command]
+pub fn open_cloud_page(app: AppHandle) -> Answer<()> {
+    use tauri_plugin_opener::OpenerExt;
+    app.opener().open_url(cloud::TOKEN_PAGE, None::<&str>).map_err(|e| e.to_string())
+}
+
+/// Sets the service up. The token is needed only for this, so it is not kept.
+#[tauri::command(async)]
+pub fn set_up_cloud(app: AppHandle, token: String) -> Answer<String> {
+    let set = || -> Result<String> {
+        let service = cloud::set_up(&token, service_of(&app)?.as_ref())?;
+        write_whole(&service_file(&app)?, &Some(&service))?;
+        service.wait(Duration::from_secs(90))?;
+        Ok(service.url)
+    };
+    set().map_err(text)
+}
+
+/// Forgets the service on this computer. It goes on with the books it keeps.
+#[tauri::command]
+pub fn remove_cloud(app: AppHandle) -> Answer<()> {
+    service_file(&app).and_then(|f| write_whole(&f, &None::<Service>)).map_err(text)
+}
 
 #[derive(Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -312,7 +361,10 @@ pub fn share_book(app: AppHandle, state: State<App>, name: String, at: Where, re
             Where::Online => {
                 How::Here { key: key(), online: true, relay: Some(settings.relay).filter(|r| !r.trim().is_empty()) }
             }
-            Where::Cloud => bail!("set up the service first"),
+            Where::Cloud => {
+                let service = service_of(&app)?.context("set up the service first")?;
+                How::Cloud { url: service.room(), owner: service.owner }
+            }
         };
         let here = matches!(how, How::Here { .. });
         let kept = Kept {
@@ -373,7 +425,13 @@ fn wait_for(running: &Running, good: impl Fn(&View) -> bool) -> Result<()> {
 
 /// Makes a copy of a shared book, from an invitation or the short code of somebody on the same network.
 #[tauri::command(async)]
-pub fn join_team(app: AppHandle, state: State<App>, invitation: String, name: String, title: String) -> Answer<PathBuf> {
+pub fn join_team(
+    app: AppHandle,
+    state: State<App>,
+    invitation: String,
+    name: String,
+    title: String,
+) -> Answer<PathBuf> {
     let join = || -> Result<PathBuf> {
         let invitation = match code_of(&invitation) {
             Some(code) => {

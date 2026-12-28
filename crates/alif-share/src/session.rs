@@ -485,8 +485,7 @@ impl Work {
         }
         // One whose picture is still to be made is not handed in yet.
         let stale = |p: &PageId| self.project.is_stale(*p).unwrap_or(false);
-        let ready: Vec<PageId> =
-            self.leaving.iter().copied().filter(|p| !unsent.contains(p) && !stale(p)).collect();
+        let ready: Vec<PageId> = self.leaving.iter().copied().filter(|p| !unsent.contains(p) && !stale(p)).collect();
         if !ready.is_empty() {
             self.leaving.retain(|p| !ready.contains(p));
             // Pages taken along stay, whoever looks at them.
@@ -533,7 +532,12 @@ impl Work {
     /// Takes pages to be read on this computer, when it has none to read.
     fn offer(&mut self) -> Result<()> {
         let asked = self.asked.values().any(|a| matches!(a, For::Reads));
-        if asked || self.reading.len() > FEW || self.readers.is_empty() || !self.wanted.is_empty() || !lock(&self.view).complete {
+        if asked
+            || self.reading.len() > FEW
+            || self.readers.is_empty()
+            || !self.wanted.is_empty()
+            || !lock(&self.view).complete
+        {
             return Ok(());
         }
         let any = {

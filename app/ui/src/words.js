@@ -975,7 +975,7 @@ const PAIRS = {
   shareOnlineHow: ["Everything is encrypted between the computers. Public servers of the iroh project help them find each other, and pass the encrypted data on when there is no direct way.", "كل شيء مشفّر بين الأجهزة. تساعدها خوادم مشروع iroh العامة على أن يجد بعضها بعضًا، وتمرّر البيانات المشفّرة إن لم يوجد طريق مباشر."],
   cloudHow: ["The text of the book, the names and the history are kept in your own Cloudflare account. The scans are never sent.", "يُحفظ نص الكتاب والأسماء وسجل التغييرات في حسابك أنت في Cloudflare. ولا تُرسل صور الصفحات أبدًا."],
   cloudStep1: ["Make a free account at Cloudflare, then a token there with the rights this page asks for.", "أنشئ حسابًا مجانيًا في Cloudflare، ثم أنشئ فيه رمزًا بالصلاحيات التي تطلبها هذه الصفحة."],
-  cloudStep2: ["Paste the token here. It is kept in the password store of this computer.", "ألصق الرمز هنا. يُحفظ في مخزن كلمات المرور على هذا الجهاز."],
+  cloudStep2: ["Paste the token here. It is used once for the setup and not kept.", "ألصق الرمز هنا. يُستخدم مرة واحدة للإعداد ولا يُحفظ."],
   cloudOpen: ["Open the page", "افتح الصفحة"],
   cloudToken: ["Token", "الرمز"],
   cloudSet: ["Set up", "إعداد"],

@@ -230,6 +230,7 @@ dependencies = [
  "tempfile",
  "tokio",
  "tokio-tungstenite",
+ "ureq",
 ]
 
 [[package]]

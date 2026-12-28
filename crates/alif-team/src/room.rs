@@ -390,7 +390,8 @@ impl<S: Store> Room<S> {
             Ask::Close => {
                 leads()?;
                 self.store.clear()?;
-                let still = state.members.iter().map(|k| &k.member).filter(|m| m.id != me.id && m.standing != Standing::Out);
+                let still =
+                    state.members.iter().map(|k| &k.member).filter(|m| m.id != me.id && m.standing != Standing::Out);
                 done.out.extend(still.map(|m| Out { to: To::Member(m.id), tell: Tell::Removed }));
                 done.over = true;
                 Ok(Reply::Fine)

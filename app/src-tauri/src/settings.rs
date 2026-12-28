@@ -128,6 +128,9 @@ pub fn write_whole(path: &Path, what: &impl Serialize) -> Result<()> {
         std::fs::create_dir_all(path.parent().context("no folder for settings")?)?;
         let part = path.with_extension("part");
         std::fs::write(&part, serde_json::to_vec_pretty(what)?)?;
+        // Some of these files say how to get into a team. On Windows the person's own folder is private already.
+        #[cfg(unix)]
+        std::fs::set_permissions(&part, std::os::unix::fs::PermissionsExt::from_mode(0o600))?;
         Ok(std::fs::rename(&part, path)?)
     };
     write().with_context(|| format!("cannot save {}", path.display()))

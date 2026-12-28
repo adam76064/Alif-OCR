@@ -8,7 +8,8 @@ use alif_core::places::know;
 use alif_core::Project;
 use alif_export::{save_book, Kind};
 use alif_ocr::{
-    add_planned, book_font, find_folder, has_work, read_waiting, redraw_all, unopened, use_given, Reader, Readers, Runtime,
+    add_planned, book_font, find_folder, has_work, read_waiting, redraw_all, unopened, use_given, Reader, Readers,
+    Runtime,
 };
 use anyhow::Result;
 use serde::Serialize;

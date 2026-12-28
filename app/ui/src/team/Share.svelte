@@ -17,7 +17,8 @@
   let service = $state<string | null>(null);
   let token = $state("");
 
-  watch(async () => void (service = await invoke<string | null>("cloud_service")))();
+  const find = async () => void (service = await invoke<string | null>("cloud_service"));
+  watch(find)();
   const wait = (work: () => Promise<unknown>) => guard(async () => {
     busy = true;
     try {
@@ -27,8 +28,13 @@
     }
   });
   const setUp = wait(async () => {
-    service = await invoke<string>("set_up_cloud", { token: token.trim() });
-    token = "";
+    try {
+      await invoke("set_up_cloud", { token: token.trim() });
+      token = "";
+    } finally {
+      // It can be there although it does not answer yet.
+      await find();
+    }
   });
   const removeService = wait(async () => {
     await invoke("remove_cloud");

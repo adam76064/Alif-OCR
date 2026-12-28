@@ -1,6 +1,7 @@
 //! Brings the copies of a shared book together: the keeper on the leader's computer, the ways to reach a keeper, and
 //! the work that goes on beside each copy.
 
+pub mod cloud;
 mod host;
 mod invitation;
 mod keeper;

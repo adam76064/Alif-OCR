@@ -5,6 +5,7 @@ use crate::layout::{LayoutFinder, Region};
 use crate::lines::{cut_line, line_left, LineFinder};
 use crate::persian::mix;
 use crate::reader::{LineReader, Reading, Strictness};
+use crate::signs::{add_signs, begins_with_dash, between_dashes, is_entry, is_number, plates, tidy};
 use crate::small::{looks_english, SmallReader};
 use crate::tables::{grid_from_text, ruled_grids, split_at_rules, without_rules, Grid, GridCell};
 use crate::words::{fit, Span};
@@ -179,10 +180,13 @@ impl WaraqaEngine {
 
     /// Finds the parts of the page and puts the lines in their place and order.
     pub(crate) fn build_page(&mut self, image: &GrayImage, found: Vec<Found>, mut grids: Vec<Grid>) -> Result<Page> {
-        let found = join_words(found);
+        let mut found = join_words(found);
+        let size = typical_height(found.iter().map(|f| &f.bbox));
         go_on(&self.stop)?;
         let mut regions = self.layout.find(image)?;
         drop_lone_commentary(&mut regions);
+        self.find_missed(image, &regions, size, &mut found)?;
+        add_signs(image, &mut found, size);
         // Two columns in a frame can look like a small table.
         let is_table = |g: &Grid| {
             let tables = regions.iter().filter(|r| r.role == Role::Table);
@@ -216,6 +220,7 @@ impl WaraqaEngine {
         } else {
             add_pictures(&mut lines, &regions, image);
         }
+        plain_headings(&mut lines);
         let mut lines = arrange(lines);
         if cover {
             let whole = BBox::new(0.0, 0.0, image.width() as f32, image.height() as f32);
@@ -228,6 +233,93 @@ impl WaraqaEngine {
             settle_final_yeh(&mut lines);
         }
         Ok(Page { index: 0, width: image.width(), height: image.height(), lines })
+    }
+}
+
+impl WaraqaEngine {
+    /// Reads what the line finder passes over but the layout model sees: numbers and titles that stand alone, and
+    /// numbers in white on a black plate. Nonsense that was read in small pictures goes.
+    fn find_missed(&mut self, image: &GrayImage, regions: &[Region], size: f32, found: &mut Vec<Found>) -> Result<()> {
+        if size < 1.0 {
+            return Ok(());
+        }
+        let small = |r: &&Region| r.role == Role::Figure && r.bbox.height() < 6.0 * size && r.bbox.width() < 8.0 * size;
+        let plates: Vec<BBox> = regions.iter().filter(small).flat_map(|r| plates(image, &r.bbox, size)).collect();
+        let nonsense = |f: &Found| f.confidence < 0.4 && regions.iter().filter(small).any(|r| holds(&r.bbox, &f.bbox));
+        found.retain(|f| !nonsense(f));
+        for f in found.iter_mut() {
+            tidy(f);
+            if let Some(number) = between_dashes(&f.text) {
+                (f.text, f.words, f.doubts) = (number, Vec::new(), Vec::new());
+            }
+        }
+        for r in regions.iter().filter(|r| r.score >= 0.5 && r.bbox.height() < 3.0 * size) {
+            if !matches!(r.role, Role::PageNumber | Role::Header | Role::Heading) {
+                continue;
+            }
+            let inside: Vec<usize> = (0..found.len()).filter(|&i| holds(&r.bbox, &found[i].bbox)).collect();
+            match inside[..] {
+                [] => found.extend(self.read_alone(image, &r.bbox, false)?),
+                // The frame around a number can be read as a part of it.
+                [i] if r.role == Role::PageNumber && found[i].confidence < 0.9 && is_number(&found[i].text) => {
+                    let again = self.read_alone(image, &r.bbox, true)?;
+                    if let Some(again) = again.filter(|a| a.confidence > found[i].confidence) {
+                        found[i] = again;
+                    }
+                }
+                _ => {}
+            }
+        }
+        for plate in plates.iter().filter(|p| p.height() < 3.0 * size) {
+            if !found.iter().any(|f| holds(plate, &f.bbox)) {
+                found.extend(self.read_alone(image, plate, true)?);
+            }
+        }
+        Ok(())
+    }
+
+    /// Reads one small place. Only what is clear counts.
+    fn read_alone(&mut self, image: &GrayImage, place: &BBox, number: bool) -> Result<Option<Found>> {
+        let Some(cut) = cut_line(image, place, &[]) else { return Ok(None) };
+        let r = self.reader.read(&[cut], None, &|| go_on(&self.stop))?.remove(0);
+        let text = between_dashes(&r.text).unwrap_or_else(|| r.text.clone());
+        let clear =
+            if is_number(&text) { r.confidence > 0.6 } else { !number && r.confidence > 0.9 && !text.is_empty() };
+        let words = text.split_whitespace().count() as u32;
+        let doubts = if r.confidence > 0.9 { Vec::new() } else { (0..words).collect() };
+        let found = Found {
+            bbox: *place,
+            text,
+            confidence: r.confidence,
+            doubts,
+            guesses: Vec::new(),
+            words: Vec::new(),
+            role: is_number(&r.text).then_some(Role::PageNumber).filter(|_| number),
+        };
+        Ok(clear.then_some(found))
+    }
+}
+
+/// Whether the middle of a line lies in a place.
+fn holds(place: &BBox, line: &BBox) -> bool {
+    let (cx, cy) = ((line.x0 + line.x1) / 2.0, line.center_y());
+    place.x0 <= cx && cx <= place.x1 && place.y0 <= cy && cy <= place.y1
+}
+
+/// What people say in a novel and the entries of a list stand alone like titles, but are none.
+fn plain_headings(lines: &mut [(Option<usize>, Line)]) {
+    let ends = |l: &Line| l.text.trim_end().ends_with(['.', '!', '؟', '?', ',', '،']);
+    let regions: Vec<Option<usize>> = lines.iter().filter(|l| l.1.role == Role::Heading).map(|l| l.0).collect();
+    for region in regions {
+        let mut own: Vec<&mut Line> =
+            lines.iter_mut().filter(|l| l.0 == region && l.1.role == Role::Heading).map(|l| &mut l.1).collect();
+        own.sort_by(|a, b| a.bbox.center_y().total_cmp(&b.bbox.center_y()));
+        let Some((last, before)) = own.split_last() else { continue };
+        let first = before.first().unwrap_or(last);
+        let entry = begins_with_dash(&first.text) || is_entry(&first.text);
+        if before.iter().any(|l| ends(l)) || entry && ends(last) {
+            own.into_iter().for_each(|l| l.role = Role::Body);
+        }
     }
 }
 
@@ -686,13 +778,9 @@ fn drop_lone_commentary(regions: &mut [Region]) {
 
 /// The smallest region that holds the middle of the line.
 fn region_of(line: &BBox, regions: &[Region]) -> Option<usize> {
-    let (cx, cy) = ((line.x0 + line.x1) / 2.0, line.center_y());
     (0..regions.len())
         .filter(|&i| !matches!(regions[i].role, Role::Table | Role::Figure) || regions[i].score >= 0.5)
-        .filter(|&i| {
-            let r = &regions[i].bbox;
-            r.x0 <= cx && cx <= r.x1 && r.y0 <= cy && cy <= r.y1
-        })
+        .filter(|&i| holds(&regions[i].bbox, line))
         .min_by(|&a, &b| regions[a].bbox.area().total_cmp(&regions[b].bbox.area()))
 }
 
@@ -714,21 +802,26 @@ fn arrange(lines: Vec<(Option<usize>, Line)>) -> Vec<Line> {
             lines[first].starts_paragraph = true;
         }
     }
-    let above =
-        |l: &Line| areas.iter().filter(|a| a.center_y() < l.bbox.center_y() && a.overlap_x(&l.bbox) > 0.0).count();
+    // A region can lie inside another one and part its lines, too.
+    let mut inside: BTreeMap<usize, Vec<BBox>> = BTreeMap::new();
+    for (region, l) in regions.iter().zip(&lines).filter(|(_, l)| part_of(l) == 1 && l.role != Role::Verse) {
+        inside.entry(region.unwrap_or(LOOSE)).or_default().push(l.bbox);
+    }
+    inside.remove(&LOOSE);
+    let parting: BTreeMap<usize, Vec<BBox>> = inside.keys().map(|&r| (r, parting(r, &inside))).collect();
+    let above = |r: usize, l: &Line| {
+        let areas = areas.iter().chain(parting.get(&r).into_iter().flatten());
+        areas.filter(|a| a.center_y() < l.bbox.center_y() && a.overlap_x(&l.bbox) > 0.0).count()
+    };
+    let column = column(&lines);
     let mut parts: [BTreeMap<(usize, usize), Vec<Line>>; 4] = Default::default();
     for (n, (region, l)) in regions.into_iter().zip(lines).enumerate() {
-        let part = match l.role {
-            Role::Header => 0,
-            Role::Footnote => 2,
-            Role::PageNumber => 3,
-            _ => 1,
-        };
+        let part = part_of(&l);
         // A line outside every region is a block of its own.
         let key = match (poem_of[n], region) {
             (Some(k), _) => (POEMS + k, 0),
             (None, Some(r)) if l.cell.is_some() => (r, 0),
-            (None, Some(r)) => (r, above(&l)),
+            (None, Some(r)) => (r, above(r, &l)),
             (None, None) => (LOOSE, n),
         };
         parts[part].entry(key).or_default().push(l);
@@ -737,7 +830,7 @@ fn arrange(lines: Vec<(Option<usize>, Line)>) -> Vec<Line> {
     for part in parts {
         let is_loose: Vec<bool> = part.keys().map(|k| k.0 == LOOSE).collect();
         let mut blocks: Vec<Vec<Line>> = part.into_values().collect();
-        let boxes: Vec<BBox> = blocks.iter().map(|b| around(b)).collect();
+        let boxes: Vec<BBox> = blocks.iter().map(|b| edges(b.iter().map(|l| l.bbox).collect())).collect();
         // Lines outside every region that follow each other are treated as one block.
         let mut loose: Vec<Line> = Vec::new();
         for i in reading_order(&boxes, height) {
@@ -745,7 +838,7 @@ fn arrange(lines: Vec<(Option<usize>, Line)>) -> Vec<Line> {
                 loose.append(&mut blocks[i]);
                 continue;
             }
-            out.append(&mut read_loose(&mut loose, height));
+            out.append(&mut read_loose(&mut loose, height, column));
             let block = std::mem::take(&mut blocks[i]);
             if block[0].role == Role::Verse {
                 out.append(&mut in_rows(block));
@@ -756,10 +849,10 @@ fn arrange(lines: Vec<(Option<usize>, Line)>) -> Vec<Line> {
                 continue;
             }
             let mut block = in_order(block, height, block_order);
-            mark_paragraphs(&mut block);
+            mark_paragraphs(&mut block, column);
             out.extend(block);
         }
-        out.append(&mut read_loose(&mut loose, height));
+        out.append(&mut read_loose(&mut loose, height, column));
     }
     mark_centered(&mut out);
     out
@@ -773,7 +866,7 @@ fn put_table(lines: Vec<Line>, height: f32, out: &mut Vec<Line>) {
     }
     for cell in cells.into_values() {
         let mut cell = in_order(cell, height, block_order);
-        mark_paragraphs(&mut cell);
+        mark_paragraphs(&mut cell, None);
         out.extend(cell);
     }
 }
@@ -783,16 +876,16 @@ fn put_table(lines: Vec<Line>, height: f32, out: &mut Vec<Line>) {
 fn in_order(block: Vec<Line>, height: f32, usual: fn(&[BBox], f32) -> Vec<usize>) -> Vec<Line> {
     let boxes: Vec<BBox> = block.iter().map(|l| l.bbox).collect();
     let rtl = block.iter().filter(|l| is_rtl(&l.text)).count();
-    let translation = rtl >= 2 && block.len() - rtl >= 2;
+    let translation = rtl >= 2 && block.len() - rtl >= 2 && in_two_columns(&block);
     let order = if translation { reading_order(&boxes, height) } else { usual(&boxes, height) };
     let mut block: Vec<Option<Line>> = block.into_iter().map(Some).collect();
     order.into_iter().filter_map(|k| block[k].take()).collect()
 }
 
 /// Takes the lines gathered so far, which are in reading order already.
-fn read_loose(loose: &mut Vec<Line>, height: f32) -> Vec<Line> {
+fn read_loose(loose: &mut Vec<Line>, height: f32, column: Option<BBox>) -> Vec<Line> {
     let mut lines = in_order(std::mem::take(loose), height, |boxes, _| (0..boxes.len()).collect());
-    mark_paragraphs(&mut lines);
+    mark_paragraphs(&mut lines, column);
     lines
 }
 
@@ -844,41 +937,106 @@ fn mark_centered(lines: &mut [Line]) {
     }
 }
 
-fn around(lines: &[Line]) -> BBox {
-    lines.iter().skip(1).fold(lines[0].bbox, |a, l| a.union(&l.bbox))
+/// Header, text, footnotes and page number follow each other.
+fn part_of(line: &Line) -> usize {
+    match line.role {
+        Role::Header => 0,
+        Role::Footnote => 2,
+        Role::PageNumber => 3,
+        _ => 1,
+    }
+}
+
+/// The regions that lie between the lines of region `r`, with nothing of it at their side.
+fn parting(r: usize, regions: &BTreeMap<usize, Vec<BBox>>) -> Vec<BBox> {
+    let own = &regions[&r];
+    let between = |a: &BBox| {
+        let under = |b: &&BBox| b.overlap_x(a) > 0.0;
+        own.iter().filter(under).any(|b| b.center_y() < a.y0)
+            && own.iter().filter(under).any(|b| b.center_y() > a.y1)
+            && !own.iter().any(|b| b.overlap_y(a) > 0.3 * b.height().min(a.height()))
+    };
+    let others = regions.iter().filter(|(k, _)| **k != r).map(|(_, boxes)| edges(boxes.clone()));
+    others.filter(between).collect()
+}
+
+/// The place of a block. One line in ten may stick out, as where a stain was taken for a part of it.
+fn edges(boxes: Vec<BBox>) -> BBox {
+    let all = boxes[1..].iter().fold(boxes[0], |a, b| a.union(b));
+    let skip = if boxes.len() < 5 { 0 } else { boxes.len().div_ceil(10) };
+    let nth = |mut sides: Vec<f32>| {
+        sides.sort_by(f32::total_cmp);
+        sides[skip]
+    };
+    let x0 = nth(boxes.iter().map(|b| b.x0).collect());
+    let x1 = -nth(boxes.iter().map(|b| -b.x1).collect());
+    BBox { x0, x1, ..all }
+}
+
+/// The place of the text, where it runs in one column down the page.
+fn column(lines: &[Line]) -> Option<BBox> {
+    let text: Vec<BBox> = lines.iter().filter(|l| l.role == Role::Body).map(|l| l.bbox).collect();
+    let beside = |a: &BBox| text.iter().any(|b| b != a && b.overlap_y(a) > 0.5 * b.height().min(a.height()));
+    (text.len() >= 8 && !text.iter().any(beside)).then(|| edges(text.clone()))
+}
+
+/// Whether Arabic stands on one side and another script on the other. In a dictionary their lines mix.
+fn in_two_columns(block: &[Line]) -> bool {
+    let middle = |rtl: bool| {
+        let mut at: Vec<f32> =
+            block.iter().filter(|l| is_rtl(&l.text) == rtl).map(|l| (l.bbox.x0 + l.bbox.x1) / 2.0).collect();
+        at.sort_by(f32::total_cmp);
+        at[at.len() / 2]
+    };
+    let gap = (middle(true) + middle(false)) / 2.0;
+    let across = |l: &&Line| l.bbox.x0 < gap - l.bbox.height() && l.bbox.x1 > gap + l.bbox.height();
+    block.iter().filter(across).count() * 5 <= block.len()
 }
 
 /// Inside a block, a paragraph starts after a short last line, at an indented first line, after a
 /// wide gap or where the column changes.
-fn mark_paragraphs(block: &mut [Line]) {
+///
+/// `column` is where the text of the whole page stands, which tells what a short line is in a small block.
+fn mark_paragraphs(block: &mut [Line], column: Option<BBox>) {
     if block.is_empty() {
         return;
     }
     // Left-to-right text is measured as if seen in a mirror.
     let rtl = block.iter().filter(|l| is_rtl(&l.text)).count() * 2 >= block.len();
-    let boxes: Vec<BBox> = block
-        .iter()
-        .map(|l| if rtl { l.bbox } else { BBox::new(-l.bbox.x1, l.bbox.y0, -l.bbox.x0, l.bbox.y1) })
-        .collect();
+    let seen = |b: BBox| if rtl { b } else { BBox::new(-b.x1, b.y0, -b.x0, b.y1) };
+    let boxes: Vec<BBox> = block.iter().map(|l| seen(l.bbox)).collect();
+    // A quotation stands in from both sides of the column.
+    let column = column.map(seen).filter(|_| boxes.len() < 6);
     // The later lines of a numbered note are often set in from its number, not new paragraphs.
-    let numbered = block.iter().any(begins_with_number);
+    let set_in = |b: &BBox| b.x1 < boxes[0].x1 - 0.5 * b.height();
+    let entry = |l: &Line| begins_with_dash(&l.text) || is_entry(&l.text);
+    let entries = entry(&block[0]) && boxes.iter().filter(|b| set_in(b)).count() * 2 >= boxes.len() - 1;
+    let numbered = block.iter().any(begins_with_number) || entries && boxes.len() > 1;
     let mut from = 0;
     for i in 1..=boxes.len() {
         if i < boxes.len() && !changes_column(&boxes, i) {
             continue;
         }
         let edges = boxes[from..i].iter().skip(1).fold(boxes[from], |a, b| a.union(b));
+        let wide = column.map_or(edges, |c| edges.union(&c));
         block[from].starts_paragraph = true;
         for k in from + 1..i {
             let (a, b) = (&boxes[k - 1], &boxes[k]);
             let size = a.height().min(b.height());
+            let ended = block[k - 1].text.trim_end().ends_with(['.', '!', '؟', '?', ':']);
+            let short = a.x0 > wide.x0 + 1.2 * size;
+            let speaks = ended && begins_with_dash(&block[k].text);
+            let set_in = ended && short && (b.x1 < wide.x1 - 0.5 * size) && !numbered;
             block[k].starts_paragraph = block[k - 1].role != block[k].role
                 || is_rtl(&block[k - 1].text) != is_rtl(&block[k].text) && a.overlap_x(b) < size
                 || a.overlap_y(b) <= 0.5 * size
-                    && (b.y0 - a.y1 > 1.2 * size
+                    && (speaks
+                        || set_in
+                        || b.y0 - a.y1 > 1.2 * size
                         || !numbered && b.x1 < edges.x1 - 0.9 * size
                         || a.x0 > edges.x0 + 2.5 * size
-                        || begins_with_number(&block[k]));
+                        || begins_with_number(&block[k])
+                        || entries && entry(&block[k]));
         }
         from = i;
     }
@@ -975,6 +1133,69 @@ mod tests {
         let starts = |end: &str| after_paragraphs(lines(end)).last().unwrap().starts_paragraph;
         assert!(!starts("في الصباح"));
         assert!(starts("في الصباح."));
+    }
+
+    #[test]
+    fn a_region_inside_a_column_is_read_in_its_place() {
+        let body = |region, x0, y, x1| (Some(region), line(x0, y, x1, Role::Body, "نص").1);
+        // The paragraphs 1 and 2 are regions of their own in the right column, 0. A stain makes a line of the left
+        // column, 3, reach into the right one.
+        let mut lines: Vec<_> = (0..4).map(|k| body(1, 420., 30. * k as f32, 800.)).collect();
+        lines.extend((4..8).map(|k| body(0, 420., 30. * k as f32, 800.)));
+        lines.extend((8..10).map(|k| body(2, 420., 30. * k as f32, 800.)));
+        lines.extend((10..14).map(|k| body(0, 420., 30. * k as f32, 800.)));
+        lines.extend((0..14).map(|k| body(3, 0., 30. * k as f32 + 12., if k == 9 { 430. } else { 400. })));
+        let mut mixed = lines.clone();
+        mixed.reverse();
+        let places = |l: Vec<Line>| l.iter().map(|l| (l.bbox.x0, l.bbox.y0)).collect::<Vec<_>>();
+        assert_eq!(places(arrange(mixed)), places(lines.into_iter().map(|l| l.1).collect()));
+    }
+
+    #[test]
+    fn a_dictionary_is_read_row_by_row() {
+        let mut lines = Vec::new();
+        for k in 0..4 {
+            let y = 60. * k as f32;
+            lines.push(line(200., y, 400., Role::Body, "معنى"));
+            lines.push(line(0., y, 180., Role::Body, "word"));
+            lines.push(line(0., y + 30., 400., Role::Body, "شرح طويل"));
+        }
+        let texts = |l: Vec<Line>| l.into_iter().map(|l| l.text).collect::<Vec<_>>();
+        assert_eq!(texts(arrange(lines.clone()))[..4], ["معنى", "word", "شرح طويل", "معنى"]);
+        lines.retain(|(_, l)| l.bbox.width() < 300.);
+        assert_eq!(texts(arrange(lines))[..5], ["معنى", "معنى", "معنى", "معنى", "word"]);
+    }
+
+    #[test]
+    fn what_people_say_is_no_title() {
+        let roles = |texts: &[&str]| {
+            let mut lines: Vec<_> =
+                texts.iter().enumerate().map(|(k, t)| line(0., 30. * k as f32, 90., Role::Heading, t)).collect();
+            plain_headings(&mut lines);
+            lines.into_iter().map(|l| l.1.role).collect::<Vec<_>>()
+        };
+        assert_eq!(roles(&["- وعد بأن يعود.", "فقال جارود:"]), [Role::Body, Role::Body]);
+        assert_eq!(roles(&["د - إعداد تصميم الإنشاءات."]), [Role::Body]);
+        assert_eq!(roles(&["- في عقد البيع:"]), [Role::Heading]);
+        assert_eq!(roles(&["باب ما جاء في الصلاة."]), [Role::Heading]);
+    }
+
+    #[test]
+    fn a_new_speaker_begins_a_paragraph() {
+        let speech = ["فقالت جان:", "- لقد خرج.", "- إذا فأنت التي فتحت له الباب؟", "فأحنت رأسها."];
+        let lines = speech.iter().enumerate().map(|(k, t)| line(300., 26. * k as f32, 700., Role::Body, t)).collect();
+        assert_eq!(arrange(lines).iter().map(|l| l.starts_paragraph).collect::<Vec<_>>(), [true, true, true, false]);
+    }
+
+    #[test]
+    fn the_lines_of_an_entry_that_are_set_in_belong_to_it() {
+        let text = ["(f) one", "two", "three", "(g) four", "five"];
+        let at = |k: usize| if text[k].starts_with('(') { 0. } else { 30. };
+        let lines = (0..5).map(|k| line(at(k), 26. * k as f32, 400., Role::Body, text[k])).collect();
+        assert_eq!(
+            arrange(lines).iter().map(|l| l.starts_paragraph).collect::<Vec<_>>(),
+            [true, false, false, true, false]
+        );
     }
 
     #[test]

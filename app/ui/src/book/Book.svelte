@@ -5,7 +5,7 @@
   import RotateCcw from "@lucide/svelte/icons/rotate-ccw";
   import { Selection } from "prosemirror-state";
   import "prosemirror-view/style/prosemirror.css";
-  import { onMount, tick } from "svelte";
+  import { onMount, tick, untrack } from "svelte";
   import { app, guard, toast, w } from "../app.svelte.ts";
   import { ask } from "../consent.js";
   import ContextMenu from "../ContextMenu.svelte";
@@ -24,6 +24,7 @@
 
   let place = $state<HTMLElement>();
   let desk = $state<HTMLElement>();
+  let wideNow = $state(0);
   let room = $state(0);
   let contents = $state(false);
 
@@ -33,6 +34,17 @@
   const scale = $derived(room ? Math.min(1.33, Math.max(0.4, room / wide)) : 1);
   const byPage = $derived(b.look?.paper.notes_by_page);
   const empty = $derived(!r.book?.pages.some((p) => p.engine));
+
+  // WebKit, the window of Linux and the Mac, goes through all skipped paragraphs at every letter. That takes a third
+  // of a second in a book of 600 pages, and Chromium on Windows does not do it.
+  const skips = navigator.userAgent.includes("Chrome/");
+
+  // All paragraphs are laid out anew when the paper gets another size, so that waits until the window has its size.
+  $effect(() => {
+    const now = wideNow;
+    const timer = setTimeout(() => (room = now), untrack(() => room) ? 150 : 0);
+    return () => clearTimeout(timer);
+  });
 
   const toPage = guard(async (id: number) => {
     if (!r.book?.pages.some((p) => p.id === id)) return;
@@ -127,8 +139,8 @@
         <button class="icon narrow" aria-label={w("styles")} title={w("styles")} aria-pressed={b.open} onclick={() => (b.open = !b.open)}><Paintbrush /></button>
       </div>
       <div class="desk" bind:this={desk}>
-        <div class="fit" bind:clientWidth={room}>
-          <div id="sheet" class="paper" style:--s={scale} style:--page={JSON.stringify(w("pageShort"))} style:--none={JSON.stringify(w("saysNone"))} style:--done={JSON.stringify(w("saysDone"))} style:--decoration={JSON.stringify(w("decoration"))} bind:this={place} aria-label={app.open?.title}></div>
+        <div class="fit" bind:clientWidth={wideNow}>
+          <div id="sheet" class={["paper", { skips }]} style:--s={scale} style:--page={JSON.stringify(w("pageShort"))} style:--none={JSON.stringify(w("saysNone"))} style:--done={JSON.stringify(w("saysDone"))} style:--decoration={JSON.stringify(w("decoration"))} bind:this={place} aria-label={app.open?.title}></div>
         </div>
       </div>
       <NoteCard />

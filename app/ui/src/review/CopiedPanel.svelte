@@ -18,7 +18,7 @@
 
 <Dialog title={w("copiedTitle")} {close} wide>
   {#if box}
-    <div class="both">
+    <div class="compared">
       <figure><Crop {box} width={100} /><figcaption>{w("copiedPage", size(box.x1 - box.x0, box.y1 - box.y0))}</figcaption></figure>
       <figure><img src={copiedPicture(copied.mark)} alt=""><figcaption>{w("copiedNew", size(copied.width, copied.height))}</figcaption></figure>
     </div>

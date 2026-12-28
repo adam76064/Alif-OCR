@@ -438,9 +438,60 @@ pub fn find_fold(scan: &[u8], turn: u8) -> Result<Option<f32>> {
     Ok(alif_clean::fold(&opened(scan)?.into_rgb8(), turn))
 }
 
+/// Good pages are read with a confidence of 0.95 and more, manuscripts and pages upside down with about 0.6.
+const UNSURE: f32 = 0.8;
+
+/// How sure the reader is of all letters of a page together, and how many there are.
+fn sureness(page: &Page) -> (f32, usize) {
+    let letters = |l: &alif_core::Line| l.text.chars().count();
+    let count: usize = page.lines.iter().map(letters).sum();
+    let sum: f32 = page.lines.iter().map(|l| l.confidence * letters(l) as f32).sum();
+    (sum / count.max(1) as f32, count)
+}
+
+/// The quarters to the right by which a page has to be turned because it lies upside down or on its side, or 0.
+/// Only pages that were read badly are tried, by the middle of them, and never one that was turned before.
+fn better_turn(
+    project: &Project,
+    id: i64,
+    reader: Reader,
+    image: &GrayImage,
+    page: &Page,
+    read: &mut dyn FnMut(Reader, &GrayImage) -> Result<(String, Page)>,
+) -> Result<u8> {
+    let (sure, letters) = sureness(page);
+    let shape = project.shape(id)?;
+    // A service is not asked twice, and only the leader of a team changes pages.
+    let own = matches!(reader, Reader::Offline | Reader::ScreenAi) && project.team()?.is_none();
+    if sure > UNSURE || !own || (shape.turn, shape.part_turn) != (0, 0) {
+        return Ok(0);
+    }
+    let sideways = project.pages()?.iter().any(|p| p.id == id && p.sideways);
+    let turns: &[u8] = match (sideways, letters) {
+        (true, _) => &[1, 3],
+        (false, 0) => &[],
+        (false, _) => &[2],
+    };
+    let mut best = (sure + 0.15, 0);
+    for &turn in turns {
+        let turned = match turn {
+            1 => image::imageops::rotate90(image),
+            2 => image::imageops::rotate180(image),
+            _ => image::imageops::rotate270(image),
+        };
+        let (width, height) = turned.dimensions();
+        let middle = image::imageops::crop_imm(&turned, 0, height / 4, width, height / 2).to_image();
+        let (sure, letters) = sureness(&read(reader, &middle)?.1);
+        if letters >= 40 && sure > UNSURE && sure > best.0 {
+            best = (sure, turn);
+        }
+    }
+    Ok(best.1)
+}
+
 /// Reads every waiting page with `read`, which is usually [`Readers::read`]. A page that fails is
 /// marked and the rest go on, but if a service cannot be reached the work stops with that error and
-/// the pages keep waiting. Returns `false` if it was stopped; calling it again carries on.
+/// the pages keep waiting. A page that lies upside down or on its side is turned. Returns `false` if it was stopped; calling it again carries on.
 pub fn read_waiting(
     project: &mut Project,
     read: &mut dyn FnMut(Reader, &GrayImage) -> Result<(String, Page)>,
@@ -460,13 +511,19 @@ pub fn read_waiting(
         let Some((id, reader)) = pages.iter().find_map(|p| Some((p.id, p.wanted?))) else { break };
         let image = reading_picture(project, id);
         let shape = project.shape(id)?;
-        let result = image.and_then(|i| read(reader, &i));
+        let result = image.and_then(|image| {
+            let found = read(reader, &image)?;
+            let turn = better_turn(project, id, reader, &image, &found.1, read)?;
+            Ok((found, turn))
+        });
         // The page got another shape while it was read, so this is not about it any more.
         if !project.shape(id)?.same_place(&shape) {
             continue;
         }
         match result {
-            Ok((engine, mut page)) => {
+            // It is still waiting, and is read properly once it is drawn the right way up.
+            Ok((_, turn)) if turn > 0 => turn_pages(project, &[id], turn)?,
+            Ok(((engine, mut page), _)) => {
                 settle(&mut page.lines, &project.printed_words(id)?);
                 if project.note(CORRECT_VERSES)?.is_some() {
                     correct_sure(&mut page.lines);
@@ -490,6 +547,7 @@ pub fn read_waiting(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use alif_core::{BBox, Line};
 
     /// Fails on pages 30 pixels wide.
     fn fake(_: Reader, image: &GrayImage) -> Result<(String, Page)> {
@@ -597,6 +655,35 @@ mod tests {
         project.undo().unwrap();
         assert!(redraw_all(&mut project, &mut |done, all| (done, all) == (1, 1)).unwrap());
         assert_eq!(project.image(id).unwrap(), page.image);
+    }
+
+    #[test]
+    fn a_page_upside_down_is_turned() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut project = Project::create(&dir.path().join("a.alif"), "x").unwrap();
+        // Black at the end that belongs at the top.
+        let picture = |black_below: bool| {
+            GrayImage::from_fn(100, 200, |_, y| Luma([if (y >= 100) == black_below { 0 } else { 255 }]))
+        };
+        for black_below in [true, false] {
+            let page = encode(&picture(black_below)).unwrap();
+            project.add_page(&page.image, page.width, page.height, Reader::Offline).unwrap();
+        }
+        let mut reads = 0;
+        let mut read = |_: Reader, image: &GrayImage| {
+            reads += 1;
+            let right = image.get_pixel(50, 2).0[0] < 128;
+            let mut line = Line::new(BBox { x0: 0., y0: 0., x1: 90., y1: 20. }, "ك".repeat(50));
+            line.confidence = if right { 0.98 } else { 0.6 };
+            let (width, height) = image.dimensions();
+            Ok(("fake".into(), Page { index: 0, width, height, lines: vec![line] }))
+        };
+        assert!(read_waiting(&mut project, &mut read, &mut |_, _| true).unwrap());
+        let ids: Vec<i64> = project.pages().unwrap().iter().map(|p| p.id).collect();
+        assert_eq!(ids.iter().map(|&id| project.shape(id).unwrap().turn).collect::<Vec<_>>(), [2, 0]);
+        assert!(ids.iter().all(|&id| project.page(id).unwrap().lines[0].confidence > 0.9));
+        // The first page as it was, its middle turned, and the turned page; the second page once.
+        assert_eq!(reads, 4);
     }
 
     #[test]

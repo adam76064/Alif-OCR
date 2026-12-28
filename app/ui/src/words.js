@@ -571,6 +571,7 @@ const PAIRS = {
   nextBlock: ["Next block", "الكتلة التالية"],
   blocksChecked: [(n, all) => `${n} of ${all} blocks checked`, (n, all) => `الكتل المراجعة: ${n} من ${all}`],
   blockOpen: ["not checked yet", "لم تُراجع بعد"],
+  tashkeelAll: ["Add tashkeel to the page", "أضف التشكيل إلى الصفحة"],
   thisLine: ["Line", "السطر"],
   thisBlock: ["Block", "الكتلة"],
   chosenLines: [(n) => `Chosen lines: ${n}`, (n) => `الأسطر المختارة: ${n}`],

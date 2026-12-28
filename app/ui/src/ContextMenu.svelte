@@ -102,7 +102,7 @@
   <div class="popup" role="menu" aria-label={label} tabindex="-1" bind:this={panels[level]} {@attach (panel) => put(panel, from)} {onkeydown} oncontextmenu={(e) => e.preventDefault()} onmousedown={(e) => e.preventDefault()}>
     {#each items as item}
       {#if item}
-        {const { name, icon: Icon, on, one, off, keys, bad, items: more } = $derived(item)}
+        {const { name, icon: Icon, on, one, off, keys, bad, ofBook, items: more } = $derived(item)}
         <!-- Only a mouse that moves counts, as a menu may open under one that rests. -->
         <button role={on === undefined ? "menuitem" : one ? "menuitemradio" : "menuitemcheckbox"} aria-checked={on} tabindex="-1" class={{ bad }} aria-disabled={off || undefined}
           aria-haspopup={more ? "menu" : undefined} aria-expanded={more ? levels[level + 1]?.from != null && levels[level + 1].label === name : undefined}
@@ -112,7 +112,7 @@
             openFrom(level, item, e.currentTarget, false);
           }}
           onclick={(e) => choose(level, item, e.currentTarget)}>
-          <i>{#if on}<Check />{:else if Icon}<Icon />{/if}</i><span>{name}</span>
+          <i>{#if on}<Check />{:else if Icon}<Icon />{/if}</i><span class={{ naskh: ofBook }} dir={ofBook ? "auto" : undefined}>{name}</span>
           {#if keys}<kbd dir="ltr">{keys}</kbd>{/if}
           {#if more}<Into />{/if}
         </button>

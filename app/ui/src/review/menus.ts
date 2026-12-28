@@ -53,7 +53,7 @@ function wordItems(): Items {
   if (!wordNow()?.spot.doubt) return [];
   const off = Boolean(closed());
   return [
-    ...choices().map((other, i): Item => ({ name: other, keys: `Alt ${i + 1}`, off, run: () => choose(i + 1) })),
+    ...choices().map((other, i): Item => ({ name: other, ofBook: true, keys: `Alt ${i + 1}`, off, run: () => choose(i + 1) })),
     { name: w("asRead"), icon: Check, keys: "Alt 0", off, run: () => keepWord() },
     { name: `${w("everywhereTitle")}…`, icon: Replace, off, run: () => (r.panel = { kind: "everywhere" }) },
     { name: w("learn"), icon: BookmarkPlus, off, run: () => learn() },
@@ -155,7 +155,7 @@ export function pageItems(): Items {
       { name: w("againPage"), icon: ScanText, off, items: readers().map(([reader, name]) => ({ name, run: () => readAgain(reader) })) },
       ...others.map(([reader, name]): Item => ({ name: w("compareWith", name), icon: Combine, off, run: () => (r.panel = { kind: "compare", reader }) })),
       { name: w("turn"), icon: RotateCw, off, run: () => turnPage() },
-      { name: w("tashkeelPage"), off, run: () => addTashkeel("page") },
+      { name: w("tashkeelAll"), off, run: () => addTashkeel("page") },
     ],
     [
       { name: w("replace"), icon: Replace, keys: "Ctrl F", run: () => (r.panel = { kind: "replace" }) },

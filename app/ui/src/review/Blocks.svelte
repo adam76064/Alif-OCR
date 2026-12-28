@@ -92,11 +92,11 @@
   </div>
   {#if block !== null}
     <div class="bar go">
-      <button title="Alt PgUp" disabled={block === 0 && at() === 0} onclick={() => stepBlock(-1)}>{#if rtl}<ChevronRight />{:else}<ChevronLeft />{/if}<span>{w("previousBlock")}</span></button>
+      <button title="Alt PgUp" aria-label={w("previousBlock")} disabled={block === 0 && at() === 0} onclick={() => stepBlock(-1)}>{#if rtl}<ChevronRight />{:else}<ChevronLeft />{/if}<span>{w("previousBlock")}</span></button>
       <button class="main" title="Ctrl Enter" disabled={Boolean(closed() || (info()?.done && block === page.blocks.length - 1))} onclick={() => rightBlock()}>
         <Check />{w(right[block] ? (others ? "blockNext" : info()?.done ? "nextBlock" : "pageRight") : others ? "blockRight" : "blockLast")}
       </button>
-      <button title="Alt PgDn" disabled={block === page.blocks.length - 1 && at() === r.book!.pages.length - 1} onclick={() => stepBlock(1)}><span>{w("nextBlock")}</span>{#if rtl}<ChevronLeft />{:else}<ChevronRight />{/if}</button>
+      <button title="Alt PgDn" aria-label={w("nextBlock")} disabled={block === page.blocks.length - 1 && at() === r.book!.pages.length - 1} onclick={() => stepBlock(1)}><span>{w("nextBlock")}</span>{#if rtl}<ChevronLeft />{:else}<ChevronRight />{/if}</button>
     </div>
   {/if}
 </section>

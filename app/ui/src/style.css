@@ -716,6 +716,7 @@ button.good { color: var(--good); border-color: currentColor; }
 .popup button > span { flex: 1; padding-inline-end: 1rem; }
 .popup button:is(:focus, [aria-expanded="true"]) { background: var(--tint); outline-offset: -2px; }
 .popup [aria-disabled="true"] { opacity: .5; cursor: default; }
+.popup .naskh { line-height: 1.55; text-align: start; }
 .popup .bad > i { color: inherit; }
 .popup [aria-checked="true"] > i { color: var(--main); }
 .popup kbd { border: 0; background: none; }

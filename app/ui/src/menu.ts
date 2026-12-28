@@ -11,6 +11,8 @@ export type Item = {
   on?: boolean;
   one?: boolean;
   bad?: boolean;
+  /** Its name is a word of the book, and shown in its letters. */
+  ofBook?: boolean;
   items?: (Item | null)[];
   run?: () => void;
 };

@@ -120,11 +120,18 @@ read, it is read again, and Undo brings its text back. Pages that seem to lie on
 
 ## Checking the text
 
-The page and its text stand side by side, line under line, or one doubtful word at a time. Click a word on either side
+The page and its text stand side by side, block by block, line under line, or one doubtful word at a time. Click a word on either side
 to see it on both. Doubtful words are marked: F8 goes to the next, Alt and a number takes a suggestion, Alt+0 keeps the
 word. "Fix everywhere" corrects the same doubt in the whole book, after a look at each place. Blocks and lines can be
 moved, joined, split, or read again, also with another reader. "This page" compares two readers line by line. Everything can be undone,
 also after closing the book.
+
+"Block by block" shows one paragraph, table or picture at a time, large, with its text under or beside it. "Block is
+right" (Ctrl Enter) notes that and goes to the next one, and after the last one the page is right too. Alt PgUp and
+Alt PgDn turn the blocks.
+
+Right-click a word, a table, a picture or the scan, or press Shift F10, for what can be done with it: take a suggestion,
+change the kind of a paragraph, move or read again a block, mark text that was missed, and more.
 
 A book from an earlier version is brought up to date when it is opened. A copy of it stays in the folder `Backup`
 beside it.

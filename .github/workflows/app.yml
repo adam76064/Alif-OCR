@@ -131,9 +131,10 @@ jobs:
       - if: runner.os != 'macOS'
         uses: actions/upload-artifact@v4
         with: { name: "${{ matrix.name }}-installer", path: installers, compression-level: 0 }
-  # Makes a draft. Publishing it makes it public, and sets the tag.
+  # Makes a draft. Publishing it makes it public, and sets the tag. GitHub does not always have a free Mac: the draft
+  # comes without the Mac file then, and running the failed jobs again adds it, also when the release is public by now.
   release:
-    if: inputs.release
+    if: ${{ !cancelled() && inputs.release }}
     needs: build
     runs-on: ubuntu-latest
     permissions:
@@ -146,7 +147,12 @@ jobs:
       - run: |
           (cd files/Alif-OCR-Windows && zip -qr ../../Alif-OCR-Windows-no-install.zip Alif-OCR)
           version=$(sed -n 's/^version = "\(.*\)"/\1/p' code/Cargo.toml)
+          mac=$(ls files/Alif-OCR-Mac/*.dmg || true)
+          if [ "$GITHUB_RUN_ATTEMPT" -gt 1 ] && gh release view "v$version" --repo "$GITHUB_REPOSITORY" > /dev/null; then
+            gh release upload "v$version" --repo "$GITHUB_REPOSITORY" "$mac"
+            exit
+          fi
           gh release create "v$version" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --draft $([[ "$version" == *-* ]] && echo --prerelease) --title "Alif-OCR $version" --generate-notes \
-            files/*-installer/* files/Alif-OCR-Mac/*.dmg files/Alif-OCR-Linux/*.tar.gz Alif-OCR-Windows-no-install.zip
+            files/Alif-OCR-{Windows,Linux}-installer/* files/Alif-OCR-Linux/*.tar.gz Alif-OCR-Windows-no-install.zip $mac
         env:
           GH_TOKEN: ${{ github.token }}

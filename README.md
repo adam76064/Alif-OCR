@@ -86,7 +86,8 @@ The window needs [Node](https://nodejs.org) 22.18 or later and
 To make an installer, put `models`, `runtime`, `NOTICE`, `LICENSE` and the program `alif-screen-ai` in a folder `installer-files`, build
 the app as above and run, in `app/src-tauri`, `../ui/node_modules/.bin/tauri bundle --config installer.json`. To
 release the version in `Cargo.toml`, run "Build the app" by hand on GitHub with "release" ticked. It builds everything and makes
-a draft, which stays hidden until someone publishes it.
+a draft, which stays hidden until someone publishes it. If GitHub has no free Mac, the draft comes without the Mac file, and
+"Re-run failed jobs" adds it later. Do not merge anything meanwhile, as that stops the build.
 
 ## Parts
 

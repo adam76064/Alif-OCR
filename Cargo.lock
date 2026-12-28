@@ -100,7 +100,7 @@ dependencies = [
 
 [[package]]
 name = "alif-app"
-version = "0.2.0-beta.1"
+version = "0.2.0-beta.2"
 dependencies = [
  "alif-core",
  "alif-export",
@@ -124,7 +124,7 @@ dependencies = [
 
 [[package]]
 name = "alif-clean"
-version = "0.2.0-beta.1"
+version = "0.2.0-beta.2"
 dependencies = [
  "alif-core",
  "anyhow",
@@ -134,7 +134,7 @@ dependencies = [
 
 [[package]]
 name = "alif-cli"
-version = "0.2.0-beta.1"
+version = "0.2.0-beta.2"
 dependencies = [
  "alif-core",
  "alif-export",
@@ -146,7 +146,7 @@ dependencies = [
 
 [[package]]
 name = "alif-core"
-version = "0.2.0-beta.1"
+version = "0.2.0-beta.2"
 dependencies = [
  "anyhow",
  "quran-detect",
@@ -161,7 +161,7 @@ dependencies = [
 
 [[package]]
 name = "alif-export"
-version = "0.2.0-beta.1"
+version = "0.2.0-beta.2"
 dependencies = [
  "alif-core",
  "anyhow",
@@ -175,7 +175,7 @@ dependencies = [
 
 [[package]]
 name = "alif-ocr"
-version = "0.2.0-beta.1"
+version = "0.2.0-beta.2"
 dependencies = [
  "ab_glyph_rasterizer",
  "alif-clean",
@@ -204,7 +204,7 @@ dependencies = [
 
 [[package]]
 name = "alif-screen-ai"
-version = "0.2.0-beta.1"
+version = "0.2.0-beta.2"
 dependencies = [
  "anyhow",
  "libloading",
@@ -214,7 +214,7 @@ dependencies = [
 
 [[package]]
 name = "alif-share"
-version = "0.2.0-beta.1"
+version = "0.2.0-beta.2"
 dependencies = [
  "alif-core",
  "alif-team",
@@ -236,7 +236,7 @@ dependencies = [
 
 [[package]]
 name = "alif-team"
-version = "0.2.0-beta.1"
+version = "0.2.0-beta.2"
 dependencies = [
  "serde",
  "serde_json",

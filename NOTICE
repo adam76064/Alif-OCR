@@ -32,6 +32,8 @@ IBM Plex Sans and IBM Plex Sans Arabic (https://github.com/IBM/plex), Noto Naskh
   The fonts of the window, beside Amiri, as packed by Fontsource (https://fontsource.org).
 Svelte (https://svelte.dev), MIT License, and Lucide (https://lucide.dev), ISC License
   The window is written with Svelte and shows Lucide's icons.
+iroh (https://github.com/n0-computer/iroh), MIT License or Apache License 2.0
+  Connects the computers of people who work on one book.
 quran-detect (https://github.com/ieasybooks/quran-detect-rs), MIT License
   Finds verses of the Quran in the text.
 Tanzil Quran Text (Simple Plain, version 1.1), Creative Commons Attribution 3.0

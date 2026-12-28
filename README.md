@@ -4,7 +4,7 @@
 
 A free, light, Arabic-first OCR app for Windows, Linux and Mac. It turns scanned books and
 documents into text you can review and edit, then saves them as Word, searchable PDF, EPUB, text or JSON files. It runs on your own
-computer. Nothing is sent anywhere unless you choose one of these readers:
+computer. Nothing is sent anywhere unless you [share a book with others](#working-together) or choose one of these readers:
 
 - **Google Lens:** the page pictures go to Google. That is not an official Google service and can stop working.
 - **An AI service, with your own key:** the page pictures go to the service you choose (Gemini, Claude, OpenAI, or
@@ -95,6 +95,9 @@ a draft, which stays hidden until someone publishes it.
 | `crates/alif-screen-ai` | A small program that runs ScreenAI from Chrome |
 | `crates/alif-export` | Writes Word, PDF, EPUB, text and JSON files |
 | `crates/alif-cli` | The `alif` command |
+| `crates/alif-team` | The rules of a shared book: who may change which page, and its history |
+| `crates/alif-share` | Connects the computers of a team, and sets up the service at Cloudflare |
+| `cloud` | The same rules as a small service for Cloudflare. After a change to them, run `cloud/build.sh` |
 | `app` | The window: `ui` is what you see, in Svelte, and `src-tauri` keeps the library, the queue and the settings, and connects it to the crates |
 
 ## ScreenAI
@@ -133,6 +136,34 @@ footnotes, colours and fonts. "Styles for the whole book" changes how every head
 paper. What is changed here stays when a page is corrected later: the correction goes into the book, and where both
 changed the same words, the words of the Book screen win. It does not work the other way round, so the PDF you can
 search and the JSON data, which are made from the pages, do not get what was changed only here.
+
+## Working together
+
+Several people can correct one book at the same time. Open it, press "Share" and choose where the shared copy is kept:
+
+| Choice | How it works |
+| --- | --- |
+| Same network | On your computer, for people in the same house or office. They join with a code of six digits or an invitation |
+| Over the internet | On your computer too, for people anywhere. Send them the invitation. Nobody needs an account |
+| My Cloudflare account | On a small service in your own free Cloudflare account, so others can work while your computer is off |
+
+With the first two, others can work together while your computer is on and the app is open. Windows can ask once whether
+Alif-OCR may use the network: allow it. For Cloudflare the app opens the page where you make a token, and sets the
+service up with it. The token is used once and not kept.
+
+The others press "Join a team" in the library, and you let each of them in. Only the text of the pages is shared, with the pictures
+people put in themselves, the names and the history. Everybody adds the same PDF or pictures on their own computer, and the app checks that they are the same files.
+
+- A page has one person at a time, so nobody overwrites anybody. It is free again once they go on to another page.
+- You can give people their own pages, and ask for a second person to check every page.
+- "Take pages along" keeps pages for three days, to work without a connection. If somebody else changed one all the same, you see both versions and choose.
+- Every page has a history with names. The leader can go back to an earlier version, or take back all that one person did.
+
+Not shared: what you change on the Book screen. Only the leader can move, split, crop or straighten pages.
+
+Over the internet the computers connect directly with [iroh](https://www.iroh.computer), encrypted from end to end. Its
+public servers help them find each other, and pass on the encrypted data where a direct connection is not possible, so they
+see the internet addresses but not the book. You can name a relay of your own in the settings. Cloudflare can read what is kept in your account there.
 
 ## The files
 

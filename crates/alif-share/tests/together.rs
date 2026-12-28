@@ -295,3 +295,58 @@ fn a_short_code_finds_the_leader() {
     assert_eq!(at.id, runtime().block_on(host.address()).unwrap().id);
     assert!(runtime().block_on(alif_share::find("000000")).is_err());
 }
+
+/// Needs the service of the folder "cloud", started there with `npx wrangler dev --port 8799 --var OWNER:geheim`.
+#[test]
+#[ignore]
+fn a_team_meets_at_cloudflare() {
+    let dir = tempfile::tempdir().unwrap();
+    let place = Place::Cloud { url: format!("ws://127.0.0.1:8799/{}", secret()) };
+    let secret = secret();
+    let found = || First::Found { name: "القائد".into(), secret: secret.clone(), code: None };
+    let way = |owner: Option<&str>| Way::Out { place: place.clone(), owner: owner.map(Into::into) };
+    let path = book(dir.path(), 120, true);
+    // A stranger cannot fill the account of the leader.
+    let stranger = Copy::start(book(tempfile::tempdir().unwrap().path(), 1, true), way(None), found(), "x");
+    until("the stranger to be refused", || stranger.is(Standing::Refused(No::NotMember)));
+    let leader = Copy::start(path.clone(), way(Some("geheim")), found(), "leader");
+    until("the leader to be in", || leader.is(Standing::In));
+    until("everything to be handed in", || leader.book().unsent().unwrap().is_empty());
+    let invitation = Invitation { place: place.clone(), secret: secret.clone(), title: "x".into() };
+    let join = |name: &str| {
+        let copy = Copy::join(dir.path(), name, &invitation);
+        until("the leader to be asked", || copy.is(Standing::Waiting));
+        let find = || leader.session.view().members.into_iter().find(|m| m.name == name);
+        until("the leader to see who asks", || find().is_some());
+        leader.session.ask(Ask::Accept { member: find().unwrap().id }).unwrap();
+        until("the copy to be whole", || copy.session.view().complete);
+        copy
+    };
+    let (sara, omar) = (join("سارة"), join("عمر"));
+    assert_eq!(sara.book().pages().unwrap().len(), 120);
+    let (one, two) = (leader.page(0), leader.page(1));
+    sara.take(one);
+    assert_eq!(omar.session.hold(&[one, two], false).unwrap(), [two]);
+    // Longer than what fits in one row of the storage.
+    let long = "نص طويل ".repeat(300_000);
+    sara.write(one, &long).unwrap();
+    until("the change to be everywhere", || [&leader, &omar].iter().all(|c| c.texts(one)[0] == long));
+    // The leader goes home; the others go on.
+    leader.session.stop();
+    let id = leader.session.view().you.unwrap();
+    until("them to see it", || !sara.session.view().members.iter().any(|m| m.id == id && m.online));
+    sara.write(one, "قصير").unwrap();
+    until("the second change", || omar.texts(one)[0] == "قصير");
+    let leader = Copy::start(path, way(Some("geheim")), First::Known, "leader");
+    until("the leader to catch up", || leader.texts(one)[0] == "قصير");
+    let Reply::History(past) = leader.session.ask(Ask::History { page: one }).unwrap() else { panic!() };
+    assert!(past.len() >= 2, "{past:?}");
+    let id = omar.session.view().you.unwrap();
+    leader.session.ask(Ask::Remove { member: id }).unwrap();
+    until("the end for one", || omar.is(Standing::Refused(No::Removed)));
+    sara.session.stop();
+    leader.session.ask(Ask::Close).unwrap();
+    let sara = Copy::start(sara.path, way(None), First::Known, "سارة");
+    until("the end for all", || sara.is(Standing::Refused(No::NotMember)));
+    assert_eq!(sara.texts(one)[0], "قصير");
+}

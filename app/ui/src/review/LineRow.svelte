@@ -5,6 +5,7 @@
   import { chooseTo, chosen } from "./edit.ts";
   import { inTable, type Line } from "./spots.ts";
   import { r, saveLine, saveTyping, spots, type, wide } from "./state.svelte.ts";
+  import { closed } from "../team/team.svelte.ts";
   import { choices, choose, keepWord } from "./words.ts";
 
   let { line, n }: { line: Line; n: number } = $props();
@@ -35,6 +36,7 @@
     const at = fields.indexOf(e.currentTarget);
     if (e.key === "Enter" && !e.isComposing) {
       e.preventDefault();
+      if (closed()) return fields[at + 1]?.focus();
       const accept = guard(saveLine)(line.id, e.currentTarget.value);
       if (e.ctrlKey || e.metaKey) accept.then(guard(toNextDoubt));
       else fields[at + 1]?.focus();
@@ -66,7 +68,7 @@
 <div class={["line", { bold: line.bold, reviewed: line.reviewed, chosen: r.chosen.length > 0 && chosen().includes(line.id) }]} title={line.reviewed ? w("reviewed") : undefined}
   style:text-align={line.align}>
   <div class="back" {dir} aria-hidden="true">{#each words as s, k}{line.text.slice(k ? words[k - 1].end : 0, s.start)}<span class={{ doubt: s.doubt, now: now && k === r.word }}>{s.text}</span>{/each}{line.text.slice(words.at(-1)?.end ?? 0)}&#8203;</div>
-  <textarea {dir} rows="1" spellcheck="false" data-line={line.id} aria-label={said} value={line.text}
+  <textarea {dir} rows="1" readonly={Boolean(closed())} spellcheck="false" data-line={line.id} aria-label={said} value={line.text}
     oninput={input} onkeydown={keys} onmousedown={press} onblur={guard(saveTyping)}
     onfocus={focus}></textarea>
   {#if offered && !wide.current && !r.open}

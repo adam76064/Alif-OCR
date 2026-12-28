@@ -35,6 +35,9 @@
   import { r } from "./review/state.svelte.ts";
   import Settings from "./Settings.svelte";
   import Tour from "./Tour.svelte";
+  import Users from "@lucide/svelte/icons/users";
+  import { asking, people, t } from "./team/team.svelte.ts";
+  import TeamPanels from "./team/TeamPanels.svelte";
   import { lookDaily } from "./updates.ts";
 
   let dropping = $state(false);
@@ -103,6 +106,10 @@
     <button id="finder" aria-label={w("findAction")} title="{w('findAction')} (Ctrl K)" onclick={() => (app.finder = true)}>
       <Search /><span>{w("findAction")}</span><kbd dir="ltr">Ctrl K</kbd>
     </button>
+    {#if inBook}
+      <button id="people" class={{ asked: asking().length }} title={w(t.team ? "team" : "shareTitle")} onclick={() => ((app.problem = null), (t.panel = "team"))}>
+        <Users /><span>{t.team ? w("teamOnline", people().filter((m) => m.online).length, people().length || 1) : w("share")}</span></button>
+    {/if}
     {#if inBook && app.screen !== "export"}
       <button class="icon" aria-label={w("undo")} title="{w('undo')} (Ctrl Z)" disabled={!back} onclick={takeBack}><Undo2 /></button>
       <button class="icon" aria-label={w("redo")} title="{w('redo')} (Ctrl Y)" disabled={!on} onclick={doAgain}><Redo2 /></button>
@@ -140,6 +147,7 @@
 </div>
 
 <Dialogs />
+<TeamPanels />
 {#if app.files}{#key app.files}<NewBook />{/key}{/if}
 {#if app.finder}<Finder />{/if}
 {#if app.help}<Help />{/if}

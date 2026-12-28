@@ -3,6 +3,8 @@
   import Combine from "@lucide/svelte/icons/combine";
   import TriangleAlert from "@lucide/svelte/icons/triangle-alert";
   import { app, inWords, w } from "../app.svelte.ts";
+  import Lock from "@lucide/svelte/icons/lock";
+  import { closed } from "../team/team.svelte.ts";
   import { findings } from "./checks.ts";
   import { readAgain, readable, settle, turnPage } from "./edit.ts";
   import { info, r } from "./state.svelte.ts";
@@ -12,6 +14,7 @@
   const turned = $derived(r.checks[page.id]?.turned);
 </script>
 
+{#if closed()}<div class="alert held" role="status"><Lock /><span>{closed()}</span></div>{/if}
 {#if page.error}
   <div class="alert">
     <TriangleAlert /><span>{w("failed")}: {inWords(page.error)}</span>
@@ -19,7 +22,7 @@
     {#if /^(reading failed|Non-zero)/.test(page.error)}<button onclick={() => readAgain("offline")}>{w("retry")}</button>{/if}
   </div>
 {:else if !r.page!.lines.length}
-  <p class="soft">{w(page.wanted ? "notYet" : "noText")}</p>
+  <p class="soft">{w(page.wanted || page.waiting ? "notYet" : "noText")}</p>
 {:else if found}
   <div class="alert">
     <TriangleAlert /><span>{w(turned ? "wrongWay" : "hard")}</span>

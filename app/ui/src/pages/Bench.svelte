@@ -12,8 +12,9 @@
   import { invoke } from "@tauri-apps/api/core";
   import { untrack } from "svelte";
   import { app, watch, w } from "../app.svelte.ts";
-  import { r, scanOf } from "../review/state.svelte.ts";
+  import { info, r, scanOf } from "../review/state.svelte.ts";
   import Switch from "../Switch.svelte";
+  import { isGuest } from "../team/team.svelte.ts";
   import { drop, find, join, setFlat, setTilt, sketch, takeTool, use } from "./change.ts";
   import { draw, isWhole, partSize, pull, straightSize, turnedSize, WHOLE, type Crop, type Shape, type Size } from "./shape.ts";
   import { draft, p, picked, shapeNow, type Scope, type Tool } from "./state.svelte.ts";
@@ -62,6 +63,7 @@
 
   $effect(() => {
     const mine = id;
+    if (info()?.blank) return;
     const image = new Image();
     image.crossOrigin = "anonymous";
     image.onload = () => {
@@ -147,7 +149,7 @@
   <div class="bar">
     <div class="tabs" role="group" aria-label={w("tool")}>
       {#each TOOLS as [tool, Icon, name]}
-        <button aria-pressed={p.tool === tool} title={w(name)} disabled={r.busy} onclick={() => takeTool(tool)}><Icon /><span>{w(name)}</span></button>
+        <button aria-pressed={p.tool === tool} title={w(name)} disabled={r.busy || isGuest()} onclick={() => takeTool(tool)}><Icon /><span>{w(name)}</span></button>
       {/each}
     </div>
     <span class="gap"></span>
@@ -181,7 +183,7 @@
       {/if}
     </div>
   </div>
-  <div class="controls">
+  <div class="controls" hidden={isGuest()}>
     {#if p.tool === "split"}
       <p>{w("splitHow")}</p>
     {:else if p.tool === "straighten"}

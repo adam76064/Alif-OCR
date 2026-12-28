@@ -3,6 +3,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { app, watch } from "../app.svelte.ts";
 import { setHadiths } from "../consent.js";
+import { isTaken } from "../team/team.svelte.ts";
 import { at, changes, goTo, info, inTurn, r, saveTyping, show, spots, type Checks, type Hadith, type KnownVerse, type PageInfo } from "./state.svelte.ts";
 
 export const KINDS = ["verse", "hadith", "poem", "table", "note", "hard"] as const;
@@ -86,7 +87,7 @@ export const hunt = inTurn(async (kind: Kind) => {
   const { pages } = r.book!;
   const here = at();
   const place = (line: number | null) => r.page!.lines.findIndex((l) => l.id === line);
-  const mine = (p: PageInfo) => findings(p).filter((f) => f.kind === kind);
+  const mine = (p: PageInfo) => (isTaken(p.id) ? [] : findings(p)).filter((f) => f.kind === kind);
   const later = mine(pages[here]).find((f) => place(f.line) > place(r.line));
   if (r.view === "words") r.view = "side";
   if (later) return goTo(later.line!);
@@ -108,11 +109,11 @@ export async function toNextDoubt() {
     }
   };
   const now = Math.max(0, r.page!.lines.findIndex((l) => l.id === r.line));
-  let found = info()?.done ? undefined : inPage(now, r.word ?? -1);
+  let found = info()?.done || isTaken(r.page!.id) ? undefined : inPage(now, r.word ?? -1);
   const here = at();
   for (const page of [...pages.slice(here + 1), ...pages.slice(0, here + 1)]) {
     if (found) break;
-    if (!page.doubts) continue;
+    if (!page.doubts || isTaken(page.id)) continue;
     if (page.id !== r.page!.id) await show(page.id);
     r.line = null;
     found = inPage(0, -1);
@@ -121,4 +122,4 @@ export async function toNextDoubt() {
 }
 export const nextDoubt = inTurn(toNextDoubt);
 
-export const doubtsLeft = () => r.book?.pages.reduce((sum, p) => sum + p.doubts, 0) ?? 0;
+export const doubtsLeft = () => r.book?.pages.reduce((sum, p) => sum + (isTaken(p.id) ? 0 : p.doubts), 0) ?? 0;

@@ -1,0 +1,8 @@
+// Only for trying the service on this computer: OWNER=… is in .dev.vars, or given with --var.
+{
+  "name": "alif-ocr-team",
+  "main": "service.js",
+  "compatibility_date": "2026-12-01",
+  "durable_objects": { "bindings": [{ "name": "ROOM", "class_name": "Room" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Room"] }]
+}

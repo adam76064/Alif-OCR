@@ -317,7 +317,13 @@ impl Work {
                         self.show(|v| v.trouble = Some(format!("{e:#}")));
                     }
                 }
-                Err(e) => self.show(|v| v.trouble = Some(format!("{e:#}"))),
+                Err(e) => {
+                    let no = e.downcast_ref::<Fail>().copied();
+                    self.show(|v| match no {
+                        Some(Fail::No(no)) => v.standing = Standing::Refused(no),
+                        _ => v.trouble = Some(format!("{e:#}")),
+                    })
+                }
             }
             self.over();
             if matches!(lock(&self.view).standing, Standing::Refused(_)) {

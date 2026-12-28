@@ -1,6 +1,8 @@
 //! A connection between a copy of the book and its keeper, whatever it runs through: whole messages of text in both
 //! directions.
 
+use crate::session::Fail;
+use alif_team::No;
 use anyhow::{bail, Context, Result};
 use futures_util::{SinkExt, StreamExt};
 use iroh::address_lookup::UserData;
@@ -10,8 +12,7 @@ use iroh_mdns_address_lookup::{DiscoveryEvent, MdnsAddressLookup};
 use sha2::{Digest, Sha256};
 use std::time::Duration;
 use tokio::sync::mpsc;
-use tokio_tungstenite::tungstenite::client::IntoClientRequest;
-use tokio_tungstenite::tungstenite::Message;
+use tokio_tungstenite::tungstenite::{self, client::IntoClientRequest, Message};
 
 /// The language of this app on a direct connection.
 pub const ALPN: &[u8] = b"alif-ocr/team/1";
@@ -209,7 +210,13 @@ pub async fn web(url: &str, owner: Option<&str>) -> Result<Pipe> {
         request.headers_mut().insert("Authorization", format!("Bearer {owner}").parse()?);
     }
     let connect = tokio_tungstenite::connect_async(request);
-    let (socket, _) = tokio::time::timeout(Duration::from_secs(30), connect).await.context("no answer")??;
+    let (socket, _) = match tokio::time::timeout(Duration::from_secs(30), connect).await.context("no answer")? {
+        // The service keeps no such book any more.
+        Err(tungstenite::Error::Http(no)) if no.status() == 404 && owner.is_none() => {
+            return Err(Fail::No(No::NotMember).into())
+        }
+        done => done?,
+    };
     let (mut send, mut receive) = socket.split();
     let Middle { pipe, mut out, into } = Middle::new();
     tokio::spawn(async move {

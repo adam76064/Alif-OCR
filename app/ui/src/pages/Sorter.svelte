@@ -11,6 +11,8 @@
   import { app, w } from "../app.svelte.ts";
   import { newBook } from "../files.ts";
   import { r, thumb } from "../review/state.svelte.ts";
+  import FileQuestionMark from "@lucide/svelte/icons/file-question-mark";
+  import { isGuest } from "../team/team.svelte.ts";
   import { moveBy, moveTo, pick, pickAll, pickOnSide, remove, theyAreRight, turn } from "./change.ts";
   import { onSide, pages, picked } from "./state.svelte.ts";
 
@@ -41,7 +43,7 @@
   // The system's own dragging does not work inside the window on Windows, so this follows the mouse itself. A finger
   // scrolls the list instead.
   function drag(e: PointerEvent, id: number) {
-    if (e.button || e.pointerType === "touch" || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    if (isGuest() || e.button || e.pointerType === "touch" || e.ctrlKey || e.metaKey || e.shiftKey) return;
     const from = [e.clientX, e.clientY];
     let now = from;
     let scroll: ReturnType<typeof setInterval> | undefined;
@@ -102,7 +104,7 @@
   <div class="bar">
     <strong role="status">{w("pagesChosen", chosen.size)}</strong>
     <span class="gap"></span>
-    <span class="mini">
+    {#if !isGuest()}<span class="mini">
       <button class="icon" aria-label={w("chooseAll")} title="{w('chooseAll')} (Ctrl A)" onclick={pickAll}><ListChecks /></button>
       <button class="icon" aria-label={w("moveEarlier")} title={w("moveEarlier")} disabled={first || r.busy} onclick={() => moveBy(-1)}>{#if rtl}<ChevronRight />{:else}<ChevronLeft />{/if}</button>
       <button class="icon" aria-label={w("moveLater")} title={w("moveLater")} disabled={last || r.busy} onclick={() => moveBy(1)}>{#if rtl}<ChevronLeft />{:else}<ChevronRight />{/if}</button>
@@ -110,9 +112,9 @@
       <button class="icon" aria-label={w("turnRight")} title={w("turnRight")} disabled={r.busy} onclick={() => turn(1)}><RotateCw /></button>
       <button class="icon" aria-label={w("deletePages")} title="{w('deletePages')} (Del)" disabled={r.busy || chosen.size === all.length} onclick={() => remove()}><Trash2 /></button>
     </span>
-    <button onclick={newBook}><Plus /><span>{w("addPages")}</span></button>
+    <button onclick={newBook}><Plus /><span>{w("addPages")}</span></button>{/if}
   </div>
-  {#if lying.length}
+  {#if lying.length && !isGuest()}
     <div class="strip">
       <span role="status"><TriangleAlert /> {w("onSide", lying.length)}</span>
       <button onclick={() => pickOnSide()}>{w("chooseThem")}</button>
@@ -124,11 +126,11 @@
       <li data-page={page.id} class={{ before: before === page.id, after: before === "end" && i === all.length - 1 }}>
         <button aria-pressed={chosen.has(page.id)} aria-current={page.id === r.page?.id ? "page" : undefined} aria-label="{w('page', i + 1)}{lying.includes(page.id) ? w('comma') + w('lies') : ''}"
           onclick={(e) => click(e, page.id)} onpointerdown={(e) => drag(e, page.id)} {@attach follow}>
-          <img src={thumb(page.id)} alt="" loading="lazy" decoding="async" draggable="false" style:aspect-ratio="{page.width} / {page.height}">
+          {#if page.blank}<i class="blank" style:aspect-ratio="{page.width} / {page.height}"><FileQuestionMark /></i>{:else}<img src={thumb(page.id)} alt="" loading="lazy" decoding="async" draggable="false" style:aspect-ratio="{page.width} / {page.height}">{/if}
           <span>{i + 1}{#if lying.includes(page.id)}<TriangleAlert />{/if}</span>
         </button>
       </li>
     {/each}
   </ol>
-  <p class="soft hint">{w("sorterHow")}</p>
+  <p class="soft hint">{w(isGuest() ? "teamLeaderPages" : "sorterHow")}</p>
 </section>

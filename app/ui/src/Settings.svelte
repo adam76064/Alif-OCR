@@ -111,6 +111,8 @@
     <button onclick={chooseFolder}>{w("change")}</button>
   {:else if o.special === "ai"}
     <button onclick={guard(async () => void (await setUpAi()))}>{w("setUp")}</button>
+  {:else if o.special === "text"}
+    <input dir="auto" autocomplete="off" aria-label={w(o.name)} value={app.settings[o.key!]} onchange={(e) => set(o, e.currentTarget.value.trim())}>
   {:else if o.special}
     <select aria-label={w(o.name)} value={app.settings[o.key!]} onchange={(e) => set(o, e.currentTarget.value)}>
       {#if o.special === "font"}

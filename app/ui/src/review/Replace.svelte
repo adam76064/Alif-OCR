@@ -29,10 +29,10 @@
   const close = () => (r.panel = null);
 
   const replace = inTurn(async (places: Place[]) => {
-    await invoke("replace", { search: $state.snapshot(search), places: places.map(({ page, line, nth }) => ({ page, line, nth })), to });
+    const left = await invoke<number>("replace", { search: $state.snapshot(search), places: places.map(({ page, line, nth }) => ({ page, line, nth })), to });
     await reload();
     lookAgain([...new Set(places.map((p) => p.page))]);
-    toast(w("placesChanged", places.length), undo);
+    toast(left ? w("teamLeft", left) : w("placesChanged", places.length), undo);
     if (places.length === found.length) close();
     else await look();
   });

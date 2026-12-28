@@ -11,11 +11,12 @@
   import { app, w } from "../app.svelte.ts";
   import BlockCard from "./BlockCard.svelte";
   import { doubtsLeft, findings, hunt, KINDS, nextDoubt } from "./checks.ts";
+  import { isTaken } from "../team/team.svelte.ts";
   import { r } from "./state.svelte.ts";
   import WordCard from "./WordCard.svelte";
 
   const ICONS = { verse: BookIcon, hadith: Quote, poem: Feather, table: Table, note: Superscript, hard: TriangleAlert };
-  const all = $derived(r.book!.pages.flatMap(findings));
+  const all = $derived(r.book!.pages.filter((p) => !isTaken(p.id)).flatMap(findings));
   const rows = $derived([
     { name: "words", icon: SpellCheck, left: doubtsLeft(), go: () => nextDoubt() },
     ...KINDS.filter((k) => k !== "hadith" || app.settings.hadiths).map((kind) => ({

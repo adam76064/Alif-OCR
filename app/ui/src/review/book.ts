@@ -7,6 +7,7 @@ import { saveText } from "../book/state.svelte.ts";
 import { agreeTo } from "../consent.js";
 import { p } from "../pages/state.svelte.ts";
 import { lookAgain, lookOver } from "./checks.ts";
+import { followTeam, forgetTeam, isTaken, refreshTeam, wantsSecond } from "../team/team.svelte.ts";
 import { info, r, reload, saveTyping, say, show, type BookInfo } from "./state.svelte.ts";
 
 const PATIENCE = 20000; // ms without news from an online service before the person is told
@@ -47,6 +48,7 @@ export function forgetBook() {
 }
 
 function empty() {
+  forgetTeam();
   Object.assign(r, { page: null, picture: null, line: null, word: null, chosen: [], area: null, marking: null, panel: null, checks: {}, hadiths: {}, poems: {} });
   p.draft = null;
   p.picked = [];
@@ -86,8 +88,9 @@ async function showBook() {
   r.book = book;
   r.view = app.settings.view as typeof r.view;
   app.open = { title: book.title, path: book.path };
+  await refreshTeam();
   // The first page that is not checked is where the work goes on.
-  const first = book.pages.find((p) => !p.done) ?? book.pages[0];
+  const first = book.pages.find((p) => (!p.done || wantsSecond(p.id)) && !isTaken(p.id)) ?? book.pages[0];
   if (first) await show(first.id);
   lookOver();
 }
@@ -182,6 +185,7 @@ async function showTrouble() {
 export async function follow() {
   listen("work", showProgress);
   listen("queue", followQueue);
+  followTeam();
   listen("closing", async () => {
     await guard(saveTyping)();
     await guard(saveText)();

@@ -28,10 +28,11 @@ use alif_ocr::{
 };
 use anyhow::{anyhow, bail, ensure, Context, Result};
 use serde::{Deserialize, Serialize};
-use std::fs::File;
+use std::fs::{File, TryLockError};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
+use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager, State};
 
 #[derive(Default)]
@@ -362,7 +363,34 @@ fn fit(window: &tauri::WebviewWindow) -> tauri::Result<()> {
 fn quit(app: AppHandle) {
     // The page being read is broken off first, which nobody should have to watch.
     app.webview_windows().values().for_each(|window| drop(window.hide()));
+    ENDING.get_or_init(|| ending().filter(|file| file.try_lock().is_ok()));
     app.exit(0);
+}
+
+/// Locked while this copy of the app is ending. The system lets go of it when the program is gone.
+static ENDING: OnceLock<Option<File>> = OnceLock::new();
+
+fn ending() -> Option<File> {
+    let user = std::env::var("USERNAME").or_else(|_| std::env::var("USER")).unwrap_or_default();
+    let user: String = user.chars().filter(|c| c.is_alphanumeric()).collect();
+    let path = std::env::temp_dir().join(format!("alif-ocr-ending-{user}"));
+    File::options().create(true).write(true).truncate(false).open(path).ok()
+}
+
+/// Waits for a copy that was just closed. It can take a while to let go of the page it was reading, and a new copy
+/// that finds it still there would hand over to it and end as well, so that nothing opens.
+fn wait_for_the_last() {
+    let Some(file) = ending() else { return };
+    let started = Instant::now();
+    let mut waited = false;
+    while matches!(file.try_lock(), Err(TryLockError::WouldBlock)) && started.elapsed() < Duration::from_secs(60) {
+        waited = true;
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    if waited {
+        // Its other marks go in the same moment, but not all before this one.
+        std::thread::sleep(Duration::from_millis(500));
+    }
 }
 
 fn free_name(folder: &Path, title: &str) -> PathBuf {
@@ -746,6 +774,7 @@ fn take_asked(app: State<App>) -> Vec<PathBuf> {
 }
 
 fn main() {
+    wait_for_the_last();
     tauri::Builder::default()
         // Two at once would read the same books. This one has to come first.
         .plugin(tauri_plugin_single_instance::init(|app, args, folder| {
@@ -803,7 +832,7 @@ fn main() {
                 let app = window.app_handle().clone();
                 let _ = app.emit("closing", ());
                 std::thread::spawn(move || {
-                    std::thread::sleep(std::time::Duration::from_secs(2));
+                    std::thread::sleep(Duration::from_secs(2));
                     quit(app);
                 });
             }

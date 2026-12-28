@@ -58,6 +58,9 @@ Known limits: pages in the preview can break elsewhere than in Word; Word fills 
 the file is opened; what you change on the Book screen does not go into the searchable PDF; handwriting is read poorly
 without an online reader.
 
+A book opened with this version can no longer be opened with an older one. A copy from before stays in the folder `Backup`
+beside it. People who work on one book together all need the same version.
+
 ## Languages
 
 Books in Arabic are read best, with English words and lines in them. You can also choose Persian, or Arabic and French, when you
@@ -161,8 +164,6 @@ accent colours. Scans, pictures and saved files never change with it. The paper 
 you turn that off.
 
 ## Working together
-
-This is newer than 0.2.0-beta.1 and comes with the next version.
 
 Several people can correct one book at the same time. Open it, press "Share" and choose where the shared copy is kept:
 

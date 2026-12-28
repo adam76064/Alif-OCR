@@ -15,7 +15,7 @@ body:
     attributes:
       label: Version / الإصدار
       description: Under Settings, About. من الإعدادات، حول البرنامج.
-      placeholder: 0.2.0-beta.1
+      placeholder: 0.2.0-beta.2
     validations: { required: true }
   - type: input
     id: computer

@@ -141,6 +141,12 @@ Right-click text, a table or a picture for what can be done with it, or press Sh
 there, and a picture a description for blind readers, or a mark that it is only decoration. Descriptions go into the
 Word file, the EPUB and the JSON data, and the Export screen counts the pictures that have none.
 
+## Themes
+
+Settings, Appearance: light, dark, sepia, and high contrast in light or dark, or whatever the computer uses, with five
+accent colours. Scans, pictures and saved files never change with it. The paper of the Book screen stays white unless
+you turn that off.
+
 ## Working together
 
 This is newer than 0.2.0-beta.1 and comes with the next version.

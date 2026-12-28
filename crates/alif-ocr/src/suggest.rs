@@ -17,6 +17,7 @@ use std::collections::HashMap;
 use std::ffi::{c_char, c_int, c_ulonglong, CStr};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::mpsc::{sync_channel, Receiver};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -178,23 +179,45 @@ pub fn describe_with_ai(
     ai.describe(picture, tongue)
 }
 
+/// How long to wait for the next piece of a file.
+const STUCK: Duration = Duration::from_secs(60);
+
+/// Reads beside, so that a connection that has gone silent can be given up. The last piece is empty.
+fn pieces(mut body: impl Read + Send + 'static) -> Receiver<std::io::Result<Vec<u8>>> {
+    let (send, pieces) = sync_channel(16);
+    std::thread::spawn(move || loop {
+        let mut piece = vec![0; 1 << 16];
+        let read = body.read(&mut piece).map(|n| {
+            piece.truncate(n);
+            piece
+        });
+        let last = !read.as_ref().is_ok_and(|p| !p.is_empty());
+        if send.send(read).is_err() || last {
+            break;
+        }
+    });
+    pieces
+}
+
 fn fetch_part(agent: &ureq::Agent, part: &Part, to: &Path, progress: &mut dyn FnMut(u64)) -> Result<()> {
     let failed = |e: &dyn std::fmt::Display| anyhow!("the description model could not be fetched: {e}");
-    let mut answer = agent.get(part.address).call().map_err(|e| failed(&e))?;
+    let answer = agent.get(part.address).call().map_err(|e| failed(&e))?;
     if !answer.status().is_success() {
         return Err(failed(&answer.status()));
     }
-    let mut body = answer.body_mut().with_config().limit(part.size + 1).reader();
+    let body = answer.into_body().into_with_config().limit(part.size + 1).reader();
+    let pieces = pieces(body);
     let mut file = std::fs::File::create(to)?;
-    let (mut sum, mut come, mut piece) = (Sha256::new(), 0, vec![0; 1 << 16]);
+    let (mut sum, mut come) = (Sha256::new(), 0);
     loop {
-        let n = body.read(&mut piece).map_err(|e| failed(&e))?;
-        if n == 0 {
+        let piece = pieces.recv_timeout(STUCK).map_err(|_| failed(&"nothing comes any more"))?;
+        let piece = piece.map_err(|e| failed(&e))?;
+        if piece.is_empty() {
             break;
         }
-        file.write_all(&piece[..n])?;
-        sum.update(&piece[..n]);
-        come += n as u64;
+        file.write_all(&piece)?;
+        sum.update(&piece);
+        come += piece.len() as u64;
         progress(come);
     }
     file.sync_all()?;
@@ -498,6 +521,14 @@ mod tests {
         let words = vocabulary(&serde_json::json!({"Ġcup": 5, "ØµÙģ": 6})).unwrap();
         assert_eq!(words[&5], b" cup");
         assert_eq!(String::from_utf8(words[&6].clone()).unwrap(), "صف");
+    }
+
+    #[test]
+    fn a_file_comes_in_pieces_until_its_end() {
+        let whole = vec![7u8; 200_000];
+        let pieces = pieces(std::io::Cursor::new(whole.clone()));
+        let come: Vec<u8> = pieces.iter().flat_map(|p| p.unwrap()).collect();
+        assert_eq!(come, whole);
     }
 
     #[test]

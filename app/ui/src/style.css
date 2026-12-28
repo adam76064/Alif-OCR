@@ -241,8 +241,10 @@ button.colour[aria-pressed=true] { outline: 2px solid var(--main); outline-offse
 :is([data-theme="dark"], [data-theme="contrast-dark"])[data-paper="theme"] :is(#sheet, #note) { --keep: 40%; }
 [data-paper="theme"] .paper [data-color] { color: color-mix(in srgb, var(--c) var(--keep), #fff) !important; }
 #sheet .ProseMirror { min-height: calc(var(--height) / 2); padding-block: var(--margin); outline: none; caret-color: var(--leaf-mark); }
-/* A long book is only laid out where it is seen. The margins belong to the paragraphs, so that numbers can stand in them. */
-#sheet .b { position: relative; box-sizing: border-box; content-visibility: auto; contain-intrinsic-size: auto 5em; }
+/* The margins belong to the paragraphs, so that numbers can stand in them. */
+#sheet .b { position: relative; box-sizing: border-box; }
+/* A long book is only laid out where it is seen, if that does not make typing slow. */
+#sheet.skips .b { content-visibility: auto; contain-intrinsic-size: auto 5em; }
 #sheet .ProseMirror > * { margin-inline: 0; padding-inline: var(--margin); }
 .paper { overflow-wrap: break-word; }
 .paper :is(h1, h2, h3) { margin: 0; }
@@ -258,7 +260,7 @@ button.colour[aria-pressed=true] { outline: 2px solid var(--main); outline-offse
 .paper .verse { display: grid; grid-template-columns: 1fr 1fr; gap: 2em; padding-top: 0; }
 .paper .verse .half { min-width: 0; min-height: 1em; }
 .paper table { width: 100%; border-collapse: collapse; table-layout: fixed; margin: 0 0 calc(8pt * var(--s)); color: var(--leaf-ink); }
-#sheet .ProseMirror > table { width: calc(var(--width) - 2 * var(--margin)); margin-inline: auto; padding: 0; content-visibility: visible; }
+#sheet .ProseMirror > table { width: calc(var(--width) - 2 * var(--margin)); margin-inline: auto; padding: 0; content-visibility: visible !important; }
 .paper td { border: 1px solid color-mix(in srgb, var(--leaf-ink) 75%, var(--leaf)); padding: .2em .5em; vertical-align: top; position: relative; }
 .paper td > .b { margin: 0; content-visibility: visible !important; }
 .paper td > .body { text-align: start; }

@@ -55,7 +55,7 @@ pub use reader::Strictness;
 pub use readers::Readers;
 pub use runtime::{find_folder, Runtime};
 pub use screen_ai::has_screen_ai;
-pub use search::search_picture;
+pub use search::search_page;
 pub use suggest::{describe_with_ai, Describer};
 pub use tashkeel::Vowels;
 pub use updates::{newer_version, DOWNLOADS};

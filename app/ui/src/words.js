@@ -173,7 +173,6 @@ export const WORDS = {
       [/^the description model could not be fetched/, () => "تعذّر تنزيل نموذج الوصف. تأكد من اتصالك بالإنترنت ثم حاول من جديد."],
       [/^the model found nothing to say/, () => "لم يجد النموذج ما يقوله عن هذه الصورة."],
       [/^there is no copied picture/, () => "لا توجد صورة منسوخة. انقر على الصورة بالزر الأيمن وانسخها أولًا."],
-      [/^Google did not take the picture/, () => "لم تستقبل جوجل الصورة. تأكد من اتصالك بالإنترنت ثم حاول لاحقًا."],
       [/^reading failed/, () => "حدث خطأ أثناء القراءة."],
       [/^this PDF needs a password: (.*)/, (p) => `هذا الملف محمي بكلمة مرور. احفظ نسخة منه بلا كلمة مرور ثم افتحها: \u2066${p}\u2069`],
       [/^this PDF is damaged: (.*)/, (p) => `ملف PDF هذا تالف: \u2066${p}\u2069`],

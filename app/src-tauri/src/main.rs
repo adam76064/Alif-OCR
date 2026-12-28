@@ -45,6 +45,8 @@ struct App {
     hadiths: Mutex<Option<Arc<Hadiths<File>>>>,
     /// The picture that was copied last, to be looked at before it is used.
     copied: Mutex<Vec<u8>>,
+    /// The web page that sends a picture to Google, until its window takes it.
+    search: Mutex<Vec<u8>>,
     /// Files opened with the app while it was running already. The window takes them.
     asked: Mutex<Vec<PathBuf>>,
 }
@@ -495,18 +497,24 @@ fn search_picture(app: AppHandle, state: State<App>, id: i64, title: String, lan
         let line = b.project.page(page)?.lines.into_iter().find(|l| l.id == id).context("the picture is gone")?;
         alif_export::cut_picture(&b.project.image(page)?, &line.bbox)
     })?;
-    let found = alif_ocr::search_picture(&jpeg, &language).map_err(text)?;
-    show_site(&app, &found, &title).map_err(text)
+    let page = alif_ocr::search_page(&jpeg, &language).into_bytes();
+    *state.search.lock().unwrap_or_else(|e| e.into_inner()) = page;
+    let address = "page://localhost/search".parse().map_err(|_| "no address for the search")?;
+    open_site(&app, tauri::WebviewUrl::CustomProtocol(address), &title).map_err(text)
 }
 
 /// Opens a web page in a window that can do nothing in the app: only the main window has rights.
 fn show_site(app: &AppHandle, address: &str, title: &str) -> Result<()> {
-    static COUNT: AtomicUsize = AtomicUsize::new(0);
     let address: tauri::Url = address.parse()?;
     ensure!(matches!(address.scheme(), "https" | "http"), "this address cannot be opened: {address}");
+    open_site(app, tauri::WebviewUrl::External(address), title)
+}
+
+fn open_site(app: &AppHandle, address: tauri::WebviewUrl, title: &str) -> Result<()> {
+    static COUNT: AtomicUsize = AtomicUsize::new(0);
     let label = format!("site-{}", COUNT.fetch_add(1, Ordering::Relaxed));
     let (from, name) = (app.clone(), title.to_owned());
-    tauri::WebviewWindowBuilder::new(app, label, tauri::WebviewUrl::External(address))
+    tauri::WebviewWindowBuilder::new(app, label, address)
         .title(title)
         .inner_size(1100.0, 800.0)
         .on_new_window(move |address, _| {
@@ -693,6 +701,12 @@ fn picture_bytes(app: &App, path: &str) -> Answer<Vec<u8>> {
 
 fn picture(app: &App, path: &str) -> tauri::http::Response<Vec<u8>> {
     let answer = tauri::http::Response::builder();
+    if path == "/search" {
+        // Only once, so that going back in the window does not send the picture again.
+        let page = std::mem::take(&mut *app.search.lock().unwrap_or_else(|e| e.into_inner()));
+        let answer = answer.header("Content-Type", "text/html; charset=utf-8").header("Cache-Control", "no-store");
+        return answer.body(page).expect("a plain answer");
+    }
     match picture_bytes(app, path) {
         Ok(image) => answer
             .header("Content-Type", "image/jpeg")

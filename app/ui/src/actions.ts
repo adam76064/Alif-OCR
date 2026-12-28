@@ -24,7 +24,7 @@ import { saveText } from "./book/state.svelte.ts";
 import { app, change, guard, isKey, w } from "./app.svelte.ts";
 import { cleanOnly, newBook, openOther, trySamples } from "./files.ts";
 import { setPaused, show, titleOf } from "./library.ts";
-import { GROUPS } from "./options.ts";
+import { GROUPS, THEMES } from "./options.ts";
 import { openBook } from "./review/book.ts";
 import { nextDoubt } from "./review/checks.ts";
 import { leave } from "./pages/change.ts";
@@ -54,9 +54,6 @@ export const otherLanguage = guard(async () => {
   await change({ language: app.settings.language === "ar" ? "en" : "ar" });
 });
 
-const isDark = () =>
-  app.settings.colours === "dark" || (app.settings.colours === "system" && matchMedia("(prefers-color-scheme: dark)").matches);
-
 export function actions(): Action[] {
   const { open, library } = app;
   const all: (Action | false | null | undefined)[] = [
@@ -81,7 +78,7 @@ export function actions(): Action[] {
     { name: w("showAround"), icon: CircleQuestionMark, run: () => go("library").then(() => (app.tour = true)) },
     { name: w("trySamples"), icon: FileDown, run: trySamples },
     { name: w("otherLanguage"), icon: Languages, run: otherLanguage },
-    { name: `${w("setColours")}: ${w(isDark() ? "coloursLight" : "coloursDark")}`, icon: Moon, run: guard(() => change({ colours: isDark() ? "light" : "dark" })) },
+    ...THEMES.map(([value, name]) => ({ name: `${w("setColours")}: ${w(name)}`, icon: Moon, run: guard(() => change({ colours: value })) })),
     ...GROUPS.map(({ id, name, icon }) => ({ name: `${w("settings")}: ${w(name)}`, icon: icon ?? SettingsIcon, run: () => go("settings", id) })),
     ...(library?.books ?? []).filter((b) => b.book).map((b) => ({ name: titleOf(b), icon: BookOpen, run: () => openBook(b.path) })),
   ];

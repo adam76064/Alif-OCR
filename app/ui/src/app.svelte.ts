@@ -9,6 +9,8 @@ export type Settings = {
   language: "ar" | "en" | null;
   start: string;
   colours: string;
+  accent: string;
+  white_paper: boolean;
   size: number;
   font: string;
   text_size: number;

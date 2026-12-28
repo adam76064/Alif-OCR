@@ -105,7 +105,7 @@ const marks: Record<string, MarkSpec> = {
   bold: { parseDOM: [{ tag: "strong" }, { tag: "b" }, { style: "font-weight=bold" }], toDOM: () => ["strong", 0] },
   italic: { parseDOM: [{ tag: "em" }, { tag: "i" }, { style: "font-style=italic" }], toDOM: () => ["em", 0] },
   underline: { parseDOM: [{ tag: "u" }], toDOM: () => ["u", 0] },
-  color: { attrs: { color: {} }, parseDOM: [{ tag: "span[data-color]", getAttrs: (dom) => ({ color: dom.dataset.color }) }], toDOM: ({ attrs: { color } }) => ["span", { "data-color": color, style: `color: ${color}` }, 0] },
+  color: { attrs: { color: {} }, parseDOM: [{ tag: "span[data-color]", getAttrs: (dom) => ({ color: dom.dataset.color }) }], toDOM: ({ attrs: { color } }) => ["span", { "data-color": color, style: `color: ${color}; --c: ${color}` }, 0] },
   size: { attrs: { size: {} }, parseDOM: [{ tag: "span[data-size]", getAttrs: (dom) => ({ size: Number(dom.dataset.size) }) }], toDOM: ({ attrs: { size } }) => ["span", { "data-size": String(size), style: `font-size: calc(${size}pt * var(--s, 1))` }, 0] },
   font: { attrs: { font: {} }, parseDOM: [{ tag: "span[data-font]", getAttrs: (dom) => ({ font: dom.dataset.font }) }], toDOM: ({ attrs: { font } }) => ["span", { "data-font": font, style: `font-family: ${JSON.stringify(font)}` }, 0] },
 };

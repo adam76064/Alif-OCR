@@ -32,6 +32,10 @@ export type Group = { id: string; name: string; icon: Component; note?: string; 
 
 export const FONTS = ["Amiri", "Noto Naskh Arabic", "Scheherazade New", "Traditional Arabic"];
 
+/** The themes of the window, and the accent colours of all but those of high contrast. */
+export const THEMES: [string, string][] = [["system", "coloursSystem"], ["light", "coloursLight"], ["dark", "coloursDark"], ["sepia", "coloursSepia"], ["contrast-light", "coloursContrastLight"], ["contrast-dark", "coloursContrastDark"]];
+export const ACCENTS: [string, string][] = [["lapis", "accentLapis"], ["emerald", "accentEmerald"], ["burgundy", "accentBurgundy"], ["teal", "accentTeal"], ["plum", "accentPlum"]];
+
 /** The languages a book can be in. */
 export const TONGUES: [string, string][] = [["arabic", "tongueArabic"], ["persian", "tonguePersian"], ["french", "tongueFrench"]];
 
@@ -42,7 +46,9 @@ export const GROUPS: Group[] = [
     { key: "start", name: "setStart", choices: [["library", "library"], ["last", "startLast"]] },
   ] },
   { id: "look", name: "appearance", icon: Palette, options: [
-    { key: "colours", name: "setColours", choices: [["system", "coloursSystem"], ["light", "coloursLight"], ["dark", "coloursDark"]] },
+    { key: "colours", name: "setColours", note: "setColoursMore", special: "themes" },
+    { key: "accent", name: "setAccent", note: "setAccentMore", special: "accents" },
+    { key: "white_paper", name: "setWhitePaper", note: "setWhitePaperMore" },
     { key: "size", name: "setSize", note: "setSizeMore", choices: [[0.9, "small"], [1, "normal"], [1.15, "large"], [1.3, "veryLarge"]] },
     { key: "font", name: "setFont", note: "setFontMore", special: "font" },
     { key: "text_size", name: "setTextSize", choices: [[1.15, "small"], [1.35, "normal"], [1.65, "large"], [2, "veryLarge"]] },

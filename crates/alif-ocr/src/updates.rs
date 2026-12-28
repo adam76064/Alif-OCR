@@ -15,7 +15,8 @@ pub fn newer_version(mine: &str) -> Result<Option<String>> {
     let answer = crate::lens::agent(Duration::from_secs(20)).get(PLACE).call();
     let mut answer = answer.map_err(|e| failed(e.to_string()))?;
     ensure!(answer.status().is_success(), failed(answer.status().to_string()));
-    let releases: Value = serde_json::from_str(&answer.body_mut().read_to_string()?).context("the answer is not JSON")?;
+    let releases: Value =
+        serde_json::from_str(&answer.body_mut().read_to_string()?).context("the answer is not JSON")?;
     Ok(newest(&releases, &Version::parse(mine)?).map(|v| v.to_string()))
 }
 

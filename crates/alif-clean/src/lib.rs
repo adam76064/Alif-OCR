@@ -12,9 +12,9 @@ mod specks;
 use alif_core::Shape;
 use anyhow::Result;
 pub use cover::is_picture;
-pub use shape::{is_sideways, warp};
 use image::imageops::{crop_imm, grayscale, rotate180, rotate270, rotate90};
 use image::RgbImage;
+pub use shape::{is_sideways, warp};
 
 use serde::{Deserialize, Serialize};
 
@@ -39,7 +39,15 @@ pub struct Steps {
 
 impl Default for Steps {
     fn default() -> Self {
-        Self { split: true, flatten: false, straighten: true, trim: true, whiten: true, specks: true, black_white: false }
+        Self {
+            split: true,
+            flatten: false,
+            straighten: true,
+            trim: true,
+            whiten: true,
+            specks: true,
+            black_white: false,
+        }
     }
 }
 
@@ -232,7 +240,10 @@ mod tests {
         let tilted = shape::rotate(&page, -2.0);
         let found = shape::tilt(&Ink::small(&tilted)).unwrap();
         assert!((found - 2.0).abs() < 0.15, "{found}");
-        assert_eq!(shape::tilt(&Ink::small(&draw(&tilted, &Shape { tilt: None, ..Shape::default() }, &flat).unwrap().0)), None);
+        assert_eq!(
+            shape::tilt(&Ink::small(&draw(&tilted, &Shape { tilt: None, ..Shape::default() }, &flat).unwrap().0)),
+            None
+        );
     }
 
     #[test]

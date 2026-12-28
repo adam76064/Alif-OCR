@@ -489,7 +489,8 @@ mod tests {
             }
         }
         let price = PRICES.iter().find(|p| p.service == Service::Claude).unwrap();
-        let settings = AiSettings { service: price.service, model: price.model.into(), key: "k".into(), ..Default::default() };
+        let settings =
+            AiSettings { service: price.service, model: price.model.into(), key: "k".into(), ..Default::default() };
         let mut ai = Ai::new(settings).unwrap();
         let cost = ai.cost_of(&json!({"input_tokens": 1_000_000, "output_tokens": 1_000_000})).unwrap();
         assert_eq!(cost, price.input + price.output);

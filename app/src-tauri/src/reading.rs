@@ -7,7 +7,10 @@ use crate::{ai, library, settings, text, waits_for, App, SAVE_TO};
 use alif_core::places::know;
 use alif_core::Project;
 use alif_export::{save_book, Kind};
-use alif_ocr::{add_planned, book_font, find_folder, read_waiting, redraw_all, unopened, Reader, Readers, Runtime};
+use alif_ocr::{
+    add_planned, book_font, find_folder, has_work, read_waiting, redraw_all, unopened, use_given, Reader, Readers,
+    Runtime,
+};
 use anyhow::Result;
 use serde::Serialize;
 use std::collections::HashMap;
@@ -37,14 +40,27 @@ struct Inner {
 #[derive(Clone, Serialize)]
 #[serde(tag = "step", rename_all = "snake_case")]
 pub enum Work {
-    Opening { done: usize, total: usize },
-    Cleaning { done: usize, total: usize },
+    Opening {
+        done: usize,
+        total: usize,
+    },
+    Cleaning {
+        done: usize,
+        total: usize,
+    },
     Preparing,
     /// It goes on when the computer is plugged in.
     OnBattery,
-    Reading { done: usize, total: usize },
-    Finished { saved: Option<PathBuf> },
-    Failed { message: String },
+    Reading {
+        done: usize,
+        total: usize,
+    },
+    Finished {
+        saved: Option<PathBuf>,
+    },
+    Failed {
+        message: String,
+    },
 }
 
 /// Work and the book it is about. Cleaning files is about none.
@@ -282,6 +298,16 @@ impl Job {
             Err(e) => Some(e),
         };
         self.app.state::<App>().reading.lock().adding = false;
+        // Pages of a shared book whose file the person gave.
+        if has_work(&project)? {
+            let given = use_given(&mut project, &runtime, &mut |done, total| {
+                self.tell(Work::Opening { done, total });
+                self.going()
+            })?;
+            if !given {
+                return Ok(None);
+            }
+        }
         // Pages whose shape the person changed. Their pictures are made with every core, reading them comes after.
         let drawn = redraw_all(&mut project, &mut |done, total| {
             self.tell(Work::Cleaning { done, total });
@@ -326,6 +352,10 @@ impl Job {
         }
         if let Some(e) = trouble {
             return Err(e);
+        }
+        if project.team()?.is_some() && project.waiting_in_team()? > 0 {
+            // Others read too, and more pages may come to this computer.
+            return Ok(None);
         }
         let to = project.note(SAVE_TO)?.map(PathBuf::from);
         if let Some(to) = &to {

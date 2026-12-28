@@ -5,6 +5,7 @@ import * as dialog from "@tauri-apps/plugin-dialog";
 import { app, guard, toast, w, watch } from "./app.svelte.ts";
 import { ask } from "./consent.js";
 import { openBook } from "./review/book.ts";
+import { t, takeFiles } from "./team/team.svelte.ts";
 
 export const PICTURES = ["png", "jpg", "jpeg", "tif", "tiff", "bmp", "webp"];
 const PAGES = ["pdf", ...PICTURES];
@@ -19,6 +20,8 @@ export async function take(files: string[]) {
   if (book) return openBook(book);
   const known = files.filter((f) => PAGES.includes(endingOf(f)));
   if (known.length) {
+    // The book waits for the files its pages come from.
+    if (t.team?.needed.length && ["review", "pages"].includes(app.screen)) return takeFiles(known);
     // On the pages of a book they go into it.
     app.adding = app.screen === "pages";
     app.files = known;

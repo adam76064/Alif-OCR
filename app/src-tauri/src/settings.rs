@@ -50,6 +50,12 @@ pub struct Settings {
     pub save_battery: bool,
     /// Look for a new version of the app now and then.
     pub updates: bool,
+    /// What others in a team call this person.
+    pub name: String,
+    /// Read pages for the teams this person is in.
+    pub help_read: bool,
+    /// Another relay for connections through the internet than the public ones.
+    pub relay: String,
     /// The kind of file offered first when a book is saved.
     pub file: String,
     /// How the files of a book are made, unless the person chose otherwise for it.
@@ -82,6 +88,9 @@ impl Default for Settings {
             ai_limit: 0.0,
             save_battery: false,
             updates: false,
+            name: String::new(),
+            help_read: true,
+            relay: String::new(),
             file: "docx".into(),
             export: Options::default(),
         }
@@ -119,6 +128,9 @@ pub fn write_whole(path: &Path, what: &impl Serialize) -> Result<()> {
         std::fs::create_dir_all(path.parent().context("no folder for settings")?)?;
         let part = path.with_extension("part");
         std::fs::write(&part, serde_json::to_vec_pretty(what)?)?;
+        // Some of these files say how to get into a team. On Windows the person's own folder is private already.
+        #[cfg(unix)]
+        std::fs::set_permissions(&part, std::os::unix::fs::PermissionsExt::from_mode(0o600))?;
         Ok(std::fs::rename(&part, path)?)
     };
     write().with_context(|| format!("cannot save {}", path.display()))

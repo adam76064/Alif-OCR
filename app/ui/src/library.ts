@@ -74,7 +74,7 @@ export const show = guard((path: string | null) => invoke("show_in_folder", { pa
 export type State = { text: string; kind: "busy" | "todo" | "done" | "bad"; done: number; total: number };
 
 /** How far a book is, in words and in numbers. */
-export function stateOf({ path, book, unopened, online, trouble }: Book): State {
+export function stateOf({ path, book, unopened, online, trouble, shared }: Book): State {
   if (!book) return { text: w("stateBroken"), kind: "bad", done: 0, total: 1 };
   const { queue } = app.library!;
   const total = book.pages + unopened;
@@ -91,6 +91,7 @@ export function stateOf({ path, book, unopened, online, trouble }: Book): State 
   if (place >= 0 && left) return { text: w("stateWaiting"), kind: "busy", ...whole };
   if (trouble) return { text: inWords(trouble), kind: "bad", ...whole };
   if (left) return { text: online.some((r) => r !== "screen_ai") ? w("stateOnline") : w("stateStopped", left), kind: "todo", ...whole };
+  if (shared && !total) return { text: w("teamWaiting"), kind: "todo", done: 0, total: 0 };
   if (book.failed) return { text: w("stateFailed", book.failed), kind: "bad", ...whole };
   if (book.doubts) return { text: w("stateDoubts", book.doubts), kind: "todo", ...whole };
   return { text: w("stateDone"), kind: "done", ...whole };

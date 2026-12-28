@@ -31,11 +31,11 @@
     const chosen = places!.filter((_, i) => !off.includes(i)).map(({ page, line, nth }) => ({ page, line, nth }));
     if (!chosen.length || !to.trim()) return;
     await saveTyping();
-    await invoke("fix_words", { places: chosen, to: to.trim() });
+    const left = await invoke<number>("fix_words", { places: chosen, to: to.trim() });
     close();
     await reload();
     lookAgain([...new Set(chosen.map((c) => c.page))]);
-    toast(w("placesChanged", chosen.length), undo);
+    toast(left ? w("teamLeft", left) : w("placesChanged", chosen.length), undo);
   });
 </script>
 

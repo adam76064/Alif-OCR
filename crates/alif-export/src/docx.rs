@@ -563,7 +563,9 @@ pub(crate) mod tests {
             document(&[page(&[(Role::Body, true, "قال word ثم <قام> & جلس"), (Role::Body, true, "English only 12")])]);
         assert!(x.contains(r#"<w:bidi/></w:pPr><w:r><w:rPr><w:rtl/></w:rPr><w:t xml:space="preserve">قال </w:t></w:r><w:r><w:t xml:space="preserve">word</w:t></w:r>"#), "{x}");
         assert!(x.contains("&lt;قام&gt; &amp; جلس"));
-        assert!(x.contains(r#"<w:p><w:pPr><w:bidi w:val="0"/></w:pPr><w:r><w:t xml:space="preserve">English only 12</w:t></w:r></w:p>"#));
+        assert!(x.contains(
+            r#"<w:p><w:pPr><w:bidi w:val="0"/></w:pPr><w:r><w:t xml:space="preserve">English only 12</w:t></w:r></w:p>"#
+        ));
     }
 
     #[test]
@@ -577,7 +579,8 @@ pub(crate) mod tests {
 
     #[test]
     fn empty_pages_and_control_characters_are_fine() {
-        let Writer { body: x, .. } = by_pages(&[page(&[]), page(&[(Role::Body, true, "نص")]), page(&[(Role::Body, true, "a\u{1}b")])]);
+        let Writer { body: x, .. } =
+            by_pages(&[page(&[]), page(&[(Role::Body, true, "نص")]), page(&[(Role::Body, true, "a\u{1}b")])]);
         assert!(x.contains("ab") && x.contains("pageBreakBefore"));
     }
 

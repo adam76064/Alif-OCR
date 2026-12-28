@@ -23,6 +23,10 @@ export type PageInfo = {
   stale: boolean;
   /** The page seems to lie on its side. */
   sideways: boolean;
+  /** In a shared book: it waits for any computer of the team to read it. */
+  waiting: boolean;
+  /** In a shared book: its picture is missing until the person gives the file. */
+  blank: boolean;
 };
 export type BookInfo = {
   title: string;
@@ -174,7 +178,7 @@ let pictured = "";
 /** Shows the picture of the page as it is now. The one before stays until this one is there. */
 export async function showPicture() {
   const page = info();
-  if (!page || page.stale) return;
+  if (!page || page.stale || page.blank) return;
   const { id } = page;
   const from = pictureOf(id);
   if (from === pictured && r.picture) return;
@@ -183,7 +187,7 @@ export async function showPicture() {
   if (pictured !== from || r.page?.id !== id) return;
   r.picture = picture;
   const next = r.book?.pages[at() + 1];
-  if (next) load(next.id).catch(() => {});
+  if (next && !next.blank) load(next.id).catch(() => {});
 }
 
 // ---- pages
@@ -246,14 +250,15 @@ export async function reload(changed: number[] = r.page ? [r.page.id] : []) {
 const PAUSE = 700; // ms before a change is saved while typing
 let typing: { id: number; text: string; timer: ReturnType<typeof setTimeout> } | null = null;
 export const isTyping = () => typing !== null;
-/** Told of every page whose text changed. Set by checks.ts. */
-export const changes = { tell: (_pages: number[]) => {} };
+/** Told of every page whose text changed, set by checks.ts, and of a page that is typed in, set by the team. */
+export const changes = { tell: (_pages: number[]) => {}, begin: (_page: number) => {} };
 
 function putText(id: number, text: string) {
   r.page = { ...r.page!, lines: r.page!.lines.map((l) => (l.id === id ? { ...l, text } : l)) };
 }
 
 export function type(id: number, text: string) {
+  if (typing?.id !== id) changes.begin(r.page!.id);
   putText(id, text);
   clearTimeout(typing?.timer);
   typing = { id, text, timer: setTimeout(guard(saveTyping), PAUSE) };

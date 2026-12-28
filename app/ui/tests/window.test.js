@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { anyThere, readPages } from "../src/ranges.ts";
 import { WORDS } from "../src/words.js";
@@ -24,4 +25,9 @@ test("no Arabic word ends in tashkeel, which WebKit on Linux draws too low", () 
 
 test("both languages have the same words", () => {
   assert.deepEqual(Object.keys(WORDS.ar).sort(), Object.keys(WORDS.en).sort());
+});
+
+test("no word is written twice, as the second would win", () => {
+  const names = readFileSync(new URL("../src/words.js", import.meta.url), "utf8").match(/^ {2}\w+(?=: \[)/gm);
+  assert.deepEqual(names.filter((name, i) => names.indexOf(name) !== i), []);
 });

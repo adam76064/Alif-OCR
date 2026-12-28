@@ -30,6 +30,8 @@ import { nextDoubt } from "./review/checks.ts";
 import { leave } from "./pages/change.ts";
 import { redo, undo } from "./review/edit.ts";
 import { r, saveTyping } from "./review/state.svelte.ts";
+import { t } from "./team/team.svelte.ts";
+import Users from "@lucide/svelte/icons/users";
 
 export type Action = { name: string; icon: Component; run: () => unknown; keys?: string };
 
@@ -68,6 +70,8 @@ export function actions(): Action[] {
     open && { name: `${w("export")}: ${open.title}`, icon: FileDown, run: () => go("export"), keys: "Ctrl 5" },
     open && { name: w("undo"), icon: Undo2, run: takeBack, keys: "Ctrl Z" },
     open && { name: w("redo"), icon: Redo2, run: doAgain, keys: "Ctrl Y" },
+    open && { name: w(t.team ? "team" : "shareTitle"), icon: Users, run: () => (t.panel = "team") },
+    { name: w("joinTeam"), icon: Users, run: () => (t.panel = "join") },
     { name: w("cleanOnly"), icon: Sparkles, run: cleanOnly },
     { name: w("openOther"), icon: FolderOpen, run: openOther, keys: "Ctrl O" },
     !!library?.queue.books.length && !library.queue.paused && { name: w("pause"), icon: Pause, run: () => setPaused(true) },

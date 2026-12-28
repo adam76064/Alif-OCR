@@ -6,3 +6,6 @@ node_modules
 /app/src-tauri/gen
 /app/ui/dist
 /installer-files
+/cloud/target
+/cloud/.wrangler
+/cloud/.dev.vars

@@ -3,6 +3,7 @@
 mod ai;
 mod book;
 mod combine;
+mod files;
 mod flatten;
 mod font_match;
 mod fonts;
@@ -16,9 +17,9 @@ mod lines;
 mod page;
 mod pdf;
 mod persian;
-mod poem_files;
 mod picture;
 mod place;
+mod poem_files;
 mod printed;
 mod reader;
 mod readers;
@@ -39,19 +40,20 @@ pub use alif_core::Tongue;
 pub use book::{
     add_files, add_planned, better_copied, better_picture, clean_files, count_pages, draw_page, draw_pages, find_fold,
     plan_files, read_offline, read_waiting, reading_picture, redraw, redraw_all, turn_pages, unopened, PagePicture,
-    PageRange, Plan, Progress, Scanned, CORRECT_VERSES,
+    PageRange, Plan, Progress, Scanned, CORRECT_VERSES, NO_PICTURE,
 };
+pub use files::{give_files, has_work, needed_files, use_given, Needed};
 pub use font_match::{book_font, choose_font, chosen_font, Fonts};
 pub use hadith_books::fetch_hadiths;
-pub use updates::{newer_version, DOWNLOADS};
-pub use poem_files::{add_poems, POEM_FILES};
 pub use lens::Unavailable;
 pub use page::{differences, make_picture, make_table, put_read, take_lines, Other};
 pub use pdf::{Detail, PdfFile};
 pub use picture::open_picture;
+pub use poem_files::{add_poems, POEM_FILES};
 pub use reader::Strictness;
 pub use readers::Readers;
 pub use runtime::{find_folder, Runtime};
 pub use screen_ai::has_screen_ai;
 pub use search::search_picture;
 pub use tashkeel::Vowels;
+pub use updates::{newer_version, DOWNLOADS};

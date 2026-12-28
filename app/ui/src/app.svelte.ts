@@ -15,6 +15,12 @@ export type Settings = {
   folder: string | null;
   reader: Reader;
   tongue: string;
+  /** What the others of a team see this person as. */
+  name: string;
+  /** Read waiting pages for the teams this computer is in. */
+  help_read: boolean;
+  /** The address of a relay of their own, for online teams. */
+  relay: string;
   offer: boolean;
   quiet: boolean;
   save_battery: boolean;
@@ -43,6 +49,8 @@ export type Book = {
   online: Reader[];
   trouble: string | null;
   elsewhere: boolean;
+  /** Several people work on it. */
+  shared: boolean;
 };
 export type Library = {
   folder: string;

@@ -11,7 +11,7 @@ use tauri::ipc::Response;
 use tauri::{AppHandle, Manager, State};
 
 /// Changes pages of the open book and has the queue draw and read what needs it.
-fn change(app: &AppHandle, how: impl FnOnce(&mut Book) -> Result<()>) -> Answer<()> {
+fn change(app: &AppHandle, how: impl FnMut(&mut Book) -> Result<()>) -> Answer<()> {
     app.state::<App>().with(how)?;
     go_on(app)
 }

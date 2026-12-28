@@ -8,6 +8,7 @@ import { PICTURES } from "../files.ts";
 import { p } from "../pages/state.svelte.ts";
 import { around, inTable, isPicture, type Box, type Line } from "./spots.ts";
 import { at, blockOf, changes, goTo, info, inTurn, lineNow, linesOf, longer, r, reload, saveTyping, say, show, spots, sync, type BookInfo, type Copied } from "./state.svelte.ts";
+import { ask as askTeam, closed, isChecked, isTaken, refreshTeam, reviewsOf, view, wantsSecond } from "../team/team.svelte.ts";
 import { lookAgain } from "./checks.ts";
 
 const panel = (id: string) => document.getElementById(id);
@@ -124,7 +125,7 @@ export const readArea = longer(async (reader: Reader, box: Box, block: number | 
   say(w("readingPart"));
   try {
     const found = await invoke<boolean>("read_area", { id, corners: [box.x0, box.y0, box.x1, box.y1], block, reader });
-    if (!found) return toast(w("nothingRead"));
+    if (!found) return toast(w("noTextThere"));
   } finally {
     say(null);
   }
@@ -223,14 +224,23 @@ export const settle = inTurn((name: string) => change("settle_finding", { id: r.
 /** Notes that the page is right and goes to the next one that is not checked, or takes that back. */
 export const setDone = inTurn(async (done: boolean) => {
   await saveTyping();
-  await invoke("set_done", { id: r.page!.id, done });
-  await reload();
+  const { id } = r.page!;
+  // Whether no other person has to check this page after this one.
+  const last = reviewsOf(id).length + 1 >= (view()?.about.reviews ?? 1);
+  if (done && wantsSecond(id)) {
+    // It was found right by somebody already, so only the name is added.
+    await askTeam({ mark: { page: id, done } });
+    await refreshTeam();
+  } else {
+    await invoke("set_done", { id, done });
+    await reload();
+  }
   if (!done) return;
   const { pages } = r.book!;
   const here = at();
-  const next = [...pages.slice(here + 1), ...pages.slice(0, here)].find((p) => !p.done);
+  const next = [...pages.slice(here + 1), ...pages.slice(0, here)].find((p) => (!p.done || wantsSecond(p.id)) && !isTaken(p.id));
   if (next) await show(next.id);
-  else toast(w("allChecked"));
+  else toast(w(pages.every((p) => (p.id === id ? last : isChecked(p))) ? "allChecked" : "allYours"));
 });
 
 /** Splits the chosen line before the word the cursor is in. */
@@ -241,7 +251,7 @@ export const canSplitLine = () => {
 
 export const readable = () => {
   const page = info();
-  return Boolean(page && !page.wanted && !r.busy);
+  return Boolean(page && !page.wanted && !page.waiting && !r.busy && !closed());
 };
 
 /** Whether the chosen lines are bold, by the first of them. */

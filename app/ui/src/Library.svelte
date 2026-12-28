@@ -11,6 +11,8 @@
   import { cleanOnly, newBook, openOther, trySamples } from "./files.ts";
   import { remove, rename, setPaused, show, stateOf, titleOf } from "./library.ts";
   import { openBook } from "./review/book.ts";
+  import { t } from "./team/team.svelte.ts";
+  import Users from "@lucide/svelte/icons/users";
 
   let { dropping }: { dropping: boolean } = $props();
   let filter = $state("all");
@@ -106,6 +108,7 @@
       </div>
       <label class="search"><Search /><input bind:value={search} placeholder={w("searchBooks")} aria-label={w("searchBooks")} /></label>
       <span class="gap"></span>
+      <button onclick={() => ((app.problem = null), (t.panel = "join"))}><Users />{w("joinTeam")}</button>
       <button onclick={openOther}>{w("openOther")}</button>
       <button onclick={cleanOnly}>{w("cleanOnly")}</button>
     </div>
@@ -118,7 +121,7 @@
             <Cover title={titleOf(book)} />
             <span class="about">
               <strong><bdi>{titleOf(book)}</bdi></strong>
-              {#if book.book}<span class="soft">{w("bookPages", book.book.pages + book.unopened)}</span>{/if}
+              {#if book.book}<span class="soft">{w("bookPages", book.book.pages + book.unopened)}{#if book.shared} <span class="shared"><Users />{w("teamShared")}</span>{/if}</span>{/if}
               {#each namesake(book) ?? [] as part}<span class="soft"><bdi>{part}</bdi></span>{/each}
               {#if now.kind === "busy" || now.done < now.total}<progress max={now.total} value={now.done} aria-label={now.text}></progress>{/if}
               <span class="state {now.kind}">{now.text}</span>

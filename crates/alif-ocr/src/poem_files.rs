@@ -112,7 +112,8 @@ fn lines_of(row: &Row, column: usize) -> Vec<String> {
     match row.get_column_iter().nth(column).map(|c| c.1) {
         Some(Field::Str(text)) => text.lines().map(str::to_owned).collect(),
         Some(Field::ListInternal(list)) => {
-            let texts = list.elements().iter().filter_map(|f| if let Field::Str(t) = f { Some(t.clone()) } else { None });
+            let texts =
+                list.elements().iter().filter_map(|f| if let Field::Str(t) = f { Some(t.clone()) } else { None });
             texts.collect()
         }
         _ => Vec::new(),
@@ -154,8 +155,14 @@ mod tests {
     #[test]
     fn tables_and_text_are_read() {
         let poem = "على قدر أهل العزم تأتي العزائم\nوتأتي على قدر الكرام المكارم";
-        assert_eq!(added("a.csv", &format!("\u{feff}poet_name,poem_title,poem_text\nالمتنبي,العزم,\"{poem}\"\n")).unwrap(), 1);
-        assert_eq!(added("a.csv", "البحر,الشطر الأيسر,الشطر الأيمن\nالطويل,وتأتي على قدر,على قدر أهل العزم\n").unwrap(), 1);
+        assert_eq!(
+            added("a.csv", &format!("\u{feff}poet_name,poem_title,poem_text\nالمتنبي,العزم,\"{poem}\"\n")).unwrap(),
+            1
+        );
+        assert_eq!(
+            added("a.csv", "البحر,الشطر الأيسر,الشطر الأيمن\nالطويل,وتأتي على قدر,على قدر أهل العزم\n").unwrap(),
+            1
+        );
         assert_eq!(added("a.txt", &format!("العزم\n\n{poem}\nصدر بيت آخر *** وعجز بيت آخر\n\n{poem}\n")).unwrap(), 3);
         assert!(added("a.csv", "a,b\n1,2\n").is_err());
         assert!(added("a.txt", "").is_err());

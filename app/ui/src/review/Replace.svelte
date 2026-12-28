@@ -29,10 +29,10 @@
   const close = () => (r.panel = null);
 
   const replace = inTurn(async (places: Place[]) => {
-    await invoke("replace", { search: $state.snapshot(search), places: places.map(({ page, line, nth }) => ({ page, line, nth })), to });
+    const left = await invoke<number>("replace", { search: $state.snapshot(search), places: places.map(({ page, line, nth }) => ({ page, line, nth })), to });
     await reload();
     lookAgain([...new Set(places.map((p) => p.page))]);
-    toast(w("placesChanged", places.length), undo);
+    toast(left ? w("teamLeft", left) : w("placesChanged", places.length), undo);
     if (places.length === found.length) close();
     else await look();
   });
@@ -66,7 +66,7 @@
         <button onclick={() => replace([place])}>{w("replaceOne")}</button>
       </li>
     {/each}
-    {#if found.length > SHOWN}<li class="soft">{w("more", found.length - SHOWN)}</li>{/if}
+    {#if found.length > SHOWN}<li class="soft">{w("andMore", found.length - SHOWN)}</li>{/if}
   </ul>
   <footer>
     <button class="main" disabled={!found.length} onclick={() => replace(found)}>{to ? w("replaceAll", found.length) : w("removeAll", found.length)}</button>

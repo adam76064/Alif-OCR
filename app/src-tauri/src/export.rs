@@ -36,7 +36,7 @@ pub fn book_text(app: AppHandle, state: State<App>) -> Answer<BookText> {
             look: alif_export::look(p)?,
             title: p.title()?,
             details: alif_export::details(p)?,
-            options: alif_export::options(p)?.unwrap_or(usual),
+            options: alif_export::options(p)?.unwrap_or(usual.clone()),
             pages: p.pages()?,
         })
     })

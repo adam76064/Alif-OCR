@@ -31,13 +31,15 @@
   import { wordAt } from "./spots.ts";
   import { spots } from "./state.svelte.ts";
   import Strip from "./Strip.svelte";
+  import { invoke } from "@tauri-apps/api/core";
+  import { closed, isChecked, nameOfMember, reviewsOf, t, view, wantsSecond } from "../team/team.svelte.ts";
   import Text from "./Text.svelte";
   import Waiting from "./Waiting.svelte";
 
   const VIEWS = $derived([["side", Columns2, w("viewSide")], ["lines", Rows3, w("viewLines")], ["words", CaseSensitive, w("viewWords")]] as const);
   const here = $derived(at());
   const pages = $derived(r.book?.pages ?? []);
-  const checked = $derived(pages.filter((p) => p.done).length);
+  const checked = $derived(pages.filter(isChecked).length);
   const left = $derived(doubtsLeft());
   // Words are what this page looks different in, so their turning is told like a key in both directions.
   const rtl = $derived(app.settings.language === "ar");
@@ -51,6 +53,12 @@
     if (app.settings.hadiths && r.book) lookOver();
   });
   $effect(() => void showPicture().catch(() => {}));
+  // The page the person looks at stays theirs, and others get the one before.
+  const seen = $derived(app.screen === "review" ? r.page?.id ?? null : null);
+  $effect(() => {
+    if (t.team) invoke("look_at", { id: seen });
+  });
+  const names = $derived(reviewsOf(r.page?.id ?? -1).map(nameOfMember).join(w("comma")));
 
   async function look(view: View) {
     r.start = 0;
@@ -71,11 +79,13 @@
     ...readers().map(([reader, name]) => [`read ${reader}`, `${w("againPage")}: ${name}`] as const),
     ...readers().filter(([reader]) => reader !== "offline").map(([reader, name]) => [`compare ${reader}`, w("compareWith", name)] as const),
     ["tashkeel", w("tashkeelPage")] as const,
+    ...(view() ? [["versions", w("pageHistory")] as const] : []),
   ]);
   function pick(what: string) {
     const [act, reader] = what.split(" ") as [string, Reader];
     if (act === "read") readAgain(reader);
     if (act === "compare") r.panel = { kind: "compare", reader };
+    if (act === "versions") t.panel = "history";
     if (act === "tashkeel") addTashkeel("page");
   }
 </script>
@@ -97,7 +107,7 @@
             {/each}
           </div>
           <span class="gap"></span>
-          <Menu label={w("pageTools")} icon={Ellipsis} disabled={!readable()} options={more} {pick} />
+          <Menu label={w("pageTools")} icon={Ellipsis} disabled={!readable() && !view()} options={more} {pick} />
           <button class="short" title="{w('replace')} (Ctrl F)" aria-label={w("replace")} onclick={() => (r.panel = { kind: "replace" })}><Replace /><span>{w("replace")}</span></button>
           <button title="F8" disabled={!left} onmousedown={(e) => e.preventDefault()} onclick={() => nextDoubt()}><SpellCheck /><span>{w("nextDoubt")}</span></button>
           <button class="icon sider" aria-label={w("showPanel")} title={w("showPanel")} aria-pressed={r.open} onclick={() => (r.open = !r.open)}><PanelRight /></button>
@@ -113,8 +123,9 @@
             <button class="icon" aria-label={w("nextPage")} title="{w('nextPage')} (Ctrl PgDn)" disabled={here >= pages.length - 1} onclick={() => turnTo(1)}>{#if rtl}<ChevronLeft />{:else}<ChevronRight />{/if}</button>
           </div>
           <span class="soft">{w("pagesChecked", checked, pages.length)}</span>
-          {#if info()?.done}<button class="good" title={w("uncheck")} onclick={() => setDone(false)}><CircleCheck />{w("checked")}</button>
-          {:else}<button class="main" disabled={!info()?.engine} title="Ctrl D" onclick={() => setDone(true)}><Check />{w("pageRight")}</button>{/if}
+          {#if names}<span class="soft">{w("checkedBy", names)}</span>{/if}
+          {#if info()?.done && !wantsSecond(r.page.id)}<button class="good" title={w("uncheck")} disabled={Boolean(closed())} onclick={() => setDone(false)}><CircleCheck />{w("checked")}</button>
+          {:else}<button class="main" disabled={!info()?.engine || Boolean(closed())} title="Ctrl D" onclick={() => setDone(true)}><Check />{w(info()?.done ? "pageRightToo" : "pageRight")}</button>{/if}
         </footer>
       </div>
     </div>

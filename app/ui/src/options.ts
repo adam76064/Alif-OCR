@@ -10,6 +10,7 @@ import Palette from "@lucide/svelte/icons/palette";
 import ScanText from "@lucide/svelte/icons/scan-text";
 import Settings from "@lucide/svelte/icons/settings";
 import WandSparkles from "@lucide/svelte/icons/wand-sparkles";
+import Users from "@lucide/svelte/icons/users";
 import type { Component } from "svelte";
 import type { Settings as Values } from "./app.svelte.ts";
 
@@ -72,6 +73,11 @@ export const GROUPS: Group[] = [
     { key: "ai", name: "aiReader", note: "aiReaderMore" },
     { name: "setAi", note: "setAiMore", special: "ai" },
     { key: "ai_limit", name: "setLimit", choices: [[0, "limitNone"], [1, "$1"], [5, "$5"], [20, "$20"]] },
+  ] },
+  { id: "team", name: "teamwork", icon: Users, note: "teamworkNote", options: [
+    { key: "name", name: "yourName", note: "yourNameMore", special: "text" },
+    { key: "help_read", name: "setHelpRead", note: "setHelpReadMore" },
+    { key: "relay", name: "setRelay", note: "setRelayMore", special: "text" },
   ] },
   { id: "saving", name: "saving", icon: FileDown, note: "savingNote", options: [
     { key: "file", name: "setFile", special: "file" },

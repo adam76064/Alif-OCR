@@ -27,25 +27,29 @@ export function undescribed(doc: Node): number[] {
 }
 
 /** Asks what a picture shows. Tells whether the person answered. */
-export async function describeAt(pos: number, left = 0): Promise<boolean> {
+export async function describeAt(pos: number, left = 0): Promise<"said" | "later" | null> {
   const { view } = editor;
   const node = view?.state.doc.nodeAt(pos);
-  if (!view || node?.type !== schema.nodes.picture) return false;
+  if (!view || node?.type !== schema.nodes.picture) return null;
   (view.nodeDOM(pos) as HTMLElement | null)?.scrollIntoView({ block: "center" });
   const said = await ask({ picture: addressOf(node), now: node.attrs.description, left });
-  if (editor.view !== view) return false;
+  if (editor.view !== view) return null;
   // The text cannot be changed while the question is open, so the place is still right.
-  if (said) describe(pos, said.description)(view.state, view.dispatch);
+  if (said && said !== "later") describe(pos, said.description)(view.state, view.dispatch);
   view.focus();
-  return Boolean(said);
+  return said && (said === "later" ? said : "said");
 }
 
 /** Asks about every picture without a description, one after the other. */
 export const describeAll = guard(async () => {
+  // Descriptions do not move anything, so a place says which picture it is.
+  const later = new Set<number>();
   for (;;) {
-    const all = editor.view ? undescribed(editor.view.state.doc) : [];
-    if (!all.length) return toast(w("describedAll"));
-    if (!(await describeAt(all[0], all.length - 1))) return;
+    const all = editor.view ? undescribed(editor.view.state.doc).filter((pos) => !later.has(pos)) : [];
+    if (!all.length) return later.size ? undefined : toast(w("describedAll"));
+    const done = await describeAt(all[0], all.length - 1);
+    if (!done) return;
+    if (done === "later") later.add(all[0]);
   }
 });
 

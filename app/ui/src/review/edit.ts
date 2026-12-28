@@ -216,7 +216,7 @@ export const pictureFromFile = inTurn(async (id: number) => {
 export const describePicture = guard(async ({ id, bbox, better, description }: Line) => {
   const page = r.page!.id;
   const said = await describe({ picture: better ? ownPicture(better.id) : partOf(page, bbox), now: description });
-  if (said && r.page?.id === page) await setDescription(id, said.description);
+  if (said && said !== "later" && r.page?.id === page) await setDescription(id, said.description);
 });
 const setDescription = inTurn((id: number, description: Line["description"]) => change("describe", { id, description }));
 export const pictureAsPrinted = inTurn((id: number) => change("picture_as_printed", { id }));

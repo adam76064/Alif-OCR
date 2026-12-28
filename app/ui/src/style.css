@@ -269,6 +269,8 @@ button.colour[aria-pressed=true] { outline: 2px solid var(--main); outline-offse
 .paper .says { position: absolute; z-index: 1; inset-block-start: .3rem; inset-inline-start: calc(var(--margin, 0px) + .3rem); min-height: 0; padding: .1rem .7rem; border-radius: 1rem; font: 500 .82rem/1.6 var(--words); color-scheme: inherit; }
 .paper .says[data-says="none"] { background: #ffe3a6; border-color: #8a5200; color: #1f1e1c; }
 .paper .says::after { content: var(--done); }
+/* The preview of a file shows only what the file holds. */
+#preview .says { display: none; }
 .paper .says[data-says="none"]::after { content: var(--none); }
 .paper .says[data-says="decoration"]::after { content: var(--decoration); }
 .paper hr { border: 0; margin: 0; }

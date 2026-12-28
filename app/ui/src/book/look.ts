@@ -30,7 +30,7 @@ export function rules({ styles, paper }: Look, font: string, scope: string): str
   const one = (name: string, look: StyleLook) => {
     const own = look.font ?? styles.body.font ?? font;
     return `${scope} .${name} { font-family: ${quoted(own)}; font-size: calc(${look.size}pt * var(--s)); line-height: ${(look.gap * lineOf(own)).toFixed(3)};
-      text-align: ${look.align}; color: ${look.color ?? "#1b1a17"}; font-weight: ${look.bold ? 700 : 400}; font-style: ${look.italic ? "italic" : "normal"};
+      text-align: ${look.align}; color: ${look.color ? `color-mix(in srgb, ${look.color} var(--keep), #fff)` : "var(--leaf-ink)"}; font-weight: ${look.bold ? 700 : 400}; font-style: ${look.italic ? "italic" : "normal"};
       margin-block: 0 calc(${look.after}pt * var(--s)); }`;
   };
   return [

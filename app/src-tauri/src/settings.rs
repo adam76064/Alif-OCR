@@ -15,8 +15,12 @@ pub struct Settings {
     pub language: Option<String>,
     /// "library" or "last": what the window shows first.
     pub start: String,
-    /// "system", "light" or "dark".
+    /// The theme: "system", "light", "dark", "sepia", "contrast-light" or "contrast-dark".
     pub colours: String,
+    /// "lapis", "emerald", "burgundy", "teal" or "plum".
+    pub accent: String,
+    /// Show the paper of the book white whatever the theme.
+    pub white_paper: bool,
     pub size: f32,
     pub font: String,
     pub text_size: f32,
@@ -68,6 +72,8 @@ impl Default for Settings {
             language: None,
             start: "library".into(),
             colours: "system".into(),
+            accent: "lapis".into(),
+            white_paper: true,
             size: 1.0,
             font: "Amiri".into(),
             text_size: 1.35,

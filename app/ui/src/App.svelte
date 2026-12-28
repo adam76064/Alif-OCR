@@ -39,6 +39,7 @@
   import { asking, people, t } from "./team/team.svelte.ts";
   import TeamPanels from "./team/TeamPanels.svelte";
   import { lookDaily } from "./updates.ts";
+  import { theme } from "./theme.svelte.ts";
 
   let dropping = $state(false);
 
@@ -55,11 +56,13 @@
   const on = $derived(app.screen === "book" ? b.here?.redo : r.book?.undo[1]);
 
   $effect(() => {
-    const { language, colours, size, font, text_size } = app.settings;
+    const { language, accent, white_paper, size, font, text_size } = app.settings;
     const root = document.documentElement;
     root.lang = language!;
     root.dir = language === "ar" ? "rtl" : "ltr";
-    root.dataset.colours = colours;
+    root.dataset.theme = theme();
+    root.dataset.accent = accent;
+    root.dataset.paper = white_paper ? "white" : "theme";
     root.style.setProperty("--scale", String(size));
     root.style.setProperty("--book-font", `"${font}"`);
     root.style.setProperty("--book-size", `${text_size}rem`);

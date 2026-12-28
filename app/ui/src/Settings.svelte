@@ -12,7 +12,7 @@
   import { kindsOfFile } from "./files.ts";
   import { lookForUpdate } from "./updates.ts";
   import { refresh, show } from "./library.ts";
-  import { FONTS, GROUPS, KEYS, type Group, type Option } from "./options.ts";
+  import { ACCENTS, FONTS, THEMES, GROUPS, KEYS, type Group, type Option } from "./options.ts";
   import Switch from "./Switch.svelte";
 
   type Storage = { folder: string; books: [number, number]; deleted: [number, number]; hadiths: number };
@@ -111,6 +111,24 @@
     <button onclick={chooseFolder}>{w("change")}</button>
   {:else if o.special === "ai"}
     <button onclick={guard(async () => void (await setUpAi()))}>{w("setUp")}</button>
+  {:else if o.special === "themes"}
+    <div class="themes" role="radiogroup" aria-label={w(o.name)}>
+      {#each THEMES as [value, name]}
+        <button role="radio" aria-checked={app.settings.colours === value} onclick={() => set(o, value)}>
+          <span aria-hidden="true">
+            {#each value === "system" ? ["light", "dark"] : [value] as look}<i class="small-window" data-look={look}><b></b><u>{w("sampleLetters")}</u><s></s><s></s></i>{/each}
+          </span>
+          {w(name)}
+        </button>
+      {/each}
+    </div>
+  {:else if o.special === "accents"}
+    {const own = $derived(app.settings.colours.startsWith("contrast"))}
+    <div class="accents" role="radiogroup" aria-label={w(o.name)}>
+      {#each ACCENTS as [value, name]}
+        <button role="radio" disabled={own} aria-checked={!own && app.settings.accent === value} onclick={() => set(o, value)}><i data-accent={value}></i>{w(name)}</button>
+      {/each}
+    </div>
   {:else if o.special === "text"}
     <input dir="auto" autocomplete="off" aria-label={w(o.name)} value={app.settings[o.key!]} onchange={(e) => set(o, e.currentTarget.value.trim())}>
   {:else if o.special}

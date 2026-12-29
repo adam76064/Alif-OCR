@@ -36,7 +36,8 @@ Amiri (https://github.com/aliftype/amiri), SIL Open Font License 1.1
   Draws Arabic text in PDFs that came without their fonts. The licence is in crates/alif-ocr/fonts.
 IBM Plex Sans and IBM Plex Sans Arabic (https://github.com/IBM/plex), Noto Naskh Arabic
   (https://github.com/notofonts/arabic) and Scheherazade New (https://software.sil.org/scheherazade), SIL Open Font License 1.1
-  The fonts of the window, beside Amiri, as packed by Fontsource (https://fontsource.org).
+  The fonts of the window, beside Amiri, as packed by Fontsource (https://fontsource.org). app/ui/src/level holds
+  changed copies of these fonts and of Amiri for Linux, with their licence. tools/level_fonts.py makes them.
 Svelte (https://svelte.dev), MIT License, and Lucide (https://lucide.dev), ISC License
   The window is written with Svelte and shows Lucide's icons.
 iroh (https://github.com/n0-computer/iroh), MIT License or Apache License 2.0

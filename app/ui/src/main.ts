@@ -15,6 +15,8 @@ import { mount } from "svelte";
 import App from "./App.svelte";
 import { loadSettings } from "./app.svelte.ts";
 
+// WebKit on Linux forgets how high each mark stands, so it gets fonts in which no mark moves: tools/level_fonts.py.
+if (navigator.userAgent.includes("Linux")) await import("./level/level.css");
 // The first thing shown already has the right language and colours.
 await loadSettings();
 mount(App, { target: document.getElementById("app")! });

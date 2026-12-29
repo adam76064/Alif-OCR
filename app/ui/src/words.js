@@ -423,7 +423,7 @@ export const WORDS = {
   },
 };
 
-/** Words with English first, then Arabic. No word ends in tashkeel: WebKit on Linux draws such words of this font too low. */
+/** Words with English first, then Arabic. */
 const PAIRS = {
   library: ["Library", "المكتبة"],
   review: ["Review", "المراجعة"],

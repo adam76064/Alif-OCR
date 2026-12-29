@@ -18,9 +18,11 @@ test("pages after the end are told of", () => {
   assert.equal(anyThere([[4, 9]], 3), false);
 });
 
-test("no Arabic word ends in tashkeel, which WebKit on Linux draws too low", () => {
-  const text = (word) => (typeof word === "object" ? Object.values(word).map(text).join("\n") : String(word));
-  assert.equal(text(WORDS.ar).match(/\S*[\u064B-\u0652](?![\u0621-\u065F])/), null);
+test("every Arabic font has its copy for WebKit on Linux, made by tools/level_fonts.py", () => {
+  const read = (name) => readFileSync(new URL(`../${name}`, import.meta.url), "utf8");
+  const faces = (css) => css.replace(/src:.*/g, "").match(/font-family[^}]*/g);
+  const used = read("src/main.ts").match(/@fontsource\/[\w-]+\/arabic-\d+\.css/g);
+  assert.deepEqual(faces(read("src/level/level.css")).sort(), used.flatMap((name) => faces(read(`node_modules/${name}`))).sort());
 });
 
 test("both languages have the same words", () => {
